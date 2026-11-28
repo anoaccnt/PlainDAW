@@ -184,6 +184,8 @@ struct NodeRun {
     seed: u64,
     serial: u64,
     invalid_from: Option<u64>,
+    /// Where a loop first did not end (and was stopped).
+    runaway_from: Option<u64>,
     /// Notes to start at the next sample: those a jump landed in the middle of.
     chased: Vec<Chased>,
     /// What a note's own values start at: no bend, then the `expression`s' starting values.
@@ -252,6 +254,7 @@ impl NodeRun {
             seed,
             serial: 0,
             invalid_from: None,
+            runaway_from: None,
             chased: Vec::new(),
             value_starts: std::iter::once(0.0).chain(def.exprs.iter().map(|e| e.default)).collect(),
             def,
@@ -474,6 +477,10 @@ impl NodeRun {
                 r[slot::OUTR as usize] = 0.0;
                 r[base..base + self.knobs.len()].copy_from_slice(&self.knobs);
                 run_code(&prog.code, &mut v.ctx, &def, rate);
+                if v.ctx.runaway {
+                    v.ctx.runaway = false;
+                    self.runaway_from.get_or_insert(frame);
+                }
                 let r = &v.ctx.regs;
                 let (l, rr) = if prog.stereo {
                     (r[slot::OUTL as usize], r[slot::OUTR as usize])
@@ -500,7 +507,30 @@ impl NodeRun {
                 }
             }
         }
+        let base = side_base(def.knobs.len()) as usize;
         let sample = match &def.process {
+            // Sound code that sets `outl`/`outr`: once a sample, for both sides.
+            Some(prog) if prog.stereo => {
+                self.write_knobs_to_lane(0);
+                let r = &mut self.lanes[0].regs;
+                r[slot::INL as usize] = input[0];
+                r[slot::INR as usize] = input[1];
+                r[slot::VOICESL as usize] = voices[0];
+                r[slot::VOICESR as usize] = voices[1];
+                r[slot::POUTL as usize] = 0.0;
+                r[slot::POUTR as usize] = 0.0;
+                for (k, side) in sides.iter().enumerate() {
+                    r[base + 3 * k + 1] = side[0];
+                    r[base + 3 * k + 2] = side[1];
+                }
+                run_code(&prog.code, &mut self.lanes[0], &def, rate);
+                if self.lanes[0].runaway {
+                    self.lanes[0].runaway = false;
+                    self.runaway_from.get_or_insert(frame);
+                }
+                let r = &self.lanes[0].regs;
+                [r[slot::POUTL as usize], r[slot::POUTR as usize]]
+            }
             Some(prog) => {
                 let mut s = [0.0; 2];
                 for (lane, out) in s.iter_mut().enumerate() {
@@ -510,14 +540,19 @@ impl NodeRun {
                     r[slot::INL as usize] = input[0];
                     r[slot::INR as usize] = input[1];
                     r[slot::VOICES as usize] = voices[lane];
+                    r[slot::VOICESL as usize] = voices[0];
+                    r[slot::VOICESR as usize] = voices[1];
                     r[slot::POUT as usize] = 0.0;
-                    let base = side_base(def.knobs.len()) as usize;
                     for (k, side) in sides.iter().enumerate() {
                         r[base + 3 * k] = side[lane];
                         r[base + 3 * k + 1] = side[0];
                         r[base + 3 * k + 2] = side[1];
                     }
                     run_code(&prog.code, &mut self.lanes[lane], &def, rate);
+                    if self.lanes[lane].runaway {
+                        self.lanes[lane].runaway = false;
+                        self.runaway_from.get_or_insert(frame);
+                    }
                     *out = self.lanes[lane].regs[slot::POUT as usize];
                 }
                 s
@@ -736,6 +771,14 @@ impl Song {
                     if n == 1 { "" } else { "s" },
                     r.def.name,
                     if n == 1 { "was" } else { "were" },
+                ));
+            }
+            if let Some(f) = r.runaway_from {
+                warnings.push(format!(
+                    "`{}` ran a loop that did not end (more than {} passes in one sample) from {:.3} s: each time, it was stopped there",
+                    r.def.name,
+                    crate::lang::vm::MOST_LOOP_PASSES,
+                    f as f64 / self.rate
                 ));
             }
             if let Some(f) = r.invalid_from {

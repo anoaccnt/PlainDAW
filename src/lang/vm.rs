@@ -1,6 +1,11 @@
 //! Runs compiled instrument code: one context (registers and state objects) a sample at a time.
 
 use super::compile::{bin, f1, f2, f3, slot, Channel, FilterMode, Instr, Program};
+use super::dsp::{Fft, C};
+
+/// The most passes back to a loop's start one run of a block makes: past it, the loop is taken not
+/// to end, and the run stops there (and says so).
+pub const MOST_LOOP_PASSES: u64 = 4_000_000;
 
 /// Recorded sound, as an instrument reads it.
 #[derive(Debug, Clone, PartialEq)]
@@ -13,6 +18,19 @@ pub struct Take {
 impl Take {
     pub fn seconds(&self) -> f64 {
         self.left.len() as f64 / self.rate
+    }
+
+    /// Sample `i` exactly (the whole number below it); 0 outside the take.
+    pub fn at(&self, ch: Channel, i: f64) -> f64 {
+        if !(i >= 0.0) || i >= self.left.len() as f64 {
+            return 0.0;
+        }
+        let k = i as usize;
+        match ch {
+            Channel::Left => self.left[k] as f64,
+            Channel::Right => self.right[k] as f64,
+            Channel::Mono => 0.5 * (self.left[k] as f64 + self.right[k] as f64),
+        }
     }
 
     /// The sound `t` seconds in, between samples by straight lines; silence outside it.
@@ -169,6 +187,11 @@ pub struct Ctx {
     pub envs: Vec<Adsr>,
     rng: u64,
     pub ended: bool,
+    /// A loop that did not end stopped a run.
+    pub runaway: bool,
+    /// Fourier transforms by length, worked out the first time one is needed.
+    ffts: Vec<Fft>,
+    scratch: Vec<C>,
 }
 
 impl Ctx {
@@ -180,6 +203,9 @@ impl Ctx {
             envs: vec![Adsr::default(); prog.envs],
             rng: 0,
             ended: false,
+            runaway: false,
+            ffts: Vec::new(),
+            scratch: Vec::new(),
         };
         ctx.restart(prog, rate, seed);
         ctx
@@ -230,6 +256,7 @@ fn place(i: f64, len: u32) -> usize {
 
 pub fn run(code: &[Instr], ctx: &mut Ctx, takes: &[Take], rate: f64) {
     let mut pc = 0usize;
+    let mut passes = 0u64;
     while pc < code.len() {
         let r = &mut ctx.regs;
         match code[pc] {
@@ -249,6 +276,36 @@ pub fn run(code: &[Instr], ctx: &mut Ctx, takes: &[Take], rate: f64) {
                 let v = ctx.noise();
                 ctx.regs[d as usize] = v;
             }
+            Instr::Fill { base, len, s } => {
+                let v = r[s as usize];
+                r[base as usize..(base + len) as usize].fill(v);
+            }
+            Instr::Back { to } => {
+                passes += 1;
+                if passes > MOST_LOOP_PASSES {
+                    ctx.runaway = true;
+                    return;
+                }
+                pc = to as usize;
+                continue;
+            }
+            Instr::Fft { re, im, len, inverse } => {
+                let n = len as usize;
+                if !ctx.ffts.iter().any(|f| f.size() == n) {
+                    ctx.ffts.push(Fft::new(n));
+                }
+                let fft = ctx.ffts.iter().find(|f| f.size() == n).unwrap();
+                ctx.scratch.clear();
+                ctx.scratch.extend((0..n).map(|k| (ctx.regs[re as usize + k], ctx.regs[im as usize + k])));
+                fft.run(&mut ctx.scratch, inverse);
+                for (k, c) in ctx.scratch.iter().enumerate() {
+                    ctx.regs[re as usize + k] = c.0;
+                    ctx.regs[im as usize + k] = c.1;
+                }
+            }
+            Instr::TakeAt { ch, d, t, i } => r[d as usize] = takes[t as usize].at(ch, r[i as usize]),
+            Instr::TakeFrames { d, t } => r[d as usize] = takes[t as usize].left.len() as f64,
+            Instr::TakeRate { d, t } => r[d as usize] = takes[t as usize].rate,
             Instr::Jz { c, to } => {
                 if r[c as usize] == 0.0 {
                     pc = to as usize;
@@ -412,12 +469,59 @@ mod tests {
         // A place worked out as it plays comes round past the end; and it can be set.
         let out = process("process {\n var t = [10, 20, 30]\n var k = -1\n k += 1\n t[k + 3] += 1\n out = t[k - 1]\n}", 4);
         assert_eq!(out, vec![30.0, 11.0, 21.0, 31.0]);
-        // Each place of `var x[n] = noise()` gets its own.
+        // `var x[n] = VALUE`: worked out once, every place the same.
         let out = process("process {\n var x[2] = noise()\n out = x[0] - x[1]\n}", 1);
-        assert_ne!(out[0], 0.0);
+        assert_eq!(out[0], 0.0);
         // A function with a body: its `let`s, then what it gives.
         let out = process("fn f(x) {\n let y = x * 2\n let z = y + 1\n z * z\n}\nprocess {\n var n = 0\n n += 1\n out = f(n)\n}", 2);
         assert_eq!(out, vec![9.0, 25.0]);
+    }
+
+    #[test]
+    fn loops_that_run_as_the_sound_plays() {
+        // while, break, continue: the odd numbers below 10, summed, stopping past 7.
+        let out = process(
+            "process {\n let i = 0\n let s = 0\n while 1 {\n i += 1\n if i % 2 == 0 {\n continue\n }\n if i > 7 {\n break\n }\n s += i\n }\n out = s\n}",
+            1,
+        );
+        assert_eq!(out[0], 16.0); // 1 + 3 + 5 + 7
+                                  // A `for` whose last value is known only as it plays (here, the sample count).
+        let out = process("process {\n var n = 0\n n += 1\n let s = 0\n for i in 1 .. n {\n s += i\n }\n out = s\n}", 4);
+        assert_eq!(out, vec![1.0, 3.0, 6.0, 10.0]);
+        // A long one, past what is written out: 100000 passes.
+        let out = process("process {\n let s = 0\n for i in 1 .. 100000 {\n s += 1\n }\n out = s\n}", 1);
+        assert_eq!(out[0], 100000.0);
+        // A loop that does not end is stopped, and says so.
+        let n = parse_node("process {\n while 1 {\n }\n out = 1\n}").unwrap();
+        let decls = Decls { knobs: &[], exprs: &[], takes: &[], sides: &[], fns: &[] };
+        let p = compile_block(Kind::Process, n.process.as_ref().unwrap(), decls, "t").unwrap();
+        let mut ctx = Ctx::new(&p, 48000.0, 1);
+        run(&p.code, &mut ctx, &[], 48000.0);
+        assert!(ctx.runaway);
+    }
+
+    #[test]
+    fn the_fourier_transform_on_arrays() {
+        // A cosine of 3 cycles in 16 samples: all its energy in bins 3 and 13; and back again.
+        let out = process(
+            "process {\n var re[16] = 0\n var im[16] = 0\n for k in 0 .. 15 {\n re[k] = cos(tau * 3 * k / 16)\n im[k] = 0\n }\n \
+             fft(re, im)\n let peak = re[3] + re[13]\n let rest = abs(re[2]) + abs(im[3]) + abs(re[5])\n ifft(re, im)\n \
+             out = peak * 1000 + rest * 1000000 + abs(re[1] - cos(tau * 3 / 16)) * 1e9\n}",
+            1,
+        );
+        assert!((out[0] - 16000.0).abs() < 1e-6, "{}", out[0]); // 8 + 8, nothing elsewhere, the same back
+    }
+
+    #[test]
+    fn bits() {
+        let one = |e: &str| process(&format!("process {{\n out = {e}\n}}"), 1)[0];
+        assert_eq!(one("bitand(12, 10)"), 8.0);
+        assert_eq!(one("bitor(12, 10)"), 14.0);
+        assert_eq!(one("bitxor(12, 10)"), 6.0);
+        assert_eq!(one("bitnot(0)"), -1.0);
+        assert_eq!(one("shl(3, 4)"), 48.0);
+        assert_eq!(one("shr(-16, 2)"), -4.0);
+        assert_eq!(one("bitand(7.9, 255)"), 7.0); // (fractions dropped)
     }
 
     #[test]

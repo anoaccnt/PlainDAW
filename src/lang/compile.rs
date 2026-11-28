@@ -50,7 +50,11 @@ pub mod slot {
     pub const VOICES: u32 = 6;
     pub const LANE: u32 = 7;
     pub const POUT: u32 = 8;
-    pub const PROCESS_KNOBS: u32 = 9;
+    pub const POUTL: u32 = 9;
+    pub const POUTR: u32 = 10;
+    pub const VOICESL: u32 = 11;
+    pub const VOICESR: u32 = 12;
+    pub const PROCESS_KNOBS: u32 = 13;
 }
 
 /// The built-in values: name, slot, whether the code may set it, what it is.
@@ -90,6 +94,15 @@ pub fn builtins(kind: Kind) -> &'static [(&'static str, u32, bool, &'static str)
             ("voices", VOICES, false, "this side's sum of the sounding voices"),
             ("lane", LANE, false, "which side this run is for: 0 left, 1 right"),
             ("out", POUT, true, "this side's sound (set it each sample)"),
+            ("voicesl", VOICESL, false, "the voices' sum, left"),
+            ("voicesr", VOICESR, false, "the voices' sum, right"),
+            (
+                "outl",
+                POUTL,
+                true,
+                "the left side, set together with `outr`: the code then runs once a sample for both sides (`inl`, `inr`)",
+            ),
+            ("outr", POUTR, true, "the right side, with `outl`"),
         ],
     }
 }
@@ -114,6 +127,7 @@ pub fn side_base(knobs: usize) -> u32 {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum F1 {
+    BitNot,
     Sin,
     Cos,
     Tan,
@@ -146,6 +160,11 @@ pub enum F1 {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum F2 {
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
     Min,
     Max,
     Pow,
@@ -163,7 +182,7 @@ pub enum F3 {
 }
 
 /// The functions: name, arguments, what it does.
-pub const FUNCTIONS: [(&str, &str, &str); 40] = [
+pub const FUNCTIONS: [(&str, &str, &str); 48] = [
     ("sin", "x", "sine of x (radians)"),
     ("cos", "x", "cosine of x (radians)"),
     ("tan", "x", "tangent of x (radians)"),
@@ -203,6 +222,22 @@ pub const FUNCTIONS: [(&str, &str, &str); 40] = [
     ("mix", "a, b, t", "a when t is 0, b when t is 1, in between in between"),
     ("smoothstep", "a, b, x", "0 below a, 1 above b, an S-curve between"),
     ("noise", "", "white noise, -1 to 1: the same every time the project plays"),
+    ("bitand", "a, b", "the bits both whole numbers have (as 64-bit integers, fractions dropped)"),
+    ("bitor", "a, b", "the bits either has"),
+    ("bitxor", "a, b", "the bits one of them has"),
+    ("bitnot", "a", "the bits it does not have"),
+    ("shl", "a, n", "the bits moved n places up (times 2^n)"),
+    ("shr", "a, n", "the bits moved n places down (the sign kept)"),
+    (
+        "fft",
+        "re, im",
+        "as a statement: the Fourier transform of two arrays (real and imaginary parts, the same power-of-two length), in place",
+    ),
+    (
+        "ifft",
+        "re, im",
+        "as a statement: the inverse transform, in place, scaled by 1/length (so `fft` then `ifft` gives back what was there)",
+    ),
     (
         "glide",
         "seconds",
@@ -212,6 +247,7 @@ pub const FUNCTIONS: [(&str, &str, &str); 40] = [
 
 fn f1_of(name: &str) -> Option<F1> {
     Some(match name {
+        "bitnot" => F1::BitNot,
         "sin" => F1::Sin,
         "cos" => F1::Cos,
         "tan" => F1::Tan,
@@ -246,6 +282,11 @@ fn f1_of(name: &str) -> Option<F1> {
 
 fn f2_of(name: &str) -> Option<F2> {
     Some(match name {
+        "bitand" => F2::BitAnd,
+        "bitor" => F2::BitOr,
+        "bitxor" => F2::BitXor,
+        "shl" => F2::Shl,
+        "shr" => F2::Shr,
         "min" => F2::Min,
         "max" => F2::Max,
         "pow" => F2::Pow,
@@ -308,8 +349,19 @@ pub fn bin(op: BinOp, x: f64, y: f64) -> f64 {
 }
 
 #[inline]
+/// A value as the integer its bits are worked on as (a number that is not one is 0).
+fn int(x: f64) -> i64 {
+    if x.is_finite() {
+        x as i64
+    } else {
+        0
+    }
+}
+
+#[inline]
 pub fn f1(f: F1, x: f64) -> f64 {
     match f {
+        F1::BitNot => !int(x) as f64,
         F1::Sin => x.sin(),
         F1::Cos => x.cos(),
         F1::Tan => x.tan(),
@@ -372,6 +424,11 @@ fn blep(t: f64, dt: f64) -> f64 {
 #[inline]
 pub fn f2(f: F2, x: f64, y: f64) -> f64 {
     match f {
+        F2::BitAnd => (int(x) & int(y)) as f64,
+        F2::BitOr => (int(x) | int(y)) as f64,
+        F2::BitXor => (int(x) ^ int(y)) as f64,
+        F2::Shl => int(x).wrapping_shl(int(y).clamp(0, 63) as u32) as f64,
+        F2::Shr => int(x).wrapping_shr(int(y).clamp(0, 63) as u32) as f64,
         F2::Min => x.min(y),
         F2::Max => x.max(y),
         F2::Pow => x.powf(y),
@@ -477,6 +534,23 @@ pub enum Instr {
         i: u32,
         s: u32,
     },
+    /// Every place of the array at `base` = `s`.
+    Fill {
+        base: u32,
+        len: u32,
+        s: u32,
+    },
+    /// The jump back to a loop's start: counted, so a loop that does not end is stopped.
+    Back {
+        to: u32,
+    },
+    /// The Fourier transform of the arrays at `re` and `im`, `len` long, in place.
+    Fft {
+        re: u32,
+        im: u32,
+        len: u32,
+        inverse: bool,
+    },
     /// Jump to `to` when register `c` is 0.
     Jz {
         c: u32,
@@ -526,6 +600,21 @@ pub enum Instr {
         d: u32,
         t: u16,
     },
+    /// A take's sample `i` exactly (no in-between), 0 outside it.
+    TakeAt {
+        ch: Channel,
+        d: u32,
+        t: u16,
+        i: u32,
+    },
+    TakeFrames {
+        d: u32,
+        t: u16,
+    },
+    TakeRate {
+        d: u32,
+        t: u16,
+    },
     End,
 }
 
@@ -543,7 +632,8 @@ pub struct Program {
     pub delays: Vec<f64>,
     pub filters: usize,
     pub envs: usize,
-    /// Whether the block sets `outl` or `outr` (a voice in stereo).
+    /// Whether the block sets `outl` or `outr`: a voice in stereo; sound code that runs once a
+    /// sample for both sides.
     pub stereo: bool,
 }
 
@@ -558,8 +648,9 @@ pub struct Decls<'a> {
     pub fns: &'a [FnDecl],
 }
 
-/// The most places an array has, and the most passes all the loops of a block make in all.
-pub const MOST_PLACES: usize = 4096;
+/// The most places an array has; the most passes the loops of a block written out when the code
+/// is read make in all (any other loop runs as the sound plays).
+pub const MOST_PLACES: usize = 1 << 20;
 pub const MOST_PASSES: usize = 4096;
 /// The most state objects of a kind in one array.
 pub const MOST_OBJECTS: usize = 256;
@@ -574,6 +665,8 @@ enum Sym {
     Let(u32),
     /// A number known when the code is read: a loop's counter, a `let` of constants never set.
     Const(f64),
+    /// The counter of a loop that runs as the sound plays.
+    Counter(u32),
     Array {
         base: u32,
         len: u32,
@@ -613,6 +706,9 @@ struct Comp<'a> {
     /// on are seen (its own values), and none of the block's state.
     inlining: Vec<String>,
     floor: usize,
+    /// The loops being compiled, innermost last: their `break`s and `continue`s, to be pointed at
+    /// the loop's end and its next pass.
+    loops: Vec<(Vec<u32>, Vec<u32>)>,
 }
 
 pub fn compile_block(kind: Kind, block: &Block, decls: Decls, file: &str) -> Result<Program, Diag> {
@@ -641,7 +737,10 @@ pub fn compile_block(kind: Kind, block: &Block, decls: Decls, file: &str) -> Res
         passes: 0,
         inlining: Vec::new(),
         floor: 0,
+        loops: Vec::new(),
     };
+    // Sound code that sets `outl` or `outr` runs once a sample for both sides.
+    c.stereo = kind == Kind::Process && (sets(&block.stmts, "outl") || sets(&block.stmts, "outr"));
     c.scopes.push(HashMap::new());
     // State first, so that it can be used anywhere in the block.
     for stmt in &block.stmts {
@@ -712,17 +811,19 @@ pub fn compile_block(kind: Kind, block: &Block, decls: Decls, file: &str) -> Res
                     let r = c.expr(init)?;
                     c.emit(Instr::Copy { d: target, s: r });
                 }
-                Sym::Array { base, len } => {
-                    for k in 0..len {
-                        // (each place its own: `noise()` gives each a value of its own)
-                        let item = match init {
-                            Expr::List(items, _) => &items[k as usize],
-                            one => one,
-                        };
-                        let r = c.expr(item)?;
-                        c.emit(Instr::Copy { d: base + k, s: r });
+                Sym::Array { base, len } => match init {
+                    Expr::List(items, _) => {
+                        for (k, item) in items.iter().enumerate() {
+                            let r = c.expr(item)?;
+                            c.emit(Instr::Copy { d: base + k as u32, s: r });
+                        }
                     }
-                }
+                    one => {
+                        // (worked out once, every place the same)
+                        let s = c.expr(one)?;
+                        c.emit(Instr::Fill { base, len, s });
+                    }
+                },
                 _ => unreachable!(),
             }
         }
@@ -747,7 +848,7 @@ fn sets(stmts: &[Stmt], name: &str) -> bool {
     stmts.iter().any(|s| match s {
         Stmt::Assign { name: n, .. } => n == name,
         Stmt::If(_, a, b, _) => sets(a, name) || sets(b, name),
-        Stmt::For(_, _, _, body, _) => sets(body, name),
+        Stmt::For(_, _, _, body, _) | Stmt::While(_, body, _) => sets(body, name),
         _ => false,
     })
 }
@@ -1040,33 +1141,91 @@ impl<'a> Comp<'a> {
                 }
                 Stmt::For(var, from, to, body, pos) => {
                     self.check_new_name(var, *pos)?;
-                    let bound = |c: &Self, e: &Expr, what: &str| -> Result<i64, Diag> {
-                        match c.konst(e) {
-                            Some(v) if v.fract() == 0.0 && v.abs() < 1e9 => Ok(v as i64),
-                            Some(v) => Err(c.err(e.pos(), format!("a loop counts in whole numbers: its {what} cannot be {v}"))),
-                            None => Err(c.err(
-                                e.pos(),
-                                format!(
-                                    "a loop's {what} must be known when the code is read: a number, or worked out from numbers and lengths \
-                                     (`for i in 0 .. ratios.length - 1`); to run fewer by a knob, run the most and skip with `if i < n {{ … }}`"
-                                ),
-                            )),
+                    let whole = |v: f64| v.fract() == 0.0 && v.abs() < 1e9;
+                    let known = match (self.konst(from), self.konst(to)) {
+                        (Some(a), Some(b)) if whole(a) && whole(b) => Some((a as i64, b as i64)),
+                        (Some(v), _) | (_, Some(v)) if !whole(v) => {
+                            return Err(self.err(*pos, format!("a loop counts in whole numbers, not {v}")));
                         }
+                        _ => None,
                     };
-                    let (a, b) = (bound(self, from, "first value")?, bound(self, to, "last value")?);
-                    if b < a {
-                        return Err(self.err(*pos, format!("this loop would run no times: {a} .. {b} counts up, both ends included")));
+                    match known {
+                        // Known when the code is read and short: written out, the counter a number.
+                        Some((a, b)) if b < a || self.passes + (b - a + 1) as usize <= MOST_PASSES => {
+                            self.passes += (b - a + 1).max(0) as usize;
+                            self.loops.push((Vec::new(), Vec::new()));
+                            for v in a..=b {
+                                self.scopes.push(HashMap::from([(var.clone(), Sym::Const(v as f64))]));
+                                self.stmts(body, false)?;
+                                self.scopes.pop();
+                                let next = self.here();
+                                for c in std::mem::take(&mut self.loops.last_mut().unwrap().1) {
+                                    self.patch(c, next);
+                                }
+                            }
+                            let (breaks, _) = self.loops.pop().unwrap();
+                            let end = self.here();
+                            for b in breaks {
+                                self.patch(b, end);
+                            }
+                        }
+                        // Else it runs as the sound plays.
+                        _ => {
+                            let i = self.reg();
+                            let first = self.expr(from)?;
+                            self.emit(Instr::Copy { d: i, s: first });
+                            let last = self.reg();
+                            let l = self.expr(to)?;
+                            self.emit(Instr::Copy { d: last, s: l });
+                            let start = self.here();
+                            let more = self.reg();
+                            self.emit(Instr::Bin { op: BinOp::Le, d: more, a: i, b: last });
+                            let jz = self.here();
+                            self.emit(Instr::Jz { c: more, to: 0 });
+                            self.loops.push((Vec::new(), Vec::new()));
+                            self.scopes.push(HashMap::from([(var.clone(), Sym::Counter(i))]));
+                            self.stmts(body, false)?;
+                            self.scopes.pop();
+                            let next = self.here();
+                            let one = self.constant(1.0);
+                            self.emit(Instr::Bin { op: BinOp::Add, d: i, a: i, b: one });
+                            self.emit(Instr::Back { to: start });
+                            let end = self.here();
+                            self.patch(jz, end);
+                            let (breaks, continues) = self.loops.pop().unwrap();
+                            breaks.into_iter().for_each(|b| self.patch(b, end));
+                            continues.into_iter().for_each(|c| self.patch(c, next));
+                        }
                     }
-                    self.passes += (b - a + 1) as usize;
-                    if self.passes > MOST_PASSES {
-                        return Err(
-                            self.err(*pos, format!("the loops of a block may run {MOST_PASSES} passes in all, and these come to more"))
-                        );
+                }
+                Stmt::While(cond, body, _) => {
+                    let start = self.here();
+                    let c = self.expr(cond)?;
+                    let jz = self.here();
+                    self.emit(Instr::Jz { c, to: 0 });
+                    self.loops.push((Vec::new(), Vec::new()));
+                    self.scopes.push(HashMap::new());
+                    self.stmts(body, false)?;
+                    self.scopes.pop();
+                    let next = self.here();
+                    self.emit(Instr::Back { to: start });
+                    let end = self.here();
+                    self.patch(jz, end);
+                    let (breaks, continues) = self.loops.pop().unwrap();
+                    breaks.into_iter().for_each(|b| self.patch(b, end));
+                    continues.into_iter().for_each(|c| self.patch(c, next));
+                }
+                Stmt::Break(pos) | Stmt::Continue(pos) => {
+                    if self.loops.is_empty() {
+                        return Err(self.err(*pos, "`break` and `continue` belong in a loop (`for`, `while`)"));
                     }
-                    for v in a..=b {
-                        self.scopes.push(HashMap::from([(var.clone(), Sym::Const(v as f64))]));
-                        self.stmts(body, false)?;
-                        self.scopes.pop();
+                    let at = self.here();
+                    self.emit(Instr::Jmp { to: 0 });
+                    let lp = self.loops.last_mut().unwrap();
+                    if matches!(stmt, Stmt::Break(_)) {
+                        lp.0.push(at);
+                    } else {
+                        lp.1.push(at);
                     }
                 }
                 Stmt::End(pos) => {
@@ -1075,6 +1234,14 @@ impl<'a> Comp<'a> {
                     }
                     self.emit(Instr::End);
                 }
+                Stmt::Expr(Expr::Call(name, args, pos), _) => match name.as_str() {
+                    "fft" | "ifft" => self.fft(args, name == "ifft", *pos)?,
+                    _ => {
+                        return Err(
+                            self.err(*pos, format!("`{name}(…)` gives a value, which is not used here: `let x = {name}(…)`, or `x = …`"))
+                        )
+                    }
+                },
                 Stmt::Expr(e, _) => {
                     self.expr(e)?;
                 }
@@ -1083,7 +1250,31 @@ impl<'a> Comp<'a> {
         Ok(())
     }
 
+    /// `fft(re, im)`: two arrays of one power-of-two length, transformed in place.
+    fn fft(&mut self, args: &[Expr], inverse: bool, pos: Pos) -> Result<(), Diag> {
+        let what = if inverse { "ifft" } else { "fft" };
+        let arrays: Vec<(u32, u32)> = args
+            .iter()
+            .map(|a| match a {
+                Expr::Name(n, p) => match self.lookup(n) {
+                    Some(Sym::Array { base, len }) => Ok((base, len)),
+                    _ => Err(self.err(*p, format!("`{what}` works on two arrays: `{n}` is not one"))),
+                },
+                other => Err(self.err(other.pos(), format!("`{what}` works on two arrays, by name: `{what}(re, im)`"))),
+            })
+            .collect::<Result<_, _>>()?;
+        let [(re, a), (im, b)] = arrays[..] else {
+            return Err(self.err(pos, format!("`{what}` takes two arrays: the real parts and the imaginary parts")));
+        };
+        if a != b || !a.is_power_of_two() || a < 2 {
+            return Err(self.err(pos, format!("`{what}`'s arrays have one length, a power of two from 2: here {a} and {b}")));
+        }
+        self.emit(Instr::Fft { re, im, len: a, inverse });
+        Ok(())
+    }
+
     fn assign(&mut self, name: &str, index: Option<&Expr>, op: Option<BinOp>, value: &Expr, pos: Pos) -> Result<(), Diag> {
+        self.one_side(name, pos)?;
         let target = match self.lookup(name) {
             Some(Sym::Var(r)) | Some(Sym::Let(r)) | Some(Sym::Builtin(r, true)) => {
                 if let Some(i) = index {
@@ -1116,6 +1307,9 @@ impl<'a> Comp<'a> {
                     }
                 }
             }
+            Some(Sym::Counter(_)) => {
+                return Err(self.err(pos, format!("`{name}` counts the loop: it cannot be set (`break` leaves the loop)")))
+            }
             Some(Sym::Const(_)) => {
                 return Err(self.err(
                     pos,
@@ -1143,9 +1337,27 @@ impl<'a> Comp<'a> {
         Ok(())
     }
 
+    /// In sound code that runs once for both sides, what belongs to one side has no meaning.
+    fn one_side(&self, name: &str, pos: Pos) -> Result<(), Diag> {
+        let side = matches!(name, "in" | "lane" | "voices" | "out") || self.decls.sides.iter().any(|s| s.name == name);
+        if self.kind == Kind::Process && self.stereo && side && self.inlining.is_empty() {
+            return Err(self.err(
+                pos,
+                format!(
+                    "this sound code sets `outl`/`outr`, so it runs once a sample for both sides: `{name}` (one side's) has no meaning; \
+                     use `inl`/`inr`, `voicesl`/`voicesr`, `key.l`/`key.r`"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     fn expr(&mut self, e: &Expr) -> Result<u32, Diag> {
         if let Some(v) = self.konst(e) {
             return Ok(self.constant(v));
+        }
+        if let Expr::Name(name, pos) = e {
+            self.one_side(name, *pos)?;
         }
         match e {
             Expr::Num(v, _) => Ok(self.constant(*v)),
@@ -1155,7 +1367,8 @@ impl<'a> Comp<'a> {
                 | Some(Sym::Knob(r))
                 | Some(Sym::Expr(r))
                 | Some(Sym::Builtin(r, _))
-                | Some(Sym::Side(r)) => Ok(r),
+                | Some(Sym::Side(r))
+                | Some(Sym::Counter(r)) => Ok(r),
                 Some(Sym::Const(v)) => Ok(self.constant(v)),
                 Some(Sym::Array { len, .. }) => {
                     Err(self.err(*pos, format!("`{name}` is an array of {len}: read one place, as `{name}[i]`")))
@@ -1332,6 +1545,13 @@ impl<'a> Comp<'a> {
             let d = self.reg();
             match (method, args) {
                 ("length", None) => self.emit(Instr::TakeLen { d, t }),
+                ("frames", None) => self.emit(Instr::TakeFrames { d, t }),
+                ("rate", None) => self.emit(Instr::TakeRate { d, t }),
+                ("l_at" | "r_at", Some(args)) => {
+                    let a = self.args(args, 1, &format!("`{obj}.{method}`"), pos)?;
+                    let ch = if method == "l_at" { Channel::Left } else { Channel::Right };
+                    self.emit(Instr::TakeAt { ch, d, t, i: a[0] });
+                }
                 ("read" | "l" | "r", Some(args)) => {
                     let a = self.args(args, 1, &format!("`{obj}.{method}`"), pos)?;
                     let ch = match method {
@@ -1345,7 +1565,7 @@ impl<'a> Comp<'a> {
                     return Err(self.err(
                         pos,
                         format!(
-                            "a take has `.read(seconds)` (both sides mixed), `.l(seconds)`, `.r(seconds)` and `.length`, not `.{method}`"
+                            "a take has `.read(seconds)` (both sides mixed), `.l(seconds)`, `.r(seconds)`, `.length` (seconds), and exactly: `.l_at(i)`, `.r_at(i)` (sample i), `.frames`, `.rate`; not `.{method}`"
                         ),
                     ))
                 }
@@ -1596,10 +1816,15 @@ mod tests {
         assert!(msg("process {\n var a[4] = 0\n a = 1\n}").contains("set one place"));
         assert!(msg("process {\n var x = 0\n out = x[1]\n}").contains("one number, not an array"));
         assert!(msg("process {\n var a[in] = 0\n}").contains("known when the code is read"));
-        assert!(msg("knob n 1 .. 8 = 4\nprocess {\n for i in 0 .. n {\n }\n}").contains("run the most and skip"));
-        assert!(msg("process {\n for i in 3 .. 1 {\n }\n}").contains("would run no times"));
-        assert!(msg("process {\n for i in 0 .. 9999 {\n }\n}").contains("passes in all"));
         assert!(msg("process {\n for i in 0 .. 3 {\n i = 1\n }\n}").contains("cannot be set"));
+        assert!(msg("knob n 1 .. 8 = 4\nprocess {\n for i in 0 .. n {\n i = 1\n }\n}").contains("counts the loop"));
+        assert!(msg("knob n 1 .. 8 = 4\nprocess {\n filter f[8]\n for i in 0 .. n {\n out = f[i].lp(in, 100, 1)\n }\n}")
+            .contains("must be known"));
+        assert!(msg("process {\n break\n}").contains("belong in a loop"));
+        assert!(msg("process {\n var a[4] = 0\n var b[8] = 0\n fft(a, b)\n}").contains("one length"));
+        assert!(msg("process {\n var a[4] = 0\n fft(a, in)\n}").contains("`in` is not one"));
+        assert!(msg("process {\n sin(1)\n}").contains("not used here"));
+        assert!(msg("process {\n outl = in\n outr = inr\n}").contains("runs once a sample for both sides"));
         assert!(msg("process {\n var a[2] = [1, 2, 3]\n}").contains("2 places but 3 values"));
         assert!(msg("process {\n out = [1, 2]\n}").contains("gives an array its values"));
         assert!(msg("process {\n filter f[3]\n out = f.lp(in, 100, 1)\n}").contains("say which"));

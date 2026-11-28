@@ -8,15 +8,16 @@ Files in, sound out, is done (checking, rendering and measuring a project), and 
 it (playing live, from a beat, in a loop, following the files), and the AI's loop (listening
 over time, the notes heard, comparing versions, tools over the files), and the window (the
 files drawn, live, and played), and the language's gaps an AI found making songs (loops and
-arrays, legato and glide, side inputs, feedback in the graph, per-note expression).
+arrays, legato and glide, side inputs, feedback in the graph, per-note expression, and the
+primitives for working on a window of samples: loops that run as the sound plays, large arrays,
+`fft`/`ifft`).
 
 ## Next: the language complete
 
-A complete language comes first. In this order:
+A complete language comes first, as low-level as it can be (an agent writes it; conveniences can
+come later, as libraries).
 
-1. Spectral processing: what needs a window of samples at once (spectral freeze, pitch shifting,
-   cross-synthesis), and convolution with a long impulse response.
-2. Native speed: instruments compiled to native code (Cranelift), the interpreter kept as the
+1. Native speed: instruments compiled to native code (Cranelift), the interpreter kept as the
    reference the compiled code must match sample for sample.
 
 ## Then: make music with it

@@ -199,6 +199,10 @@ Built-in values in a voice:
 {voice}
 ### The sound code
 
+The sound code runs once a sample for each side, unless it sets `outl` and `outr`: then once a
+sample for both, reading `inl`, `inr`, `voicesl`, `voicesr` (and `key.l`, `key.r`), with state for
+both in one place (a ping-pong echo, mid and side, stereo width).
+
 Built-in values in `process`:
 
 {process}
@@ -219,17 +223,22 @@ Built-in values in `process`:
 - `NAME = VALUE`: sets a `var`, a `let`, or a value marked "set it". `NAME += VALUE` adds to it;
   `-=`, `*=` and `/=` likewise.
 - `if CONDITION {{ … }} else if … {{ … }} else {{ … }}`
-- `for i in A .. B {{ … }}`: the block for i = A, A + 1, … B, both ends included. A and B must be
-  known when the code is read: numbers, or worked out from numbers and lengths
-  (`for i in 0 .. ratios.length - 1`). To use fewer by a knob, loop over the most and skip the
-  rest with `if i < n {{ … }}`. A loop is written out when the code is read, so it costs no more
-  than its passes written one after another; a block may make 4096 passes in all.
+- `for i in A .. B {{ … }}`: the block for i = A, A + 1, … B, both ends included (none when B < A).
+  When A and B are known when the code is read (numbers, lengths, `let`s of numbers) and the
+  block's loops of that kind make 4096 passes at most in all, the loop is written out then: i is a
+  number in each pass, so `f[i].lp(…)` and an index checked against the array's end work, and it
+  costs no more than its passes one after another. Any other `for` runs as the sound plays, i a
+  value then.
+- `while CONDITION {{ … }}`: the block again and again while CONDITION is not 0. `break` leaves
+  the loop; `continue` goes on to its next pass. A run of a block that makes more than 4000000
+  passes back to a loop's start is stopped there (a loop that does not end), and the render says
+  so.
 - `end`: the voice stops.
 
-Arrays, for many oscillators, partials, grains or bands:
+Arrays: state of many places (oscillators, partials, grains, bands, buffers, frames, tables):
 
-- `var NAME[N] = VALUE`: N places of state, each starting at VALUE (worked out for each: with
-  `noise()` each gets its own). `var NAME = [A, B, C]` starts them at those values.
+- `var NAME[N] = VALUE`: N places (up to 1048576), every one starting at VALUE (worked out once).
+  `var NAME = [A, B, C]` starts them at those values.
 - `let NAME = [A, B, C]`: an array for this sample (a table of numbers costs nothing to keep).
 - `NAME[i]` is a place, 0 the first; `NAME[i] = VALUE` sets one (`+=` and the rest too);
   `NAME.length` is how many. An index known when the code is read (a number, a loop's counter)
@@ -245,8 +254,16 @@ State is declared at the top level of its block, not inside an `if` or a loop. A
 like a value; only commands change it.
 
 Values are numbers. `+ - * / %` (the remainder never negative), `< <= > >= == !=` give 1 or 0,
-`&& || !`, `CONDITION ? A : B`. A take's sound: `NAME.read(seconds)` (both sides mixed),
-`NAME.l(seconds)`, `NAME.r(seconds)`, and `NAME.length` in seconds.
+`&& || !`, `CONDITION ? A : B`; bits with `bitand`, `bitor`, `bitxor`, `bitnot`, `shl`, `shr`. A
+take's sound: `NAME.read(seconds)` (both sides mixed), `NAME.l(seconds)`, `NAME.r(seconds)`
+(between samples by straight lines), `NAME.length` in seconds; and exactly, sample by sample:
+`NAME.l_at(i)`, `NAME.r_at(i)`, `NAME.frames`, `NAME.rate`.
+
+Working on a window of samples at once (spectral processing, convolution with a long response):
+keep the samples in an array, and at the frame's time, `fft(re, im)` turns two arrays (the real
+and imaginary parts, of one power-of-two length) into their spectrum in place, and `ifft(re, im)`
+back (scaled by 1/length). Windows, overlap, hops, bins and partitions are the code's own to
+write, with loops that run as the sound plays.
 
 Functions:
 

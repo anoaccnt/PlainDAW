@@ -94,6 +94,10 @@ pub enum Stmt {
     If(Expr, Vec<Stmt>, Vec<Stmt>, Pos),
     /// `for i in a .. b { }`: both ends included.
     For(String, Expr, Expr, Vec<Stmt>, Pos),
+    /// `while CONDITION { }`.
+    While(Expr, Vec<Stmt>, Pos),
+    Break(Pos),
+    Continue(Pos),
     End(Pos),
     Expr(Expr, Pos),
     /// `delay buf 2` (seconds), `filter f`, `env e`; several with a count: `filter f[4]`.
@@ -531,6 +535,20 @@ impl Parser {
                 self.next();
                 Ok(Stmt::End(pos))
             }
+            "while" => {
+                self.next();
+                let cond = self.expr()?;
+                let body = self.block()?;
+                Ok(Stmt::While(cond, body, pos))
+            }
+            "break" => {
+                self.next();
+                Ok(Stmt::Break(pos))
+            }
+            "continue" => {
+                self.next();
+                Ok(Stmt::Continue(pos))
+            }
             "delay" | "filter" | "env" => {
                 self.next();
                 let name = self.ident(&format!("the {word}'s name"))?;
@@ -571,12 +589,12 @@ impl Parser {
                 }
                 self.at = save;
                 let e = self.expr()?;
-                if !matches!(e, Expr::Method { args: Some(_), .. }) {
+                if !matches!(e, Expr::Method { args: Some(_), .. } | Expr::Call(..)) {
                     return Err(Diag::at(
                         "",
                         pos.line,
                         pos.col,
-                        "a statement is `name = value`, `var`, `let`, `if`, `for`, `end`, or a call such as `buf.write(x)`; this value is not used",
+                        "a statement is `name = value`, `var`, `let`, `if`, `for`, `while`, `end`, or a call such as `buf.write(x)` or `fft(re, im)`; this value is not used",
                     ));
                 }
                 Ok(Stmt::Expr(e, pos))

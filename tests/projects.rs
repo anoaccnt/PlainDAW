@@ -567,3 +567,84 @@ fn commands_to_one_note_are_checked() {
     assert!(m("pn7", "0 tone note C4 as a\n0 tone note E4 as a\n").contains("names two notes"));
     assert!(m("pn8", "0 tone note C4 as a\n1 a note D4\n").contains("takes `bend`, `set` and `ramp`"));
 }
+
+#[test]
+fn sound_code_that_sets_both_sides_runs_once_for_both() {
+    // A ping-pong: the left side's echo goes right, the right side's left; both sides worked out
+    // in one run.
+    let p = project(
+        "stereo-process",
+        &[
+            ("graph", "imp -> pp -> out\n"),
+            ("nodes/imp.node", "out audio\nprocess {\n var n = 0\n n += 1\n out = n == 1 ? 1 : 0\n}\n"),
+            (
+                "nodes/pp.node",
+                "in audio\nout audio\nprocess {\n delay l 1\n delay r 1\n let fromr = r.read(10 / rate)\n let froml = l.read(10 / rate)\n \
+                 l.write(inl + fromr * 0.5)\n r.write(froml * 0.5)\n outl = froml\n outr = fromr\n}\n",
+            ),
+            ("score/song.pat", "length 1\n"),
+        ],
+    );
+    let a = song(&p);
+    let (l, r) = (&a.left, &a.right);
+    assert_eq!((l[10], r[10]), (1.0, 0.0)); // the impulse, 10 samples late, on the left
+    assert_eq!((l[20], r[20]), (0.0, 0.5)); // then on the right
+    assert_eq!((l[30], r[30]), (0.25, 0.0)); // then left again
+}
+
+#[test]
+fn a_spectral_filter_written_in_the_language() {
+    // Overlap-add by hand: a Hann window, 4 frames over each sample, `fft`, a brick wall above
+    // bin 40 (about 1.9 kHz), `ifft`, the window again. 500 Hz goes through, 1024 samples late;
+    // 8 kHz does not.
+    const SPECTRAL: &str = "in audio
+out audio
+process {
+  var input[1024] = 0
+  var at = 0
+  var count = 0
+  var re[1024] = 0
+  var im[1024] = 0
+  var acc[2048] = 0
+  var out_at = 0
+  input[at] = in
+  at = (at + 1) % 1024
+  count += 1
+  if count % 256 == 0 {
+    for i in 0 .. 1023 {
+      re[i] = input[(at + i) % 1024] * (0.5 - 0.5 * cos(tau * i / 1024))
+      im[i] = 0
+    }
+    fft(re, im)
+    for k in 41 .. 983 {
+      re[k] = 0
+      im[k] = 0
+    }
+    ifft(re, im)
+    for i in 0 .. 1023 {
+      acc[(out_at + 1 + i) % 2048] += re[i] * (0.5 - 0.5 * cos(tau * i / 1024)) / 1.5
+    }
+  }
+  out = acc[out_at]
+  acc[out_at] = 0
+  out_at = (out_at + 1) % 2048
+}
+";
+    let p = project(
+        "spectral",
+        &[
+            ("graph", "src -> spectral -> out\n"),
+            (
+                "nodes/src.node",
+                "out audio\nprocess {\n var n = 0\n n += 1\n out = sin(tau * 500 * n / rate) + sin(tau * 8000 * n / rate)\n}\n",
+            ),
+            ("nodes/spectral.node", SPECTRAL),
+            ("score/song.pat", "length 2\n"),
+        ],
+    );
+    let a = song(&p);
+    for (t, &got) in a.left.iter().enumerate().take(20000).skip(4000) {
+        let want = (std::f64::consts::TAU * 500.0 * (t as f64 - 1023.0) / 48000.0).sin();
+        assert!((got as f64 - want).abs() < 1e-3, "{t}: {got} {want}");
+    }
+}
