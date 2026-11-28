@@ -9,7 +9,7 @@ description = "A minimal, AI-friendly DAW"
 hound = "3.5"
 cpal = "0.15"
 eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
-egui = "0.37.0"
+egui = { version = "0.37.0", features = ["experimental"] } # (its widget themes: the look, in window/theme.rs)
 png = "0.18.1"
 
 [profile.release]

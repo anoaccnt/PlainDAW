@@ -31,9 +31,9 @@ song's folder in the file manager, "Copy the reference" is there too.
 The window, as the vision draws it:
 
 - **Sounds** at the left: every WAV file in the project, with its length; click one to hear it.
-- **Instruments**: the graph as the `graph` file wires it, left to right into `out`, coloured by
-  node; nodes in no path apart. Below it the picked node: its knobs, and its file.
-- **Commands**: the picked pattern, drawn: what it plays (patterns, takes) at the top, its notes
+- **Instruments**: the graph as the `graph` file wires it, left to right into `out`; nodes in no
+  path apart, dotted. Below it the picked node: its knobs, and its file.
+- **Commands**: the patterns in a row to pick from; the picked one, drawn: what it plays (patterns, takes) at the top, its notes
   as a piano roll, a lane for each knob it moves (ramps drawn in their shape), its tempo. Ctrl+wheel
   zooms. The playhead follows the song into the pattern.
 - **The song** along the bottom: each pattern it plays on a row, every repeat a block; click a
@@ -43,7 +43,11 @@ The window, as the vision draws it:
   and mistakes are listed while the last version that worked stays.
 - `--screenshot FILE.png` draws the window to a file and closes, so the views can be checked
   without a screen (and seen by an AI).
-- Dark, whatever the system prefers: the views' colours are made for it.
+- Two colours, like a terminal: white on black, or black on white when the system is light
+  (`--theme dark|light` to choose). All text and every line are the one ink; buttons are blocks of
+  ink, inverted under the pointer; what is picked is inverted; what matters less is thinner or
+  dotted, never grey. Colour only for the playhead (amber) and mistakes (red). One monospace
+  face, square corners.
 
 `render`, `measure` and `play` can also play a single pattern, listen to one node inside the
 song, or play one node alone on one note (`--node bass --note A1`), which is how a sound is
@@ -100,6 +104,10 @@ a file with a mistake is reported while the last good version goes on playing.
   view is a type behind one small interface (`View::show` with a shared `Cx`: the project, what is
   picked, the playhead, and asks to the app such as play or preview). What the views draw is
   worked out by pure functions (`window/layout.rs`), tested on their own.
+- **The look is one file** (`window/theme.rs`): the two colours, the type, egui's style for both
+  themes, and how a button and a text field are drawn (egui's widget themes, behind its
+  `experimental` feature: if a later egui changes them, only this file follows). The views take
+  every colour from it; a test holds the contrast (21:1 for the ink, AA for the two colours).
 - **Tools are not instruments or commands**: edits done once, over the files. A take is written
   next to the old one (never over it, unless asked); `quantize` edits a pattern's times in place
   and leaves the rest of each line as it was.
@@ -136,7 +144,7 @@ The verbs are `note`, `play` (a voice of a node, or another pattern, repeated or
 | `src/measure.rs` | peak, level, sound length, pitch (YIN, by FFT), brightness (spectral centroid) |
 | `src/listen.rs` | over time: stretches of beats, the notes heard, where two versions differ |
 | `src/tools.rs` | normalize, reverse, cut; quantize a pattern's text |
-| `src/window/` | the window: `app.rs` (reading the files again, playing, previews, the screenshot), `start.rs` (the start page), `layout.rs` (what the views draw), and a file per view: `sounds.rs`, `graph.rs`, `commands.rs`, `song.rs` |
+| `src/window/` | the window: `app.rs` (reading the files again, playing, previews, the screenshot), `start.rs` (the start page), `layout.rs` (what the views draw), and a file per view: `sounds.rs`, `graph.rs`, `commands.rs`, `song.rs`; `theme.rs` (the look) |
 | `src/platform.rs` | what differs between systems: the program's folder, showing a folder, a display, the console a double-click brings on Windows |
 | `src/reference.rs`, `src/starter.rs` | the reference text; the starter project |
 | `src/main.rs` | the command line |

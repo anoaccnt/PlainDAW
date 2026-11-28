@@ -52,10 +52,10 @@ impl View for Sounds {
     fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         self.rescan();
         ui.heading("Sounds");
-        ui.weak("WAV files in the project: click to hear one");
+        ui.label("WAV files in the project: click to hear one");
         ui.separator();
         if self.files.is_empty() {
-            ui.weak("(none yet: takes go in the project's folder, as takes/NAME.wav)");
+            ui.label("(none yet: takes go in the project's folder, as takes/NAME.wav)");
         }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for (rel, path, seconds) in &self.files {

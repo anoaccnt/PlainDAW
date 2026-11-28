@@ -20,7 +20,8 @@ const USAGE: &str = "opendaw: a minimal, AI-friendly DAW
   opendaw                   (or a double-click) the window: your songs, a new one, any folder
 
   opendaw open FOLDER       the window: the project's files drawn, live, and played
-                            (--play to start at once; --screenshot FILE.png draws it to a file)
+                            (--play to start at once; --screenshot FILE.png draws it to a file;
+                            --theme dark|light, or the system's)
   opendaw new FOLDER        a starter project
   opendaw check FOLDER      what is wrong in it, if anything
   opendaw render FOLDER     the song as a WAV file (FOLDER/render.wav)
@@ -403,6 +404,11 @@ fn main() -> ExitCode {
                     "--node" => w.node = value(),
                     "--null" => w.null = true,
                     "--play" => w.play = true,
+                    "--theme" => match value().as_deref() {
+                        Some("dark") => w.theme = Some(egui::Theme::Dark),
+                        Some("light") => w.theme = Some(egui::Theme::Light),
+                        _ => return usage("--theme is dark or light (without it, the system's)".into()),
+                    },
                     "--from" => match value().and_then(|v| v.parse::<f64>().ok()).filter(|v| *v >= 0.0) {
                         Some(b) => w.from = b,
                         None => return usage("--from is a beat, 0 or more".into()),

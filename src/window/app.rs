@@ -12,7 +12,7 @@ use super::layout::{song_blocks, Block};
 use super::song::Song as SongView;
 use super::sounds::Sounds;
 use super::start::StartPage;
-use super::{Ask, Cx, Options, View};
+use super::{theme, Ask, Cx, Options, View};
 use crate::engine::Song;
 use crate::player::{self, Event, Output, OutputKind, Player, Range, SoundPlayer};
 use crate::project::{self, Project, SONG};
@@ -46,8 +46,12 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, options: Options) -> Self {
-        // Dark, whatever the system prefers: the views' colours are made for it, as a DAW's are.
-        cc.egui_ctx.set_theme(egui::ThemePreference::Dark);
+        // Two colours, as the system prefers them: white on black, or black on white.
+        theme::install(&cc.egui_ctx);
+        cc.egui_ctx.set_theme(match options.theme {
+            Some(t) => t.into(),
+            None => egui::ThemePreference::System,
+        });
         let kind = if options.null || options.screenshot.is_some() {
             OutputKind::Null { paced: true, record: None }
         } else {
@@ -244,17 +248,17 @@ impl App {
                 self.status = "the reference is copied: paste it to your AI".into();
             }
             ui.separator();
-            ui.weak(&self.output_note);
+            ui.label(&self.output_note);
             if !self.mistakes.is_empty() {
                 ui.separator();
                 ui.colored_label(
-                    egui::Color32::from_rgb(240, 110, 100),
+                    theme::palette(ui).bad,
                     format!("{} mistake{}", self.mistakes.len(), if self.mistakes.len() == 1 { "" } else { "s" }),
                 );
             }
             if !self.status.is_empty() {
                 ui.separator();
-                ui.weak(&self.status);
+                ui.label(&self.status);
             }
         });
         back
@@ -318,9 +322,9 @@ impl eframe::App for App {
                 "The files have mistakes, so there is nothing to show yet; it shows as soon as they are put right:"
             };
             egui::Panel::bottom("mistakes").show(ui, |ui| {
-                ui.colored_label(egui::Color32::from_rgb(240, 110, 100), said);
+                ui.colored_label(theme::palette(ui).bad, said);
                 for m in mistakes.iter().take(8) {
-                    ui.label(egui::RichText::new(m).monospace().color(egui::Color32::from_rgb(240, 160, 150)));
+                    ui.monospace(m);
                 }
             });
         }

@@ -70,23 +70,18 @@ impl StartPage {
                     ui.heading(egui::RichText::new("openDAW").size(30.0));
                     ui.label("A minimal, AI-friendly DAW.");
                     ui.add_space(6.0);
-                    ui.weak(
+                    ui.label(
                         "A song is a folder of plain files: instruments that make sound (nodes) and commands that say \
                          what happens when (patterns). You write them, or your AI does, and the window plays every change.",
                     );
                     ui.add_space(18.0);
                 });
-                ui.vertical_centered(|ui| ui.set_max_width(680.0));
+                // The rest in a column down the middle, its text to the left.
                 let column = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
-                    let w = ui.available_width().min(680.0);
-                    let pad = ((ui.available_width() - w) / 2.0).max(0.0);
-                    ui.horizontal(|ui| {
-                        ui.add_space(pad);
-                        ui.vertical(|ui| {
-                            ui.set_width(w);
-                            add(ui);
-                        });
-                    });
+                    let room = ui.available_rect_before_wrap();
+                    let w = room.width().min(680.0);
+                    let rect = egui::Rect::from_min_size(egui::pos2(room.center().x - w / 2.0, room.top()), egui::vec2(w, 1e6));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)), |ui| add(ui));
                 };
                 column(ui, &mut |ui| {
                     ui.horizontal(|ui| {
@@ -104,13 +99,13 @@ impl StartPage {
                             }
                         }
                     });
-                    ui.weak(format!("in {}, next to the program (nothing is written anywhere else)", self.songs_dir.display()));
+                    ui.label(format!("in {}, next to the program (nothing is written anywhere else)", self.songs_dir.display()));
                     ui.add_space(4.0);
                     if self.songs.is_empty() {
                         ui.label("No songs yet: start one with New song.");
                     }
                     for (name, path) in &self.songs {
-                        if ui.button(egui::RichText::new(name).size(16.0)).clicked() {
+                        if ui.selectable_label(false, egui::RichText::new(format!("> {name}")).size(16.0)).clicked() {
                             open = Some(path.clone());
                         }
                     }
@@ -139,7 +134,7 @@ impl StartPage {
                             Err(e) => self.said = e,
                         }
                     }
-                    egui::ScrollArea::vertical().id_salt("browse").max_height(220.0).show(ui, |ui| {
+                    egui::ScrollArea::vertical().id_salt("browse").max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
                         for (name, path) in folders(&self.browse) {
                             let song = is_song(&path);
                             let text = if song { format!("{name}   (a song: open)") } else { format!("{name}/") };
@@ -160,16 +155,14 @@ impl StartPage {
                          the files in the song's folder, and the window plays every change, and says what is wrong if \
                          something is.",
                     );
-                    ui.horizontal(|ui| {
-                        if ui.button("Copy the reference").clicked() {
-                            ui.ctx().copy_text(crate::reference::reference());
-                            self.said = "The reference is copied: paste it to your AI.".into();
-                        }
-                        ui.weak("An AI that can run commands (Claude Code and the like) can work in the folder itself: tell it to run `opendaw help`.");
-                    });
+                    if ui.button("Copy the reference").clicked() {
+                        ui.ctx().copy_text(crate::reference::reference());
+                        self.said = "The reference is copied: paste it to your AI.".into();
+                    }
+                    ui.label("An AI that can run commands (Claude Code and the like) can work in the folder itself: tell it to run `opendaw help`.");
                     if !self.said.is_empty() {
                         ui.add_space(8.0);
-                        ui.colored_label(egui::Color32::from_rgb(230, 200, 120), &self.said);
+                        ui.label(&self.said);
                     }
                 });
             });

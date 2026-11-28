@@ -217,12 +217,6 @@ pub fn pattern(p: &Project, name: &str) -> Drawn {
     d
 }
 
-/// A colour for a node, the same every time: its hue from its name.
-pub fn hue(name: &str) -> f32 {
-    let h = name.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
-    (h % 360) as f32 / 360.0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

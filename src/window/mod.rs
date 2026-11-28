@@ -12,6 +12,7 @@ pub mod layout;
 mod song;
 mod sounds;
 pub mod start;
+pub mod theme;
 
 use std::path::PathBuf;
 
@@ -70,6 +71,8 @@ pub struct Options {
     /// Start playing when it opens, from this beat.
     pub play: bool,
     pub from: f64,
+    /// Dark or light; the system's when not given.
+    pub theme: Option<egui::Theme>,
 }
 
 pub fn open(options: Options) -> Result<(), String> {
@@ -83,9 +86,4 @@ pub fn open(options: Options) -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native("openDAW", native, Box::new(move |cc| Ok(Box::new(app::App::new(cc, options))))).map_err(|e| e.to_string())
-}
-
-/// A colour for a node: the same each time, from its name.
-pub(crate) fn node_color(name: &str, strength: f32) -> egui::Color32 {
-    egui::ecolor::Hsva::new(layout::hue(name), 0.55, 0.45 + 0.45 * strength.clamp(0.0, 1.0), 1.0).into()
 }
