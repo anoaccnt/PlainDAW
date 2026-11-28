@@ -1,0 +1,220 @@
+//! `opendaw reference`: everything a person or an AI needs to write a project. The tables of
+//! built-in values and functions come from the language itself, and every example in it is
+//! checked by the tests, so it says what the program does.
+
+use crate::lang::compile::{builtins, Kind, FUNCTIONS};
+use crate::starter;
+
+fn table(kind: Kind) -> String {
+    builtins(kind)
+        .iter()
+        .map(|(name, _, writable, what)| format!("- `{name}`{}: {what}\n", if *writable { " (set it)" } else { "" }))
+        .collect()
+}
+
+fn example(lang: &str, path: &str) -> String {
+    format!("`{path}`:\n\n```{lang}\n{}```\n", starter::file(path))
+}
+
+pub fn reference() -> String {
+    let graph = format!("```\n{}```\n", starter::file("graph"));
+    let functions: String = FUNCTIONS.iter().map(|(name, args, what)| format!("- `{name}({args})`: {what}\n")).collect();
+    format!(
+        r#"# openDAW reference
+
+A project is two kinds of things. **Instruments** (nodes) make and shape sound. **Commands**
+(patterns) say what happens, and when. Everything is a plain file in one folder:
+
+```
+my-song/
+  graph            how the nodes are wired
+  nodes/*.node     the instruments, as code
+  score/*.pat      the patterns of commands; score/song.pat is the song
+  takes/*.wav      recorded sound (any folder inside the project will do)
+```
+
+Write the files, then: `opendaw check my-song`, `opendaw render my-song`, `opendaw measure my-song`.
+Mistakes come back as `file:line:column: what is wrong`.
+
+## The graph
+
+One line per path the sound takes: `a -> b -> out` sends a's sound into b, and b's into `out`, the
+sound you hear. Several sounds going into one node are added. A node that receives sound needs
+`in audio`. Sound may not go round in a circle. A node that no path brings to `out` is not heard.
+`#` starts a comment.
+
+{graph}
+## Nodes
+
+A node is a file `nodes/NAME.node`; its name is the file's name. It is made of declarations, one
+a line, and up to two blocks of code:
+
+- `in notes`: it plays notes (it has a `voice`), or `in audio`: it takes sound (from the graph).
+- `out audio`: it makes sound. Every node has it.
+- `knob NAME MIN .. MAX = START [unit]`: a value that commands set or ramp, and the code reads.
+  The unit is only a word for people (hz, s, db).
+- `voices N`: how many notes it plays at once (1 to 64, 8 if not said). When all are busy, a new
+  note takes the one that has sounded longest.
+- `take NAME "path/in/the/project.wav"`: recorded sound the code can read.
+- `voice {{ … }}`: the code for one note. It runs once per sample for every sounding note.
+- `process {{ … }}`: the node's sound code. It runs once per sample for each side, left then
+  right, each side with its own state. Without it, the node's sound is its voices' sum.
+
+### Voices
+
+A note starts a voice: its state (`var`, `delay`, `filter`, `env`) starts fresh, with `pitch`,
+`freq` and `vel` set. Each sample the voice sets `out` (and `pan`), or `outl` and `outr`. `gate`
+is 1 while the note is held and turns 0 after its length; the voice goes on sounding (a release)
+until it ends: with `end`, when all its `env`s have finished their release, or when it has been
+quiet (below -80 dB) for 50 ms after the gate closed. `play` starts a voice too, at pitch 60 (C4),
+with `from` set: that is how a take is played.
+
+Built-in values in a voice:
+
+{voice}
+### The sound code
+
+Built-in values in `process`:
+
+{process}
+### Code
+
+- `var NAME = VALUE`: state, kept from sample to sample. It starts with VALUE when the context
+  starts (at a note's start in a voice; when the song starts in `process`).
+- `delay NAME SECONDS`: a delay line holding up to SECONDS. `NAME.write(x)` adds a sample;
+  `NAME.read(seconds)` gives what was written that long ago (read before you write: 1 sample is the
+  least).
+- `filter NAME`: a filter. `NAME.lp(x, cutoff, q)` low-pass, `.hp` high-pass, `.bp` band-pass,
+  `.notch`; cutoff in Hz, q from 0.05 (0.7 is flat). Call it once per sample.
+- `env NAME` (in a voice): `NAME.adsr(attack, decay, sustain, release)` gives an envelope 0 to 1
+  that follows `gate` (times in seconds, sustain 0 to 1); `NAME.done` is 1 once its release is over.
+- `let NAME = VALUE`: a name for a value, this sample only.
+- `NAME = VALUE`: sets a `var`, a `let`, or a value marked "set it".
+- `if CONDITION {{ … }} else if … {{ … }} else {{ … }}`
+- `end`: the voice stops.
+
+State is declared at the top level of its block, not inside an `if`. A knob is read like a value;
+only commands change it.
+
+Values are numbers. `+ - * / %` (the remainder never negative), `< <= > >= == !=` give 1 or 0,
+`&& || !`, `CONDITION ? A : B`. A take's sound: `NAME.read(seconds)` (both sides mixed),
+`NAME.l(seconds)`, `NAME.r(seconds)`, and `NAME.length` in seconds.
+
+Functions:
+
+{functions}
+A phase for `sine`, `saw`, `square` and `tri` goes from 0 to 1 once per cycle:
+`phase = wrap(phase + freq / rate)`.
+
+Examples:
+
+{bass}
+{echo}
+{kick}
+## Patterns
+
+A pattern is a file `score/NAME.pat`: one command a line, `TIME TARGET VERB …`, the time in beats
+from the pattern's start (decimals allowed, lines in any order). `length BEATS` on a line of its
+own gives the pattern's length; otherwise it ends where its last command ends. The song is the
+pattern `song`, played from beat 0.
+
+- `TIME NODE note PITCH [vel V] [len BEATS]`: a note. PITCH is a name, `C4`, `F#2`, `Bb3` (C4 is
+  middle C, note number 60), or a note number. vel 0 to 1 ({note_vel} if not said); len {note_len} beat if not said.
+- `TIME NODE play [from SECONDS] [len BEATS] [vel V] [times N]`: starts a voice at pitch 60, with
+  `from` set (for a take); without `len` it sounds until it ends itself.
+- `TIME NODE set KNOB VALUE`: the knob takes the value at once.
+- `TIME NODE ramp KNOB [FROM] -> TO over BEATS [linear|exp|smooth]`: the knob moves from FROM
+  (or from where it is) to TO. `exp` is even in ratios (for frequencies), `smooth` eases in and out.
+- `TIME PATTERN play [len BEATS] [times N]`: plays another pattern there; `times` repeats it,
+  each repeat its length (or `len`) after the last. `len` cuts it: commands from that beat on are
+  left out and notes are shortened to it.
+- `TIME clock tempo BPM`: the tempo from that beat on (120 until the first). Tempo commands count
+  wherever they are, in any pattern.
+
+Every time is in beats; the tempo turns beats into seconds. Instruments see only seconds.
+
+Examples:
+
+{song}
+{bassline}
+## Rules that hold everywhere
+
+- The same files always make the same sound: `noise()` is seeded from the node's name and the
+  voice.
+- An instrument does not know the time in the song: all of "when" is in the patterns.
+- A value that is not a number (a division by zero) never goes further: the node's sound is
+  silence there, and the render says so.
+- After the music ends, the render goes on while there is sound (an echo, a release), at most 10
+  seconds, and ends when it has been silent for 0.2 seconds.
+
+## The program
+
+- `opendaw new FOLDER`: a starter project (the examples above).
+- `opendaw check FOLDER`: reads every file and says what is wrong, every file's first mistake.
+- `opendaw render FOLDER [-o FILE.wav] [--pattern NAME] [--node NAME] [--note PITCH [--len BEATS] [--vel V]] [--bits 16|24|32] [--rate HZ]`:
+  writes a WAV file (FOLDER/render.wav if not said; 32-bit float if not said). `--pattern` plays
+  one pattern instead of the song; `--node` gives only that node's sound (in the song, or with
+  `--note`, alone, playing one note).
+- `opendaw measure FOLDER [the same choices] [--json]`: renders and gives numbers: length, peak,
+  level, pitch, brightness.
+- `opendaw reference`: this text.
+"#,
+        graph = graph,
+        voice = table(Kind::Voice),
+        process = table(Kind::Process),
+        functions = functions,
+        bass = example("node", "nodes/bass.node"),
+        echo = example("node", "nodes/echo.node"),
+        kick = example("node", "nodes/kick.node"),
+        song = example("pat", "score/song.pat"),
+        bassline = example("pat", "score/bassline.pat"),
+        note_vel = crate::score::NOTE_VEL,
+        note_len = crate::score::NOTE_LEN,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every example compiles: the reference cannot say what the program does not do.
+    #[test]
+    fn every_example_is_valid() {
+        let text = reference();
+        let mut count = 0;
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find("```") {
+            let after = &rest[at + 3..];
+            let lang_end = after.find('\n').unwrap();
+            let lang = &after[..lang_end];
+            let body_end = after[lang_end..].find("```").unwrap() + lang_end;
+            let body = &after[lang_end + 1..body_end];
+            match lang {
+                "node" => {
+                    crate::node::compile_node("example", "example.node", body, None).unwrap();
+                    count += 1;
+                }
+                "pat" => {
+                    crate::score::parse_pattern("example", "example.pat", body).unwrap();
+                    count += 1;
+                }
+                _ => {}
+            }
+            rest = &after[body_end + 3..];
+        }
+        assert_eq!(count, 5);
+    }
+
+    #[test]
+    fn every_builtin_and_function_is_explained() {
+        let text = reference();
+        for kind in [Kind::Voice, Kind::Process] {
+            for (name, ..) in builtins(kind) {
+                assert!(text.contains(&format!("- `{name}`")), "{name}");
+            }
+        }
+        for (name, ..) in FUNCTIONS {
+            assert!(text.contains(&format!("- `{name}(")), "{name}");
+        }
+    }
+}

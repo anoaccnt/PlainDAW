@@ -1,0 +1,277 @@
+//! Whole projects, written as files, checked, rendered and measured.
+
+use std::path::{Path, PathBuf};
+
+use opendaw::engine::{render, Rendered, Request};
+use opendaw::measure::measure;
+use opendaw::project::{load, Project};
+use opendaw::starter;
+use opendaw::timeline::{build, Action, Start};
+
+fn folder(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn write(dir: &Path, files: &[(&str, &str)]) {
+    for (path, text) in files {
+        let full = dir.join(path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, text).unwrap();
+    }
+}
+
+fn project(name: &str, files: &[(&str, &str)]) -> Project {
+    let dir = folder(name);
+    write(&dir, files);
+    match load(&dir) {
+        Ok(p) => p,
+        Err(e) => panic!("{name}: {}", e.iter().map(|d| d.to_string()).collect::<Vec<_>>().join("\n")),
+    }
+}
+
+fn mistakes(name: &str, files: &[(&str, &str)]) -> Vec<String> {
+    let dir = folder(name);
+    write(&dir, files);
+    load(&dir).err().unwrap_or_default().into_iter().map(|d| d.to_string()).collect()
+}
+
+fn song(p: &Project) -> Rendered {
+    render(p, &Request::default()).unwrap()
+}
+
+const SINE: &str = "in notes\nout audio\nknob gain 0 .. 1 = 1\nvoice {\n var ph = 0\n env e\n ph = wrap(ph + freq / rate)\n out = sine(ph) * 0.5 * gain * e.adsr(0.005, 0, 1, 0.01)\n}\n";
+
+#[test]
+fn the_starter_song() {
+    let p = project("starter", &starter::FILES);
+    let a = song(&p);
+    assert!(a.warnings.is_empty(), "{:?}", a.warnings);
+    let m = measure(&a);
+    assert!((a.end_frame as f64 / 48000.0 - 32.0 * 60.0 / 112.0).abs() < 0.001); // 32 beats at 112 bpm
+    assert!(m.peak_db < -0.5 && m.peak_db > -6.0, "{}", m.peak_db);
+    assert_eq!(m.clipped, 0);
+    assert!(m.sound_seconds > 17.0 && m.seconds < 27.2, "{} {}", m.sound_seconds, m.seconds);
+    // The same files, the same sound, to the last bit.
+    assert_eq!(a, song(&p));
+}
+
+#[test]
+fn one_note_alone_is_measured_as_written() {
+    let p = project("alone", &starter::FILES);
+    let note = |node: &str, pitch: f64, len: f64| {
+        let start = Start::Note { node: node.into(), pitch, vel: 0.8, len };
+        measure(&render(&p, &Request { start, ..Request::default() }).unwrap())
+    };
+    let bass = note("bass", 33.0, 2.0); // A1
+    assert!((bass.pitch_hz.unwrap() - 55.0).abs() < 0.3, "{:?}", bass.pitch_hz);
+    let keys = note("keys", 57.0, 2.0); // A3
+    assert!((keys.pitch_hz.unwrap() - 220.0).abs() < 0.5, "{:?}", keys.pitch_hz);
+    // A note's length is in beats (120 by default): 2 beats, then its release of 1.5 s.
+    assert!((keys.sound_seconds - 2.5).abs() < 0.2, "{}", keys.sound_seconds);
+    let kick = note("kick", 36.0, 0.25);
+    assert!(kick.sound_seconds < 2.5, "{}", kick.sound_seconds);
+}
+
+#[test]
+fn tempo_turns_beats_into_seconds() {
+    let p = project(
+        "tempo",
+        &[
+            ("graph", "tone -> out\n"),
+            ("nodes/tone.node", SINE),
+            ("score/song.pat", "0 clock tempo 60\n1 tone note A4 len 1\n2 clock tempo 120\n3 tone note A4 len 1\n"),
+        ],
+    );
+    let t = build(&p, &Start::default(), 48000.0).unwrap();
+    let ons: Vec<u64> = t.actions["tone"].iter().filter(|a| matches!(a.action, Action::NoteOn { .. })).map(|a| a.frame).collect();
+    // Beat 1 at 60 bpm is 1 s; beat 3 is 2 s plus one beat at 120 bpm.
+    assert_eq!(ons, vec![48000, 120000]);
+    let r = song(&p);
+    let first = r.left.iter().position(|v| v.abs() > 1e-6).unwrap();
+    assert!((48000..48010).contains(&first), "{first}");
+}
+
+#[test]
+fn ramps_move_knobs() {
+    let p = project(
+        "ramp",
+        &[
+            ("graph", "tone -> out\n"),
+            ("nodes/tone.node", SINE),
+            ("score/song.pat", "0 tone set gain 0\n0 tone note A4 len 4\n0 tone ramp gain 0 -> 1 over 4\n"),
+        ],
+    );
+    let r = song(&p);
+    let level = |from: f64, to: f64| {
+        let (a, b) = ((from * 48000.0) as usize, (to * 48000.0) as usize);
+        r.left[a..b].iter().map(|v| v.abs()).fold(0.0f32, f32::max)
+    };
+    // 4 beats at 120 bpm: the gain is 1/4 at 0.5 s, 3/4 at 1.5 s.
+    assert!(level(0.0, 0.1) < 0.03);
+    assert!((level(0.4, 0.5) - 0.125).abs() < 0.01, "{}", level(0.4, 0.5));
+    assert!((level(1.4, 1.5) - 0.375).abs() < 0.01, "{}", level(1.4, 1.5));
+}
+
+#[test]
+fn patterns_play_patterns() {
+    let p = project(
+        "nested",
+        &[
+            ("graph", "tone -> out\n"),
+            ("nodes/tone.node", SINE),
+            ("score/four.pat", "length 4\n0 tone note C4 len 0.5\n1 tone note D4 len 0.5\n2 tone note E4 len 2\n3 tone note F4 len 0.5\n"),
+            ("score/song.pat", "0 four play len 2.5 times 3\n10 four play\n"),
+        ],
+    );
+    let t = build(&p, &Start::default(), 48000.0).unwrap();
+    let ons: Vec<u64> = t.actions["tone"].iter().filter(|a| matches!(a.action, Action::NoteOn { .. })).map(|a| a.frame / 24000).collect();
+    // Three repeats 2.5 beats apart, each cut after beat 2.5 (C, D, E), then the whole pattern.
+    assert_eq!(ons, vec![0, 1, 2, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13]);
+    // E4 cut at 2.5 beats: it ends half a beat after it starts.
+    let first_e = t.actions["tone"].iter().position(|a| matches!(a.action, Action::NoteOn { pitch, .. } if pitch == 64.0)).unwrap();
+    let id = match t.actions["tone"][first_e].action {
+        Action::NoteOn { id, .. } => id,
+        _ => unreachable!(),
+    };
+    let off = t.actions["tone"].iter().find(|a| a.action == Action::NoteOff { id }).unwrap();
+    assert_eq!(off.frame - t.actions["tone"][first_e].frame, 12000);
+    assert_eq!(t.end_beat, 14.0);
+}
+
+#[test]
+fn takes_are_played_from_where_they_are_asked() {
+    let dir = folder("takes");
+    std::fs::create_dir_all(dir.join("takes")).unwrap();
+    let spec = hound::WavSpec { channels: 1, sample_rate: 44100, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    let mut w = hound::WavWriter::create(dir.join("takes/a440.wav"), spec).unwrap();
+    for i in 0..44100 {
+        w.write_sample(((std::f64::consts::TAU * 440.0 * i as f64 / 44100.0).sin() * 16000.0) as i16).unwrap();
+    }
+    w.finalize().unwrap();
+    write(
+        &dir,
+        &[
+            ("graph", "player -> out\n"),
+            (
+                "nodes/player.node",
+                "in notes\nout audio\ntake t \"takes/a440.wav\"\nvoice {\n out = t.read(from + age) * vel\n if from + age >= t.length {\n end\n }\n}\n",
+            ),
+            ("score/song.pat", "0 player play\n4 player play from 0.75\n"),
+        ],
+    );
+    let p = load(&dir).unwrap();
+    let r = song(&p);
+    let m = measure(&r);
+    assert!((m.pitch_hz.unwrap() - 440.0).abs() < 1.0, "{:?}", m.pitch_hz);
+    // The whole take (1 s) from beat 0; from 0.75 s at beat 4 (2 s): it ends at 2.25 s.
+    assert!((m.sound_seconds - 2.25).abs() < 0.01, "{}", m.sound_seconds);
+    let at = |s: f64| r.left[((s * 48000.0) as usize)..((s * 48000.0) as usize + 480)].iter().map(|v| v.abs()).fold(0.0f32, f32::max);
+    assert!(at(0.5) > 0.4 && at(1.5) < 1e-6 && at(2.1) > 0.4);
+}
+
+#[test]
+fn voices_are_shared_and_stolen() {
+    let p = project(
+        "voices",
+        &[
+            ("graph", "tone -> out\n"),
+            ("nodes/tone.node", &SINE.replace("knob gain", "voices 1\nknob gain")),
+            ("score/song.pat", "0 tone note C4 len 4\n1 tone note G4 len 1\n"),
+        ],
+    );
+    let r = song(&p);
+    // One voice: G4 takes it from C4; after G4's length, nothing sounds.
+    let m = measure(&Rendered { left: r.left[26000..46000].to_vec(), right: r.right[26000..46000].to_vec(), ..r.clone() });
+    assert!((m.pitch_hz.unwrap() - 392.0).abs() < 1.0, "{:?}", m.pitch_hz);
+    assert!(measure(&r).sound_seconds < 1.1);
+}
+
+#[test]
+fn invalid_numbers_become_silence_and_are_reported() {
+    let p = project(
+        "nan",
+        &[
+            ("graph", "bad -> out\n"),
+            ("nodes/bad.node", "in notes\nout audio\nvoice {\n out = 0 / (age - age)\n}\n"),
+            ("score/song.pat", "0 bad note C4 len 0.5\n"),
+        ],
+    );
+    let r = song(&p);
+    assert!(r.left.iter().all(|v| *v == 0.0));
+    assert_eq!(r.warnings.len(), 1);
+    assert!(r.warnings[0].contains("`bad`"), "{}", r.warnings[0]);
+}
+
+#[test]
+fn a_voice_that_never_ends_is_reported() {
+    let p = project(
+        "drone",
+        &[
+            ("graph", "drone -> out\n"),
+            ("nodes/drone.node", "in notes\nout audio\nvoice {\n var ph = 0\n ph = wrap(ph + freq / rate)\n out = sine(ph) * 0.3\n}\n"),
+            ("score/song.pat", "0 drone note A4 len 1\n"),
+        ],
+    );
+    let r = render(&p, &Request { tail: 1.0, ..Request::default() }).unwrap();
+    assert!((r.seconds() - 1.5).abs() < 0.01, "{}", r.seconds());
+    assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
+    assert!(r.warnings[0].contains("still sounding"), "{}", r.warnings[0]);
+}
+
+#[test]
+fn listening_to_one_node_in_the_song() {
+    let p = project("tap", &starter::FILES);
+    let req = Request { tap: Some("bass".into()), ..Request::default() };
+    let bass = measure(&render(&p, &req).unwrap());
+    let all = measure(&song(&p));
+    assert!(bass.rms_db < all.rms_db - 1.0);
+    assert!(bass.sound_seconds < 17.5, "{}", bass.sound_seconds); // (the bass ends with the song; the echo does not)
+}
+
+#[test]
+fn every_file_says_its_first_mistake() {
+    let m = mistakes(
+        "mistakes",
+        &[
+            ("graph", "bass -> out\n"),
+            ("nodes/bass.node", "in notes\nout audio\nvoice {\n out = sine(phse)\n}\n"),
+            ("nodes/lead.node", "in notes\nout audio\nvoices 99\nvoice {\n out = 0\n}\n"),
+            ("score/song.pat", "0 bass nite C4\n"),
+        ],
+    );
+    assert_eq!(m.len(), 3, "{m:?}");
+    assert!(m[0].starts_with("nodes/bass.node:4:13: there is no `phse`"), "{}", m[0]);
+    assert!(m[1].starts_with("nodes/lead.node:3:1:"), "{}", m[1]);
+    assert!(m[2].starts_with("score/song.pat:1:8:"), "{}", m[2]);
+}
+
+#[test]
+fn the_parts_must_fit_together() {
+    let base = |graph: &'static str, pat: &'static str| {
+        vec![
+            ("graph", graph),
+            ("nodes/tone.node", SINE),
+            ("nodes/fx.node", "in audio\nout audio\nprocess {\n out = in\n}\n"),
+            ("score/song.pat", pat),
+        ]
+    };
+    let one = |name: &str, graph: &'static str, pat: &'static str| {
+        let m = mistakes(name, &base(graph, pat));
+        assert_eq!(m.len(), 1, "{m:?}");
+        m[0].clone()
+    };
+    assert!(one("m1", "tone -> fx -> fx2\n", "").contains("there is no node `fx2`"));
+    assert!(one("m2", "fx -> tone\n", "").contains("`tone` takes no sound"));
+    assert!(one("m3", "tone -> fx -> fx\n", "").contains("in a circle"));
+    assert!(one("m4", "tone -> out\n", "0 tnoe note C4\n").contains("Did you mean `tone`"));
+    assert!(one("m5", "tone -> out\n", "0 fx note C4\n").contains("plays no notes"));
+    assert!(one("m6", "tone -> out\n", "0 tone set gian 1\n").contains("has no knob `gian`: it has gain"));
+    assert!(one("m7", "tone -> out\n", "0 tone set gain 3\n").contains("goes from 0 to 1, not to 3"));
+    assert!(one("m8", "tone -> out\n", "0 song play\n").contains("in a circle"));
+    assert!(one("m9", "tone -> out\n", "0 tone tempo 90\n").contains("for the clock"));
+    assert!(one("m10", "out -> fx\n", "").contains("nothing comes out of it"));
+    assert!(one("m11", "tone -> out\n", "length 2\n3 tone note C4\n").contains("past the pattern's length"));
+}

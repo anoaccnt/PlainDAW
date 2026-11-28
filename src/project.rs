@@ -1,0 +1,374 @@
+//! A project: a folder holding `graph`, `nodes/*.node`, `score/*.pat` and the takes.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use crate::error::{did_you_mean, Diag};
+use crate::node::{compile_node, NodeDef};
+use crate::score::{parse_pattern, Pattern, Verb};
+
+pub const OUT: &str = "out";
+pub const CLOCK: &str = "clock";
+pub const SONG: &str = "song";
+
+#[derive(Debug, Clone)]
+pub struct Edge {
+    pub from: String,
+    pub to: String,
+    pub line: usize,
+    pub col: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct Project {
+    pub root: PathBuf,
+    pub nodes: BTreeMap<String, NodeDef>,
+    pub patterns: BTreeMap<String, Pattern>,
+    pub edges: Vec<Edge>,
+}
+
+fn valid_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && !name.contains("->")
+}
+
+/// Every file of a kind in a folder of the project, sorted by name: (name, path as the project says it).
+fn files(root: &Path, folder: &str, ext: &str, errors: &mut Vec<Diag>) -> Vec<(String, String, PathBuf)> {
+    let dir = root.join(folder);
+    let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some(ext) || !path.is_file() {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        let rel = format!("{folder}/{stem}.{ext}");
+        if !valid_name(stem) {
+            errors.push(Diag::at(
+                &rel,
+                0,
+                0,
+                format!("`{stem}` cannot be a name: use letters, digits, `_` and `-`, starting with a letter"),
+            ));
+            continue;
+        }
+        if stem == OUT || stem == CLOCK {
+            errors.push(Diag::at(&rel, 0, 0, format!("`{stem}` is the name of something built in: pick another name")));
+            continue;
+        }
+        out.push((stem.to_string(), rel, path));
+    }
+    out.sort();
+    out
+}
+
+/// Everything in the folder, checked. Every mistake found is given back, a file's first one each.
+pub fn load(root: &Path) -> Result<Project, Vec<Diag>> {
+    let mut errors = Vec::new();
+    if !root.is_dir() {
+        return Err(vec![Diag::new(format!("{} is not a project folder", root.display()))]);
+    }
+    let mut nodes = BTreeMap::new();
+    for (name, rel, path) in files(root, "nodes", "node", &mut errors) {
+        match std::fs::read_to_string(&path) {
+            Ok(src) => match compile_node(&name, &rel, &src, Some(root)) {
+                Ok(node) => {
+                    nodes.insert(name, node);
+                }
+                Err(d) => errors.push(d),
+            },
+            Err(e) => errors.push(Diag::at(&rel, 0, 0, format!("could not be read: {e}"))),
+        }
+    }
+    let mut patterns = BTreeMap::new();
+    for (name, rel, path) in files(root, "score", "pat", &mut errors) {
+        if nodes.contains_key(&name) {
+            errors.push(Diag::at(
+                &rel,
+                0,
+                0,
+                format!("`{name}` is the name of a node too (nodes/{name}.node): commands could not tell them apart"),
+            ));
+            continue;
+        }
+        match std::fs::read_to_string(&path) {
+            Ok(src) => match parse_pattern(&name, &rel, &src) {
+                Ok(p) => {
+                    patterns.insert(name, p);
+                }
+                Err(d) => errors.push(d),
+            },
+            Err(e) => errors.push(Diag::at(&rel, 0, 0, format!("could not be read: {e}"))),
+        }
+    }
+    let edges = match std::fs::read_to_string(root.join("graph")) {
+        Ok(src) => match parse_graph(&src) {
+            Ok(e) => e,
+            Err(d) => {
+                errors.push(d);
+                Vec::new()
+            }
+        },
+        Err(_) => Vec::new(), // (no graph: nothing is heard, but the project can still be checked)
+    };
+    let project = Project { root: root.to_path_buf(), nodes, patterns, edges };
+    if errors.is_empty() {
+        errors.extend(project.check_graph());
+        errors.extend(project.check_patterns());
+    }
+    if errors.is_empty() {
+        Ok(project)
+    } else {
+        Err(errors)
+    }
+}
+
+/// `a -> b -> c` a line: sound goes from left to right.
+pub fn parse_graph(src: &str) -> Result<Vec<Edge>, Diag> {
+    let mut edges = Vec::new();
+    for (i, raw) in src.lines().enumerate() {
+        let line = match raw.find('#') {
+            Some(k) => &raw[..k],
+            None => raw,
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let mut names = Vec::new();
+        let mut offset = 0;
+        for part in line.split("->") {
+            let col = offset + part.len() - part.trim_start().len() + 1;
+            let name = part.trim();
+            if name.is_empty() || !valid_name(name) {
+                let what = if name.is_empty() { "a name is missing".to_string() } else { format!("`{name}` is not a name") };
+                return Err(Diag::at("graph", i + 1, col, format!("{what}: a line of the graph is `a -> b`, sound going from a to b")));
+            }
+            names.push((name.to_string(), col));
+            offset += part.len() + 2;
+        }
+        if names.len() < 2 {
+            return Err(Diag::at("graph", i + 1, 1, "a line of the graph is `a -> b`, sound going from a to b"));
+        }
+        for pair in names.windows(2) {
+            edges.push(Edge { from: pair[0].0.clone(), to: pair[1].0.clone(), line: i + 1, col: pair[1].1 });
+        }
+    }
+    Ok(edges)
+}
+
+impl Project {
+    pub fn names(&self) -> Vec<&str> {
+        self.nodes.keys().map(|s| s.as_str()).collect()
+    }
+
+    fn check_graph(&self) -> Vec<Diag> {
+        let mut errors = Vec::new();
+        for e in &self.edges {
+            let unknown = |name: &str| {
+                let mut all = self.names();
+                all.push(OUT);
+                format!("there is no node `{name}` (nodes/{name}.node).{}", did_you_mean(name, all))
+            };
+            if e.from == OUT {
+                errors.push(Diag::at("graph", e.line, 1, "`out` is where the sound goes: nothing comes out of it"));
+            } else if !self.nodes.contains_key(&e.from) {
+                errors.push(Diag::at("graph", e.line, 1, unknown(&e.from)));
+            }
+            if e.to != OUT {
+                match self.nodes.get(&e.to) {
+                    None => errors.push(Diag::at("graph", e.line, e.col, unknown(&e.to))),
+                    Some(n) if !n.takes_audio() => errors.push(Diag::at(
+                        "graph",
+                        e.line,
+                        e.col,
+                        format!("`{}` takes no sound: it would need `in audio` (nodes/{}.node)", e.to, e.to),
+                    )),
+                    _ => {}
+                }
+            }
+        }
+        if errors.is_empty() {
+            if let Err(cycle) = self.order(None) {
+                errors.push(Diag::at("graph", 0, 0, format!("sound goes round in a circle: {}", cycle.join(" -> "))));
+            }
+        }
+        errors
+    }
+
+    /// Who feeds a node (or `out`).
+    pub fn inputs(&self, to: &str) -> Vec<String> {
+        let mut seen = HashSet::new();
+        self.edges.iter().filter(|e| e.to == to && seen.insert(e.from.clone())).map(|e| e.from.clone()).collect()
+    }
+
+    /// The nodes that are heard at `to` (`out` when `None`), each after those that feed it.
+    pub fn order(&self, to: Option<&str>) -> Result<Vec<String>, Vec<String>> {
+        let target = to.unwrap_or(OUT).to_string();
+        let mut order = Vec::new();
+        let mut state: HashMap<String, u8> = HashMap::new(); // 1 visiting, 2 done
+        fn visit(
+            p: &Project,
+            n: &str,
+            state: &mut HashMap<String, u8>,
+            order: &mut Vec<String>,
+            path: &mut Vec<String>,
+        ) -> Result<(), Vec<String>> {
+            match state.get(n) {
+                Some(2) => return Ok(()),
+                Some(1) => {
+                    let start = path.iter().position(|x| x == n).unwrap_or(0);
+                    let mut cycle = path[start..].to_vec();
+                    cycle.push(n.to_string());
+                    return Err(cycle);
+                }
+                _ => {}
+            }
+            state.insert(n.to_string(), 1);
+            path.push(n.to_string());
+            for i in p.inputs(n) {
+                visit(p, &i, state, order, path)?;
+            }
+            path.pop();
+            state.insert(n.to_string(), 2);
+            if n != OUT {
+                order.push(n.to_string());
+            }
+            Ok(())
+        }
+        let mut path = Vec::new();
+        visit(self, &target, &mut state, &mut order, &mut path)?;
+        if to.is_none() {
+            // (a circle among nodes that are not heard is still a mistake)
+            let mut unheard = Vec::new();
+            for n in self.nodes.keys() {
+                visit(self, n, &mut state, &mut unheard, &mut path)?;
+            }
+        }
+        Ok(order)
+    }
+
+    /// Each command, checked against what it is sent to.
+    fn check_patterns(&self) -> Vec<Diag> {
+        let mut errors = Vec::new();
+        for p in self.patterns.values() {
+            for ev in &p.events {
+                if let Err(d) = self.check_event(p, ev) {
+                    errors.push(d);
+                    break;
+                }
+            }
+            if errors.is_empty() {
+                if let Err(d) = self.pattern_length(&p.name, &mut Vec::new()) {
+                    errors.push(d);
+                }
+            }
+            if let (Some(length), true) = (p.length, errors.is_empty()) {
+                if let Some(ev) = p.events.iter().find(|e| e.time >= length) {
+                    errors.push(Diag::at(
+                        &p.file,
+                        ev.line,
+                        ev.col,
+                        format!("this command is at beat {}, past the pattern's length {length}", ev.time),
+                    ));
+                }
+            }
+        }
+        errors
+    }
+
+    fn check_event(&self, p: &Pattern, ev: &crate::score::PatEvent) -> Result<(), Diag> {
+        let err = |msg: String| Diag::at(&p.file, ev.line, ev.target_col, msg);
+        let t = ev.target.as_str();
+        if t == CLOCK {
+            return match ev.verb {
+                Verb::Tempo { .. } => Ok(()),
+                _ => Err(err("the clock takes `tempo BPM` only".into())),
+            };
+        }
+        if let Verb::Tempo { .. } = ev.verb {
+            return Err(err(format!("`tempo` is for the clock: `{} clock tempo …`", ev.time)));
+        }
+        if self.patterns.contains_key(t) {
+            return match ev.verb {
+                Verb::Play { from: None, vel: None, .. } => Ok(()),
+                Verb::Play { .. } => Err(err(format!("`{t}` is a pattern: it takes `len` and `times`, not `from` or `vel`"))),
+                _ => Err(err(format!("`{t}` is a pattern: it can only be played (`{} {t} play`)", ev.time))),
+            };
+        }
+        let Some(node) = self.nodes.get(t) else {
+            let mut all: Vec<&str> = self.names();
+            all.extend(self.patterns.keys().map(|s| s.as_str()));
+            all.push(CLOCK);
+            return Err(err(format!("there is no node or pattern `{t}`.{}", did_you_mean(t, all))));
+        };
+        match &ev.verb {
+            Verb::Note { .. } if !node.plays_notes() => Err(err(format!("`{t}` plays no notes: it has no `voice` ({})", node.file))),
+            Verb::Play { .. } if !node.plays_notes() => Err(err(format!("`{t}` has no `voice` to play ({})", node.file))),
+            Verb::Play { times, len: None, .. } if *times > 1 => Err(err("`times` repeats something with a length: give `len` too".into())),
+            Verb::Set { knob, value } | Verb::Ramp { knob, to: value, .. } => {
+                let Some(k) = node.knob(knob) else {
+                    let names: Vec<&str> = node.knobs.iter().map(|k| k.name.as_str()).collect();
+                    let list = if names.is_empty() { "it has none".to_string() } else { format!("it has {}", names.join(", ")) };
+                    return Err(err(format!("`{t}` has no knob `{knob}`: {list}.{}", did_you_mean(knob, names.iter().copied()))));
+                };
+                let k = &node.knobs[k];
+                let from = if let Verb::Ramp { from, .. } = &ev.verb { *from } else { None };
+                for v in std::iter::once(*value).chain(from) {
+                    if v < k.min || v > k.max {
+                        return Err(err(format!("`{t}.{knob}` goes from {} to {}, not to {v}", k.min, k.max)));
+                    }
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// A pattern's length in beats: its `length`, else where its last command ends.
+    pub fn pattern_length(&self, name: &str, stack: &mut Vec<String>) -> Result<f64, Diag> {
+        let p = &self.patterns[name];
+        if stack.iter().any(|s| s == name) {
+            stack.push(name.to_string());
+            return Err(Diag::at(&p.file, 0, 0, format!("patterns play each other in a circle: {}", stack.join(" -> "))));
+        }
+        stack.push(name.to_string());
+        let mut end: f64 = 0.0;
+        for ev in &p.events {
+            let dur = match &ev.verb {
+                Verb::Note { len, .. } => *len,
+                Verb::Ramp { over, .. } => *over,
+                Verb::Play { len, times, .. } => {
+                    let one = match (len, self.patterns.contains_key(&ev.target)) {
+                        (Some(l), _) => *l,
+                        (None, true) => self.pattern_length(&ev.target, stack)?,
+                        (None, false) => 0.0,
+                    };
+                    one * *times as f64
+                }
+                _ => 0.0,
+            };
+            end = end.max(ev.time + dur);
+        }
+        stack.pop();
+        Ok(p.length.unwrap_or(end))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn graph_lines() {
+        let e = parse_graph("bass -> echo -> out  # the bass\n\nkeys->out\n").unwrap();
+        assert_eq!(e.len(), 3);
+        assert_eq!((e[1].from.as_str(), e[1].to.as_str(), e[1].col), ("echo", "out", 17));
+        assert_eq!(e[2].from, "keys");
+        assert!(parse_graph("bass ->").unwrap_err().message.contains("missing"));
+        assert!(parse_graph("bass").unwrap_err().message.contains("`a -> b`"));
+        assert!(parse_graph("ba ss -> out").unwrap_err().message.contains("not a name"));
+    }
+}

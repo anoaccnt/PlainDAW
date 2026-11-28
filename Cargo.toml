@@ -1,0 +1,15 @@
+[package]
+name = "opendaw"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "A minimal, AI-friendly DAW"
+
+[dependencies]
+hound = "3.5"
+
+[profile.release]
+debug = 1
+
+[profile.dev]
+opt-level = 1 # (renders sound in tests: unoptimized code is far too slow)
