@@ -265,7 +265,6 @@ fn the_parts_must_fit_together() {
     };
     assert!(one("m1", "tone -> fx -> fx2\n", "").contains("there is no node `fx2`"));
     assert!(one("m2", "fx -> tone\n", "").contains("`tone` takes no sound"));
-    assert!(one("m3", "tone -> fx -> fx\n", "").contains("in a circle"));
     assert!(one("m4", "tone -> out\n", "0 tnoe note C4\n").contains("Did you mean `tone`"));
     assert!(one("m5", "tone -> out\n", "0 fx note C4\n").contains("plays no notes"));
     assert!(one("m6", "tone -> out\n", "0 tone set gian 1\n").contains("has no knob `gian`: it has gain"));
@@ -465,4 +464,44 @@ fn a_node_played_but_not_in_the_graph_is_pointed_out() {
         ],
     );
     assert_eq!(p.played_but_not_heard(), [("lost".to_string(), "score/song.pat".to_string())]);
+}
+
+#[test]
+fn sound_that_goes_round_in_a_circle_comes_back_a_sample_later() {
+    const IMPULSE: &str = "out audio\nprocess {\n var n = 0\n n += 1\n out = n == 1 ? 1 : 0\n}\n";
+    const HALF: &str = "in audio\nout audio\nprocess {\n out = in * 0.5\n}\n";
+    // A node into itself: 1, then half of it again each sample.
+    let p = project(
+        "feedback",
+        &[
+            ("graph", "imp -> fb -> out\nfb -> fb\n"),
+            ("nodes/imp.node", IMPULSE),
+            ("nodes/fb.node", HALF),
+            ("score/song.pat", "length 1\n"),
+        ],
+    );
+    let a = song(&p);
+    assert_eq!(a.left[..4], [0.5, 0.25, 0.125, 0.0625]);
+    // Round two nodes: a hears the impulse and b; b hears a.
+    let files = [
+        ("graph", "imp -> a -> b -> out\nb -> a\n"),
+        ("nodes/imp.node", IMPULSE),
+        ("nodes/a.node", HALF),
+        ("nodes/b.node", HALF),
+        ("score/song.pat", "length 1\n"),
+    ];
+    let p = project("feedback2", &files);
+    let a = song(&p);
+    assert_eq!(a.left[..4], [0.25, 0.0625, 0.015625, 0.00390625]);
+    // The same to the bit, whatever the size of the blocks.
+    for size in [1usize, 7, 64] {
+        let mut s = Song::new(&p, &Start::default(), None, 48000).unwrap();
+        let (mut l, mut r) = (vec![0f32; size], vec![0f32; size]);
+        let mut got = Vec::new();
+        while got.len() < 1000 {
+            s.render_block(&mut l, &mut r);
+            got.extend_from_slice(&l);
+        }
+        assert_eq!(&got[..1000], &a.left[..1000], "blocks of {size}");
+    }
 }

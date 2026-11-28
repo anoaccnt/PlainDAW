@@ -224,11 +224,6 @@ impl Project {
                 }
             }
         }
-        if errors.is_empty() {
-            if let Err(cycle) = self.order(None) {
-                errors.push(Diag::at("graph", 0, 0, format!("sound goes round in a circle: {}", cycle.join(" -> "))));
-            }
-        }
         errors
     }
 
@@ -254,56 +249,34 @@ impl Project {
         self.edges.iter().filter(|e| e.to == to && seen.insert(e.from.clone())).map(|e| e.from.clone()).collect()
     }
 
-    /// The nodes that are heard at `to` (`out` when `None`), each after those that feed it.
-    pub fn order(&self, to: Option<&str>) -> Result<Vec<String>, Vec<String>> {
+    /// The nodes that are heard at `to` (`out` when `None`), each after those that feed it. Sound
+    /// may go round in a circle: the wire that closes it brings what the node it comes from made a
+    /// sample before (the order puts that node after).
+    pub fn order(&self, to: Option<&str>) -> Vec<String> {
         let target = to.unwrap_or(OUT).to_string();
         let mut order = Vec::new();
         let mut state: HashMap<String, u8> = HashMap::new(); // 1 visiting, 2 done
-        fn visit(
-            p: &Project,
-            n: &str,
-            state: &mut HashMap<String, u8>,
-            order: &mut Vec<String>,
-            path: &mut Vec<String>,
-        ) -> Result<(), Vec<String>> {
-            match state.get(n) {
-                Some(2) => return Ok(()),
-                Some(1) => {
-                    let start = path.iter().position(|x| x == n).unwrap_or(0);
-                    let mut cycle = path[start..].to_vec();
-                    cycle.push(n.to_string());
-                    return Err(cycle);
-                }
-                _ => {}
+        fn visit(p: &Project, n: &str, state: &mut HashMap<String, u8>, order: &mut Vec<String>) {
+            if state.contains_key(n) {
+                return; // (done, or being visited: a circle, closed by this wire)
             }
             state.insert(n.to_string(), 1);
-            path.push(n.to_string());
             for i in p.feeders(n) {
-                visit(p, &i, state, order, path)?;
+                visit(p, &i, state, order);
             }
-            path.pop();
             state.insert(n.to_string(), 2);
             if n != OUT {
                 order.push(n.to_string());
             }
-            Ok(())
         }
-        let mut path = Vec::new();
-        visit(self, &target, &mut state, &mut order, &mut path)?;
-        if to.is_none() {
-            // (a circle among nodes that are not heard is still a mistake)
-            let mut unheard = Vec::new();
-            for n in self.nodes.keys() {
-                visit(self, n, &mut state, &mut unheard, &mut path)?;
-            }
-        }
-        Ok(order)
+        visit(self, &target, &mut state, &mut order);
+        order
     }
 
     /// Nodes that patterns play but that are not heard: no path in the graph brings their sound to
     /// `out`. Not a mistake (a node can be listened to alone), but most likely one.
     pub fn played_but_not_heard(&self) -> Vec<(String, String)> {
-        let heard: HashSet<String> = self.order(None).unwrap_or_default().into_iter().collect();
+        let heard: HashSet<String> = self.order(None).into_iter().collect();
         let mut out: Vec<(String, String)> = Vec::new();
         for p in self.patterns.values() {
             for ev in &p.events {

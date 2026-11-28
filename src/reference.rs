@@ -149,8 +149,10 @@ be, listen to it: `opendaw measure my-song --node bass --notes` gives the notes 
 One line per path the sound takes: `a -> b -> out` sends a's sound into b, and b's into `out`, the
 sound you hear. Several sounds going into one node are added. A node that receives sound needs
 `in audio`. `a -> b.key` sends a's sound into b's side input `key` instead (see `side`): b hears
-it apart from what comes in (a compressor keyed by the kick). Sound may not go round in a circle.
-A node that no path brings to `out` is not heard. `#` starts a comment.
+it apart from what comes in (a compressor keyed by the kick). Sound may go round in a circle (an
+echo fed back through a distortion: `echo -> drive -> echo`, or a node into itself): the wire
+that closes the circle brings what was made a sample before, so keep the gain round it below 1. A
+node that no path brings to `out` is not heard. `#` starts a comment.
 
 {graph}
 ## Nodes

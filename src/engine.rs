@@ -2,9 +2,9 @@
 //!
 //! A [`Song`] is a project ready to sound: it renders the next block, jumps to a beat (the knobs
 //! taking the values the commands before it gave them), and says where it is. [`render`] plays
-//! one from the start into a buffer; the player plays one through the sound card. The graph has
-//! no circles, so each node renders its whole block after those that feed it: the samples are the
-//! same whatever the block size.
+//! one from the start into a buffer; the player plays one through the sound card. Every node makes
+//! a sample before any makes the next; a wire that closes a circle brings the sample before. The
+//! samples are the same whatever the block size.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -350,98 +350,87 @@ impl NodeRun {
         }
     }
 
-    /// `n` samples from timeline `frame` (on the song's clock `now`), from `input` (and its side
-    /// inputs from `sides`), into `out`.
-    #[allow(clippy::too_many_arguments)]
-    fn block(
-        &mut self,
-        frame: u64,
-        now: u64,
-        n: usize,
-        input: &[Vec<f64>; 2],
-        sides: &[[Vec<f64>; 2]],
-        out: &mut [Vec<f64>; 2],
-        rate: f64,
-    ) {
+    /// One sample at timeline `frame` (on the song's clock `now`), from `input` (and its side
+    /// inputs, each `[left, right]`).
+    fn sample(&mut self, frame: u64, now: u64, input: [f64; 2], sides: &[[f64; 2]], rate: f64) -> [f64; 2] {
         let def = self.def.clone();
         let quiet_limit = (0.05 * rate) as u32;
-        for i in 0..n {
-            let (frame, now) = (frame + i as u64, now + i as u64);
-            self.apply(frame, now, rate);
-            let mut voices = [0.0f64; 2];
-            if let Some(prog) = &def.voice {
-                let base = knob_base(Kind::Voice) as usize;
-                for v in self.voices.iter_mut().filter(|v| v.active) {
-                    let r = &mut v.ctx.regs;
-                    r[slot::GATE as usize] = if v.gate { 1.0 } else { 0.0 };
-                    r[slot::AGE as usize] = (now - v.started) as f64 / rate;
-                    r[slot::SINCE as usize] = (now - v.since) as f64 / rate;
-                    r[slot::OUT as usize] = 0.0;
-                    r[slot::PAN as usize] = 0.0;
-                    r[slot::OUTL as usize] = 0.0;
-                    r[slot::OUTR as usize] = 0.0;
-                    r[base..base + self.knobs.len()].copy_from_slice(&self.knobs);
-                    run_code(&prog.code, &mut v.ctx, &def, rate);
-                    let r = &v.ctx.regs;
-                    let (l, rr) = if prog.stereo {
-                        (r[slot::OUTL as usize], r[slot::OUTR as usize])
-                    } else {
-                        let out = r[slot::OUT as usize];
-                        let pan = r[slot::PAN as usize].clamp(-1.0, 1.0);
-                        (out * (1.0 - pan).min(1.0), out * (1.0 + pan).min(1.0))
-                    };
-                    voices[0] += l;
-                    voices[1] += rr;
-                    if v.ctx.ended {
-                        v.active = false;
-                    } else if !v.gate {
-                        if v.ctx.envs_done() {
-                            v.active = false;
-                        } else if l.abs() < VOICE_SILENT && rr.abs() < VOICE_SILENT {
-                            v.quiet += 1;
-                            if v.quiet > quiet_limit {
-                                v.active = false;
-                            }
-                        } else {
-                            v.quiet = 0;
-                        }
-                    }
-                }
-            }
-            let sample = match &def.process {
-                Some(prog) => {
-                    let mut s = [0.0; 2];
-                    for (lane, out) in s.iter_mut().enumerate() {
-                        self.write_knobs_to_lane(lane);
-                        let r = &mut self.lanes[lane].regs;
-                        r[slot::IN as usize] = input[lane][i];
-                        r[slot::INL as usize] = input[0][i];
-                        r[slot::INR as usize] = input[1][i];
-                        r[slot::VOICES as usize] = voices[lane];
-                        r[slot::POUT as usize] = 0.0;
-                        let base = side_base(def.knobs.len()) as usize;
-                        for (k, side) in sides.iter().enumerate() {
-                            r[base + 3 * k] = side[lane][i];
-                            r[base + 3 * k + 1] = side[0][i];
-                            r[base + 3 * k + 2] = side[1][i];
-                        }
-                        run_code(&prog.code, &mut self.lanes[lane], &def, rate);
-                        *out = self.lanes[lane].regs[slot::POUT as usize];
-                    }
-                    s
-                }
-                None => voices,
-            };
-            // Numbers that are not numbers (a division by zero, a filter blown up) never go further.
-            for lane in 0..2 {
-                out[lane][i] = if sample[lane].is_finite() {
-                    sample[lane]
+        self.apply(frame, now, rate);
+        let mut voices = [0.0f64; 2];
+        if let Some(prog) = &def.voice {
+            let base = knob_base(Kind::Voice) as usize;
+            for v in self.voices.iter_mut().filter(|v| v.active) {
+                let r = &mut v.ctx.regs;
+                r[slot::GATE as usize] = if v.gate { 1.0 } else { 0.0 };
+                r[slot::AGE as usize] = (now - v.started) as f64 / rate;
+                r[slot::SINCE as usize] = (now - v.since) as f64 / rate;
+                r[slot::OUT as usize] = 0.0;
+                r[slot::PAN as usize] = 0.0;
+                r[slot::OUTL as usize] = 0.0;
+                r[slot::OUTR as usize] = 0.0;
+                r[base..base + self.knobs.len()].copy_from_slice(&self.knobs);
+                run_code(&prog.code, &mut v.ctx, &def, rate);
+                let r = &v.ctx.regs;
+                let (l, rr) = if prog.stereo {
+                    (r[slot::OUTL as usize], r[slot::OUTR as usize])
                 } else {
-                    self.invalid_from.get_or_insert(frame);
-                    0.0
+                    let out = r[slot::OUT as usize];
+                    let pan = r[slot::PAN as usize].clamp(-1.0, 1.0);
+                    (out * (1.0 - pan).min(1.0), out * (1.0 + pan).min(1.0))
                 };
+                voices[0] += l;
+                voices[1] += rr;
+                if v.ctx.ended {
+                    v.active = false;
+                } else if !v.gate {
+                    if v.ctx.envs_done() {
+                        v.active = false;
+                    } else if l.abs() < VOICE_SILENT && rr.abs() < VOICE_SILENT {
+                        v.quiet += 1;
+                        if v.quiet > quiet_limit {
+                            v.active = false;
+                        }
+                    } else {
+                        v.quiet = 0;
+                    }
+                }
             }
         }
+        let sample = match &def.process {
+            Some(prog) => {
+                let mut s = [0.0; 2];
+                for (lane, out) in s.iter_mut().enumerate() {
+                    self.write_knobs_to_lane(lane);
+                    let r = &mut self.lanes[lane].regs;
+                    r[slot::IN as usize] = input[lane];
+                    r[slot::INL as usize] = input[0];
+                    r[slot::INR as usize] = input[1];
+                    r[slot::VOICES as usize] = voices[lane];
+                    r[slot::POUT as usize] = 0.0;
+                    let base = side_base(def.knobs.len()) as usize;
+                    for (k, side) in sides.iter().enumerate() {
+                        r[base + 3 * k] = side[lane];
+                        r[base + 3 * k + 1] = side[0];
+                        r[base + 3 * k + 2] = side[1];
+                    }
+                    run_code(&prog.code, &mut self.lanes[lane], &def, rate);
+                    *out = self.lanes[lane].regs[slot::POUT as usize];
+                }
+                s
+            }
+            None => voices,
+        };
+        // Numbers that are not numbers (a division by zero, a filter blown up) never go further.
+        let mut out = [0.0; 2];
+        for lane in 0..2 {
+            out[lane] = if sample[lane].is_finite() {
+                sample[lane]
+            } else {
+                self.invalid_from.get_or_insert(frame);
+                0.0
+            };
+        }
+        out
     }
 
     fn sounding(&self) -> usize {
@@ -455,9 +444,11 @@ pub struct Song {
     runs: Vec<NodeRun>,
     heard: Vec<usize>,
     outs: Vec<[Vec<f64>; 2]>,
-    input: [Vec<f64>; 2],
+    /// Each node's last sample of the block before: what a wire closing a circle brings at the
+    /// first sample of a block.
+    last: Vec<[f64; 2]>,
     /// The side inputs of the node being rendered, summed.
-    side_in: Vec<[Vec<f64>; 2]>,
+    side_in: Vec<[f64; 2]>,
     /// Where it is on the timeline, in samples.
     pos: u64,
     /// Samples it has rendered: its own clock, which goes on through jumps.
@@ -473,7 +464,6 @@ impl Song {
     pub fn new(project: &Project, start: &Start, tap: Option<&str>, rate: u32) -> Result<Song, Diag> {
         let rate_f = rate as f64;
         let mut timeline = build(project, start, rate_f)?;
-        let circle = |c: Vec<String>| Diag::new(format!("sound goes round in a circle: {}", c.join(" -> ")));
         // Which nodes run, in order: one node for a single note, else what is heard at the output
         // (or at the node listened to).
         let names: Vec<String> = match (start, tap) {
@@ -482,9 +472,9 @@ impl Song {
                 if !project.nodes.contains_key(tap) {
                     return Err(Diag::new(format!("there is no node `{tap}`.{}", did_you_mean(tap, project.names()))));
                 }
-                project.order(Some(tap)).map_err(circle)?
+                project.order(Some(tap))
             }
-            _ => project.order(None).map_err(circle)?,
+            _ => project.order(None),
         };
         let mut runs: Vec<NodeRun> =
             names.iter().map(|n| NodeRun::new(project.nodes[n].clone(), timeline.actions.remove(n).unwrap_or_default(), rate_f)).collect();
@@ -505,8 +495,8 @@ impl Song {
             runs,
             heard,
             outs: (0..n).map(|_| [vec![0.0; BLOCK], vec![0.0; BLOCK]]).collect(),
-            input: [vec![0.0; BLOCK], vec![0.0; BLOCK]],
-            side_in: (0..most_sides).map(|_| [vec![0.0; BLOCK], vec![0.0; BLOCK]]).collect(),
+            last: vec![[0.0; 2]; n],
+            side_in: vec![[0.0; 2]; most_sides],
             pos: 0,
             clock: 0,
             end: timeline.end_frame,
@@ -549,34 +539,55 @@ impl Song {
         self.pos = frame;
     }
 
-    /// The next `left.len()` samples (at most [`BLOCK`]).
+    /// The next `left.len()` samples (at most [`BLOCK`]). Every node makes a sample before any
+    /// makes the next: a node hears what those before it in the order made at this sample, and
+    /// what those after it made at the sample before (a wire closing a circle). So the sound is
+    /// the same, to the bit, whatever the size of the blocks.
     pub fn render_block(&mut self, left: &mut [f32], right: &mut [f32]) {
         let n = left.len().min(right.len()).min(BLOCK);
-        for i in 0..self.runs.len() {
-            for side in self.input.iter_mut() {
-                side[..n].fill(0.0);
-            }
-            for &k in &self.runs[i].inputs {
-                for lane in 0..2 {
-                    for (x, y) in self.input[lane][..n].iter_mut().zip(&self.outs[k][lane][..n]) {
-                        *x += y;
+        let rate = self.rate;
+        for j in 0..n {
+            for i in 0..self.runs.len() {
+                // What node `k` made: at this sample if it comes before node `i`, else at the one before.
+                let (outs, last) = (&self.outs, &self.last);
+                let heard = |k: usize| -> [f64; 2] {
+                    if k < i {
+                        [outs[k][0][j], outs[k][1][j]]
+                    } else if j > 0 {
+                        [outs[k][0][j - 1], outs[k][1][j - 1]]
+                    } else {
+                        last[k]
                     }
+                };
+                let mut input = [0.0; 2];
+                for &k in &self.runs[i].inputs {
+                    let v = heard(k);
+                    input[0] += v[0];
+                    input[1] += v[1];
                 }
-            }
-            let sides = self.runs[i].sides.len();
-            for (s, feeders) in self.runs[i].sides.iter().enumerate() {
-                for lane in 0..2 {
-                    self.side_in[s][lane][..n].fill(0.0);
-                    for &k in feeders {
-                        for (x, y) in self.side_in[s][lane][..n].iter_mut().zip(&self.outs[k][lane][..n]) {
-                            *x += y;
-                        }
+                let sides = self.runs[i].sides.len();
+                for s in 0..sides {
+                    let mut sum = [0.0; 2];
+                    for &k in &self.runs[i].sides[s] {
+                        let v = heard(k);
+                        sum[0] += v[0];
+                        sum[1] += v[1];
                     }
+                    self.side_in[s] = sum;
                 }
+                // (the cost is timed on one sample in 16: timing every one would cost more than some nodes)
+                let timed = (self.clock + j as u64).is_multiple_of(16);
+                let started = timed.then(Instant::now);
+                let s = self.runs[i].sample(self.pos + j as u64, self.clock + j as u64, input, &self.side_in[..sides], rate);
+                if let Some(t) = started {
+                    self.cpu[i] += t.elapsed() * 16;
+                }
+                self.outs[i][0][j] = s[0];
+                self.outs[i][1][j] = s[1];
             }
-            let started = Instant::now();
-            self.runs[i].block(self.pos, self.clock, n, &self.input, &self.side_in[..sides], &mut self.outs[i], self.rate);
-            self.cpu[i] += started.elapsed();
+        }
+        for (i, last) in self.last.iter_mut().enumerate() {
+            *last = [self.outs[i][0][n - 1], self.outs[i][1][n - 1]];
         }
         for j in 0..n {
             let (mut l, mut r) = (0.0, 0.0);

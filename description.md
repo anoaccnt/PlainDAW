@@ -92,6 +92,12 @@ a file with a mistake is reported while the last good version goes on playing.
 - **The filter has every shape of the same two states** (Simper's trapezoidal SVF): low-, high-,
   band-pass, notch, all-pass, and for EQ a bell (`peak`) and shelves (`lowshelf`, `highshelf`),
   with a gain in dB.
+- **Sound may go round in a circle in the graph.** Every node makes a sample before any makes
+  the next (the song renders sample by sample across the nodes, not node by node across a
+  block); a node hears what the nodes before it in the order made at this sample, and the wire
+  that closes a circle brings what was made a sample before. So a circle delays by exactly one
+  sample, and the sound is the same to the bit whatever the size of the blocks. A node's cost is
+  timed on one sample in 16.
 - **More functions:** `blsaw` and `blsquare` (PolyBLEP: no aliasing), `fold` (a wavefolder),
   `smoothstep`, `asin`, `acos`, `atan`, `trunc`. The compiler and the VM share one implementation
   of every operator and function, so a value worked out when the code is read is the one the VM

@@ -23,19 +23,27 @@ pub fn graph(p: &Project) -> Vec<Placed> {
     let offset = usize::from(!unwired.is_empty());
     // Longest path from a source: a node's column is one more than its deepest input's.
     let mut depth: BTreeMap<&str, usize> = BTreeMap::new();
-    fn depth_of<'a>(p: &'a Project, n: &'a str, memo: &mut BTreeMap<&'a str, usize>, guard: usize) -> usize {
+    // (sound that goes round in a circle: the wire back into a node being worked out is left out)
+    fn depth_of<'a>(p: &'a Project, n: &'a str, memo: &mut BTreeMap<&'a str, usize>, visiting: &mut Vec<&'a str>) -> usize {
         if let Some(d) = memo.get(n) {
             return *d;
         }
-        if guard > 64 {
-            return 0; // (a circle: the project would not have loaded)
+        if visiting.contains(&n) {
+            return 0;
         }
-        let d = p.edges.iter().filter(|e| e.to == n).map(|e| depth_of(p, &e.from, memo, guard + 1) + 1).max().unwrap_or(0);
+        visiting.push(n);
+        let mut d = 0;
+        for e in p.edges.iter().filter(|e| e.to == n) {
+            if !visiting.contains(&e.from.as_str()) {
+                d = d.max(depth_of(p, &e.from, memo, visiting) + 1);
+            }
+        }
+        visiting.pop();
         memo.insert(n, d);
         d
     }
     for n in &wired {
-        depth_of(p, n, &mut depth, 0);
+        depth_of(p, n, &mut depth, &mut Vec::new());
     }
     let last = depth.values().copied().max().map(|d| d + 1).unwrap_or(0);
     let mut columns: BTreeMap<usize, Vec<String>> = BTreeMap::new();

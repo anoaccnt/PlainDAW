@@ -8,9 +8,19 @@ Files in, sound out, is done (checking, rendering and measuring a project), and 
 it (playing live, from a beat, in a loop, following the files), and the AI's loop (listening
 over time, the notes heard, comparing versions, tools over the files), and the window (the
 files drawn, live, and played), and the language's gaps an AI found making songs (loops and
-arrays, legato and glide, side inputs).
+arrays, legato and glide, side inputs, feedback in the graph).
 
-## Next: make music with it
+## Next: the language complete
+
+A complete language comes first. In this order:
+
+1. Per-note expression: commands addressed to one sounding note.
+2. Spectral processing: what needs a window of samples at once (spectral freeze, pitch shifting,
+   cross-synthesis), and convolution with a long impulse response.
+3. Native speed: instruments compiled to native code (Cranelift), the interpreter kept as the
+   reference the compiled code must match sample for sample.
+
+## Then: make music with it
 
 - Songs made with only the files and `opendaw reference`, the way an AI would make them, start to
   end; whatever gets in the way (the language, the reference, the measures, the mistakes it says)
@@ -21,14 +31,8 @@ arrays, legato and glide, side inputs).
 
 - Commands that make commands (arpeggiators, generators) and sound that makes commands
   (detectors).
-- Feedback loops in the graph (with a delay).
-- Per-note expression: commands addressed to one sounding note.
 - Tempo that ramps; sound that stretches with the tempo.
 - Recording, live input (MIDI, audio), outside plugins.
-- Native speed, when a project needs it: instruments compiled to native code (Cranelift), the
-  interpreter kept as the reference the compiled code must match sample for sample. Not yet
-  needed: interpreted, a pad of 12 voices (three saws and two filters each) through an echo costs
-  6.4% of real time, the starter song 4.1%.
 
 ## Last: editing in the views
 
