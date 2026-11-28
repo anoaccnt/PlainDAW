@@ -1,10 +1,10 @@
-//! The song along the bottom: song.pat, laid out. Each pattern a row, every time the song plays
-//! it a block. Click a block or a name to see that pattern above; song.pat (in the corner) to see
-//! the song's own file; the ruler to play from there.
+//! The song along the bottom: song.pat, laid out (or the file itself, as code). Each pattern a
+//! row, every time the song plays it a block. Click a block or a name to see that pattern in the
+//! commands; click the ruler to play from there.
 
 use egui::{pos2, vec2, Align2, Rect, Sense, Stroke, StrokeKind};
 
-use super::{theme, Ask, Cx, View};
+use super::{header, show_code, theme, Ask, Cx, FileText, Mode, View};
 use crate::project::SONG;
 
 const NAMES: f32 = 84.0;
@@ -12,18 +12,31 @@ const RULER: f32 = 16.0;
 const ROW: f32 = 20.0;
 
 pub struct Song {
+    mode: Mode,
     beat_width: f32,
+    text: FileText,
 }
 
 impl Song {
     pub fn new() -> Self {
-        Song { beat_width: 14.0 }
+        Song { mode: Mode::View, beat_width: 14.0, text: FileText::default() }
+    }
+
+    pub fn showing(mut self, mode: Mode) -> Self {
+        self.mode = mode;
+        self
     }
 }
 
 impl View for Song {
     fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let Some(project) = cx.project else { return };
+        let file = project.patterns.get(SONG).map(|p| p.file.clone()).unwrap_or_else(|| format!("score/{SONG}.pat"));
+        header(ui, "Song", &file, &mut self.mode);
+        if self.mode == Mode::Code {
+            show_code(ui, "song code", self.text.read(ui, project.root.join(&file)), f32::INFINITY);
+            return;
+        }
         // A row for each pattern: first those the song plays, in the order they first play; then
         // the others (no blocks: the song does not play them), so that every pattern can be opened.
         let mut rows: Vec<String> = Vec::new();
@@ -66,9 +79,6 @@ impl View for Song {
                     if picked { t.bg } else { t.fg },
                 );
             };
-            // The song itself, in the corner: click it to see song.pat above.
-            let corner = Rect::from_min_size(o, vec2(NAMES - 6.0, RULER - 2.0));
-            name_at(corner, "song.pat", cx.pattern.as_str() == SONG);
             // The ruler (click it to play from there): ticks every 4 beats, or 16 when far out.
             let ruler = Rect::from_min_size(pos2(o.x + NAMES, o.y), vec2(width - NAMES, RULER));
             painter.line_segment([pos2(x(0.0), o.y + RULER - 1.0), pos2(x(length), o.y + RULER - 1.0)], Stroke::new(1.0, t.fg));
@@ -113,8 +123,6 @@ impl View for Song {
                     if ruler.contains(q) {
                         let beat = ((q.x - x(0.0)) / self.beat_width).max(0.0) as f64;
                         cx.asks.push(Ask::Play { from: beat.floor() });
-                    } else if corner.contains(q) {
-                        *cx.pattern = SONG.to_string();
                     } else if let Some(row) = (0..rows.len()).find(|r| row_rect(*r).contains(q)) {
                         *cx.pattern = rows[row].clone();
                     } else if let Some(name) = clicked {

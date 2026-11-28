@@ -21,7 +21,8 @@ const USAGE: &str = "opendaw: a minimal, AI-friendly DAW
 
   opendaw open FOLDER       the window: the project's files drawn, live, and played
                             (--play to start at once; --screenshot FILE.png draws it to a file;
-                            --view to see the pattern drawn, not as code; --theme dark|light)
+                            --code or --view: every panel on its file as code, or drawn;
+                            --theme dark|light)
   opendaw new FOLDER        a starter project
   opendaw check FOLDER      what is wrong in it, if anything
   opendaw render FOLDER     the song as a WAV file (FOLDER/render.wav)
@@ -404,7 +405,8 @@ fn main() -> ExitCode {
                     "--node" => w.node = value(),
                     "--null" => w.null = true,
                     "--play" => w.play = true,
-                    "--view" => w.view = true,
+                    "--code" => w.mode = Some(opendaw::window::Mode::Code),
+                    "--view" => w.mode = Some(opendaw::window::Mode::View),
                     "--theme" => match value().as_deref() {
                         Some("dark") => w.theme = Some(egui::Theme::Dark),
                         Some("light") => w.theme = Some(egui::Theme::Light),

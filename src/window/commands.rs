@@ -5,7 +5,8 @@
 use egui::{pos2, vec2, Align2, Rect, Sense, Stroke};
 
 use super::layout::{local_beat, pattern, Drawn};
-use super::{theme, Cx, View};
+use super::{header, show_code, theme, Cx, FileText, Mode, View};
+use crate::project::SONG;
 use crate::score::note_name;
 
 const KEYS: f32 = 64.0; // the column of names at the left
@@ -13,27 +14,17 @@ const ROW: f32 = 11.0; // a semitone
 const LANE: f32 = 54.0; // a knob's lane
 const PLAYS: f32 = 22.0; // a row of what the pattern plays
 
-/// How the pattern is shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    /// Its file, as it is written.
-    Code,
-    /// Drawn: what it plays, its notes, its knobs.
-    View,
-}
-
 pub struct Commands {
     mode: Mode,
     beat_width: f32,
     /// The pattern the zoom was fitted to: a pattern newly shown is fitted to the view's width.
     fitted: Option<String>,
-    /// (file, its text) of the pattern shown as code.
-    text: Option<(String, String)>,
+    text: FileText,
 }
 
 impl Commands {
     pub fn new() -> Self {
-        Commands { mode: Mode::Code, beat_width: 48.0, fitted: None, text: None }
+        Commands { mode: Mode::Code, beat_width: 48.0, fitted: None, text: FileText::default() }
     }
 
     pub fn showing(mut self, mode: Mode) -> Self {
@@ -49,27 +40,15 @@ impl View for Commands {
             ui.label("(the project could not be read)");
             return;
         };
-        // Its file, and how it is shown: as code or drawn (the one chosen, inverted).
-        let file = project.patterns.get(cx.pattern.as_str()).map(|p| p.file.clone());
-        ui.horizontal(|ui| {
-            ui.heading("Commands");
-            ui.label(file.as_deref().unwrap_or(""));
-            ui.add_space(12.0);
-            ui.selectable_value(&mut self.mode, Mode::Code, "code").on_hover_text("the file, as it is written");
-            ui.selectable_value(&mut self.mode, Mode::View, "view").on_hover_text("the file, drawn: what it plays, its notes, its knobs");
-        });
+        // A pattern the song plays (the song itself is the panel along the bottom).
+        let file = project.patterns.get(cx.pattern.as_str()).filter(|_| cx.pattern.as_str() != SONG).map(|p| p.file.clone());
+        header(ui, "Commands", file.as_deref().unwrap_or(""), &mut self.mode);
         let Some(file) = file else {
-            ui.label("there is no such pattern");
+            ui.label("click a pattern in the song below to see it here");
             return;
         };
         if self.mode == Mode::Code {
-            if self.text.as_ref().map(|t| &t.0) != Some(&file) || ui.ctx().cumulative_frame_nr().is_multiple_of(30) {
-                let text = std::fs::read_to_string(project.root.join(&file)).unwrap_or_default();
-                self.text = Some((file, text));
-            }
-            if let Some((_, text)) = &self.text {
-                super::show_code(ui, "pattern code", text);
-            }
+            show_code(ui, "pattern code", self.text.read(ui, project.root.join(file)), f32::INFINITY);
             return;
         }
         let d: Drawn = pattern(project, cx.pattern);

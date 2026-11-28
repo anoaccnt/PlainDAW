@@ -6,13 +6,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::commands::{Commands, Mode};
+use super::commands::Commands;
 use super::graph::Graph;
 use super::layout::{song_blocks, Block};
 use super::song::Song as SongView;
 use super::sounds::Sounds;
 use super::start::StartPage;
-use super::{theme, Ask, Cx, Options, View};
+use super::{theme, Ask, Cx, Mode, Options, View};
 use crate::engine::Song;
 use crate::player::{self, Event, Output, OutputKind, Player, Range, SoundPlayer};
 use crate::project::{self, Project, SONG};
@@ -69,9 +69,9 @@ impl App {
         };
         let mut app = App {
             sounds: Sounds::new(&options.folder),
-            graph: Graph::new(),
-            commands: Commands::new().showing(if options.view { Mode::View } else { Mode::Code }),
-            song: SongView::new(),
+            graph: Graph::new().showing(options.mode.unwrap_or(Mode::View)),
+            commands: Commands::new().showing(options.mode.unwrap_or(Mode::Code)),
+            song: SongView::new().showing(options.mode.unwrap_or(Mode::View)),
             project: None,
             mistakes: Vec::new(),
             signature: 0,
@@ -173,8 +173,12 @@ impl App {
             Ok(p) => {
                 self.mistakes.clear();
                 self.blocks = song_blocks(&p);
-                if !p.patterns.contains_key(&self.pattern) {
-                    self.pattern = p.patterns.keys().next().cloned().unwrap_or_else(|| SONG.into());
+                // The song is the panel along the bottom; the commands show a pattern it plays
+                // (the first, unless one is picked), or any other.
+                if self.pattern == SONG || !p.patterns.contains_key(&self.pattern) {
+                    let first = self.blocks.first().map(|b| b.pattern.clone());
+                    let other = p.patterns.keys().find(|k| k.as_str() != SONG).cloned();
+                    self.pattern = first.or(other).unwrap_or_else(|| SONG.into());
                 }
                 let p = Arc::new(p);
                 if let (Some(player), Some(out)) = (&self.player, &self.output) {
@@ -313,7 +317,7 @@ impl eframe::App for App {
             playhead,
             asks: &mut asks,
         };
-        egui::Panel::bottom("song").resizable(true).default_size(150.0).show(ui, |ui| self.song.show(ui, &mut cx));
+        egui::Panel::bottom("song").resizable(true).default_size(180.0).show(ui, |ui| self.song.show(ui, &mut cx));
         if !self.mistakes.is_empty() {
             let mistakes = self.mistakes.clone();
             let said = if project.is_some() {

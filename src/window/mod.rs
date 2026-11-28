@@ -45,24 +45,64 @@ pub trait View {
     fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx);
 }
 
-/// Every view, as the window lays them out, without a window: for tests. (The commands twice:
-/// as code and drawn.)
+/// Every view, as the window lays them out, without a window: for tests. (Each panel that has a
+/// file both ways: as code and drawn.)
 pub fn draw_all(ui: &mut egui::Ui, cx: &mut Cx, folder: &std::path::Path) {
-    let mut views: Vec<Box<dyn View>> = vec![
-        Box::new(sounds::Sounds::new(folder)),
-        Box::new(graph::Graph::new()),
-        Box::new(commands::Commands::new()),
-        Box::new(commands::Commands::new().showing(commands::Mode::View)),
-        Box::new(song::Song::new()),
-    ];
+    let mut views: Vec<Box<dyn View>> = vec![Box::new(sounds::Sounds::new(folder))];
+    for mode in [Mode::Code, Mode::View] {
+        views.push(Box::new(graph::Graph::new().showing(mode)));
+        views.push(Box::new(commands::Commands::new().showing(mode)));
+        views.push(Box::new(song::Song::new().showing(mode)));
+    }
     for v in &mut views {
         v.show(ui, cx);
     }
 }
 
-/// A file's text as code: its lines numbered (a mistake says where by line), never wrapped.
-pub(crate) fn show_code(ui: &mut egui::Ui, id: &str, text: &str) {
-    egui::ScrollArea::both().id_salt(id).auto_shrink([false, false]).show(ui, |ui| {
+/// How a panel shows its file: every panel that draws a file can show the file itself instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// The file, as it is written.
+    Code,
+    /// The file, drawn.
+    View,
+}
+
+/// A panel's first line: what it is, its file, and at the right the switch between the file as
+/// code and drawn (the one shown, inverted). The same in every panel.
+pub(crate) fn header(ui: &mut egui::Ui, title: &str, file: &str, mode: &mut Mode) {
+    ui.horizontal(|ui| {
+        ui.heading(title);
+        ui.label(file);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.selectable_value(mode, Mode::View, "view").on_hover_text("the file, drawn");
+            ui.selectable_value(mode, Mode::Code, "code").on_hover_text("the file, as it is written");
+        });
+    });
+}
+
+/// A file's text as it is on disk (mistakes and all), read again a few times a second.
+#[derive(Debug, Default)]
+pub(crate) struct FileText {
+    path: PathBuf,
+    text: String,
+}
+
+impl FileText {
+    pub fn read(&mut self, ui: &egui::Ui, path: PathBuf) -> &str {
+        if self.path != path || ui.ctx().cumulative_frame_nr().is_multiple_of(30) {
+            self.text = std::fs::read_to_string(&path).unwrap_or_default();
+            self.path = path;
+        }
+        &self.text
+    }
+}
+
+/// A file's text as code: its lines numbered (a mistake says where by line), never wrapped. At
+/// most `max_height` tall (shrunk to the text), or all the room there is when that is infinite.
+pub(crate) fn show_code(ui: &mut egui::Ui, id: &str, text: &str, max_height: f32) {
+    let area = egui::ScrollArea::both().id_salt(id).max_height(max_height).auto_shrink([false, max_height.is_finite()]);
+    area.show(ui, |ui| {
         let width = text.lines().count().max(1).to_string().len();
         let numbered: String = text.lines().enumerate().map(|(i, line)| format!("{:>width$} │ {line}\n", i + 1)).collect();
         ui.add(egui::Label::new(egui::RichText::new(numbered).monospace()).wrap_mode(egui::TextWrapMode::Extend));
@@ -84,8 +124,8 @@ pub struct Options {
     pub from: f64,
     /// Dark or light; the system's when not given.
     pub theme: Option<egui::Theme>,
-    /// The pattern drawn, not as code.
-    pub view: bool,
+    /// Every panel on its file as code, or drawn; each its own way when not given.
+    pub mode: Option<Mode>,
 }
 
 pub fn open(options: Options) -> Result<(), String> {

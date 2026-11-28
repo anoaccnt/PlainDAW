@@ -31,16 +31,19 @@ song's folder in the file manager, "Copy the reference" is there too.
 The window, as the vision draws it:
 
 - **Sounds** at the left: every WAV file in the project, with its length; click one to hear it.
-- **Instruments**: the graph as the `graph` file wires it, left to right into `out`; nodes in no
-  path apart, dotted. Below it the picked node: its knobs, and its file.
-- **Commands**: the pattern picked in the song below, as **code** (its file, lines numbered) or as
-  a **view** (`--view` to open on it): what it plays (patterns, takes) at the top, its notes as a
-  piano roll, a lane for each knob it moves (ramps drawn in their shape), its tempo. Ctrl+wheel
-  zooms. The playhead follows the song into the pattern.
-- **The song** along the bottom: `song.pat`, laid out. A row for each pattern, every time the song
-  plays it a block (patterns it does not play get a row with no blocks). Click a block or a name
-  to see that pattern above, `song.pat` in the corner for the song's own file (its tempo, its
-  knob ramps), the ruler to play from there.
+- Every panel that draws a file has a switch at the right of its first line: **code** (the file
+  as it is written, lines numbered) or **view** (the file drawn). `--code` or `--view` opens every
+  panel one way; otherwise the graph and the song open drawn, the pattern as code.
+- **Instruments**: the `graph` file; drawn, the graph as it wires the nodes, left to right into
+  `out`, nodes in no path apart, dotted. Below it the picked node: its knobs, and its file.
+- **Commands**: the pattern picked in the song below (the first it plays, at first). Drawn: what
+  it plays (patterns, takes) at the top, its notes as a piano roll, a lane for each knob it moves
+  (ramps drawn in their shape), its tempo. Ctrl+wheel zooms. The playhead follows the song into
+  the pattern.
+- **The song** along the bottom: `song.pat`, and only there. Drawn: a row for each pattern, every
+  time the song plays it a block (patterns it does not play get a row with no blocks). Click a
+  block or a name to see that pattern in the commands, the ruler to play from there. Its tempo
+  and knob ramps are in its code.
 - A bar at the top: play and stop (Space), from which beat, loop, where it is, where the sound
   goes. The files are read again a few times a second; a new version takes over while playing,
   and mistakes are listed while the last version that worked stays.

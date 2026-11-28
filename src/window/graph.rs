@@ -1,10 +1,11 @@
-//! The instruments: the graph as the `graph` file wires it, sound going left to right into `out`.
-//! Below it, the picked node as its file says it: its knobs, and the file itself.
+//! The instruments: the graph as the `graph` file wires it, sound going left to right into `out`
+//! (or the file itself, as code). Below it, the picked node as its file says it: its knobs, and
+//! the file itself.
 
 use egui::{vec2, Align2, Color32, Rect, Sense, Stroke, StrokeKind};
 
 use super::layout::{graph, Placed};
-use super::{theme, Cx, View};
+use super::{header, show_code, theme, Cx, FileText, Mode, View};
 use crate::lang::parser::InKind;
 use crate::project::OUT;
 
@@ -12,33 +13,24 @@ const BOX: egui::Vec2 = vec2(104.0, 40.0);
 const GAP_X: f32 = 30.0;
 const GAP_Y: f32 = 22.0;
 
-#[derive(Default)]
 pub struct Graph {
-    text: Option<(String, String)>, // (file, its text) for the picked node
+    mode: Mode,
+    graph: FileText,
+    node: FileText,
 }
 
 impl Graph {
     pub fn new() -> Self {
-        Graph::default()
+        Graph { mode: Mode::View, graph: FileText::default(), node: FileText::default() }
     }
-}
 
-fn rect_of(p: &Placed, origin: egui::Pos2) -> Rect {
-    Rect::from_min_size(origin + vec2(p.column as f32 * (BOX.x + GAP_X), p.row as f32 * (BOX.y + GAP_Y)), BOX)
-}
+    pub fn showing(mut self, mode: Mode) -> Self {
+        self.mode = mode;
+        self
+    }
 
-impl View for Graph {
-    fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        ui.heading("Instruments");
-        let Some(project) = cx.project else {
-            ui.label("(the project could not be read)");
-            return;
-        };
-        let placed = graph(project);
-        let columns = placed.iter().map(|p| p.column + 1).max().unwrap_or(1);
-        let rows = placed.iter().map(|p| p.row + 1).max().unwrap_or(1);
-        let size = vec2(columns as f32 * (BOX.x + GAP_X) + 16.0, rows as f32 * (BOX.y + GAP_Y) + 28.0);
-        let height = (ui.available_height() * 0.5).max(160.0);
+    /// The graph, drawn: a box for each node, wires between them; click a node to pick it.
+    fn drawn(ui: &mut egui::Ui, cx: &mut Cx, project: &crate::project::Project, placed: &[Placed], size: egui::Vec2, height: f32) {
         egui::ScrollArea::both().id_salt("graph").max_height(height).auto_shrink([false, true]).show(ui, |ui| {
             let (response, painter) = ui.allocate_painter(size.max(vec2(ui.available_width(), 120.0)), Sense::click());
             let origin = response.rect.min + vec2(8.0, 20.0);
@@ -60,7 +52,7 @@ impl View for Graph {
             }
             // Nodes: a box with a line around it (dotted when not wired in); the picked one inverted.
             let mut clicked = None;
-            for p in &placed {
+            for p in placed {
                 let r = rect_of(p, origin);
                 let picked = cx.node.as_deref() == Some(p.name.as_str());
                 let (name, kind) = if p.name == OUT {
@@ -97,6 +89,31 @@ impl View for Graph {
                 *cx.node = Some(name);
             }
         });
+    }
+}
+
+fn rect_of(p: &Placed, origin: egui::Pos2) -> Rect {
+    Rect::from_min_size(origin + vec2(p.column as f32 * (BOX.x + GAP_X), p.row as f32 * (BOX.y + GAP_Y)), BOX)
+}
+
+impl View for Graph {
+    fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let Some(project) = cx.project else {
+            ui.heading("Instruments");
+            ui.label("(the project could not be read)");
+            return;
+        };
+        header(ui, "Instruments", "graph", &mut self.mode);
+        let placed = graph(project);
+        let columns = placed.iter().map(|p| p.column + 1).max().unwrap_or(1);
+        let rows = placed.iter().map(|p| p.row + 1).max().unwrap_or(1);
+        let size = vec2(columns as f32 * (BOX.x + GAP_X) + 16.0, rows as f32 * (BOX.y + GAP_Y) + 28.0);
+        let height = (ui.available_height() * 0.5).max(160.0);
+        if self.mode == Mode::Code {
+            show_code(ui, "graph code", self.graph.read(ui, project.root.join("graph")), height);
+        } else {
+            Self::drawn(ui, cx, project, &placed, size, height);
+        }
         ui.separator();
         let Some(name) = cx.node.clone() else {
             ui.label("click an instrument to see it");
@@ -122,13 +139,7 @@ impl View for Graph {
             ui.label("no knobs");
         }
         // The file itself: the node is what it says.
-        let path = project.root.join(&node.file);
-        if self.text.as_ref().map(|t| &t.0) != Some(&node.file) || ui.ctx().cumulative_frame_nr().is_multiple_of(30) {
-            self.text = Some((node.file.clone(), std::fs::read_to_string(&path).unwrap_or_default()));
-        }
         ui.separator();
-        if let Some((_, text)) = &self.text {
-            super::show_code(ui, "source", text);
-        }
+        show_code(ui, "source", self.node.read(ui, project.root.join(&node.file)), f32::INFINITY);
     }
 }

@@ -35,9 +35,12 @@ The window draws the files; next, what is done in it writes them. Each edit rewr
 it changes (a command, a knob's starting value), so a file stays as its writer wrote it, and the
 window and the files stay one.
 
+- First, each instrument's knobs: a panel that is the other face of its code (code | knobs, like
+  every panel's code | view). Turning a knob writes its new value into the node's file
+  (`= 900 hz` becomes `= 1200 hz`).
 - Commands: move, lengthen, add and delete notes in the piano roll; drag a knob's lane; move
   blocks in the song.
-- Instruments: wire and unwire in the graph; turn a knob's starting value.
+- Instruments: wire and unwire in the graph.
 - Sounds: drag a sound into the graph (a new sampler node playing it); folders of sounds outside
   the project, kept as favourites; play a sound on the keyboard before using it.
 - More views of the same commands: a tracker, automation on its own, the waveform of a take.
