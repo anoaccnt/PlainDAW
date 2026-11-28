@@ -484,7 +484,11 @@ fn ready(o: &Options, rate: u32) -> Option<Song> {
         })
         .ok()?;
     let r = request(o);
-    Song::new(&p, &r.start, r.tap.as_deref(), rate).map_err(|e| eprintln!("{e}")).ok()
+    let mut song = Song::new(&p, &r.start, r.tap.as_deref(), rate).map_err(|e| eprintln!("{e}")).ok()?;
+    if r.interpret {
+        song.interpret();
+    }
+    Some(song)
 }
 
 /// Waits until the files have changed and stayed as they are for a moment (an editor or an AI
