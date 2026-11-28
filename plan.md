@@ -9,18 +9,14 @@ it (playing live, from a beat, in a loop, following the files), and the AI's loo
 over time, the notes heard, comparing versions, tools over the files), and the window (the
 files drawn, live, and played).
 
-## Next: editing in the views
+## Next: make music with it
 
-The window draws the files; next, what is done in it writes them. Each edit rewrites only the line
-it changes (a command, a knob's starting value), so a file stays as its writer wrote it, and the
-window and the files stay one.
-
-- Commands: move, lengthen, add and delete notes in the piano roll; drag a knob's lane; move
-  blocks in the song.
-- Instruments: wire and unwire in the graph; turn a knob's starting value.
-- Sounds: drag a sound into the graph (a new sampler node playing it); folders of sounds outside
-  the project, kept as favourites; play a sound on the keyboard before using it.
-- More views of the same commands: a tracker, automation on its own, the waveform of a take.
+- Songs made with only the files and `opendaw reference`, the way an AI would make them, start to
+  end; whatever gets in the way (the language, the reference, the measures, the mistakes it says)
+  is put right.
+- A library of instruments and effects ready to use, written in the language: reverb,
+  compressor, EQ, chorus, a drum kit, a sampler for takes. Content, not features.
+- Notes that glide and bend, then tempo that ramps, as the music asks for them.
 
 ## Later, as the music asks for it
 
@@ -34,3 +30,16 @@ window and the files stay one.
   interpreter kept as the reference the compiled code must match sample for sample. Not yet
   needed: interpreted, a pad of 12 voices (three saws and two filters each) through an echo costs
   6.4% of real time, the starter song 4.1%.
+
+## Last: editing in the views
+
+The window draws the files; next, what is done in it writes them. Each edit rewrites only the line
+it changes (a command, a knob's starting value), so a file stays as its writer wrote it, and the
+window and the files stay one.
+
+- Commands: move, lengthen, add and delete notes in the piano roll; drag a knob's lane; move
+  blocks in the song.
+- Instruments: wire and unwire in the graph; turn a knob's starting value.
+- Sounds: drag a sound into the graph (a new sampler node playing it); folders of sounds outside
+  the project, kept as favourites; play a sound on the keyboard before using it.
+- More views of the same commands: a tracker, automation on its own, the waveform of a take.
