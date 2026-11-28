@@ -17,6 +17,8 @@ use opendaw::{project, reference, starter, wav};
 
 const USAGE: &str = "opendaw: a minimal, AI-friendly DAW
 
+  opendaw open FOLDER       the window: the project's files drawn, live, and played
+                            (--play to start at once; --screenshot FILE.png draws it to a file)
   opendaw new FOLDER        a starter project
   opendaw check FOLDER      what is wrong in it, if anything
   opendaw render FOLDER     the song as a WAV file (FOLDER/render.wav)
@@ -376,6 +378,50 @@ fn main() -> ExitCode {
             }
         }
         "tool" => tool(rest),
+        "open" => {
+            let mut w = opendaw::window::Options::default();
+            let mut i = 0;
+            while i < rest.len() {
+                let a = rest[i].as_str();
+                let mut value = || {
+                    i += 1;
+                    rest.get(i).cloned()
+                };
+                match a {
+                    "--screenshot" => w.screenshot = value().map(PathBuf::from),
+                    "--pattern" => w.pattern = value(),
+                    "--node" => w.node = value(),
+                    "--null" => w.null = true,
+                    "--play" => w.play = true,
+                    "--from" => match value().and_then(|v| v.parse::<f64>().ok()).filter(|v| *v >= 0.0) {
+                        Some(b) => w.from = b,
+                        None => return usage("--from is a beat, 0 or more".into()),
+                    },
+                    "--size" => {
+                        w.size = value().and_then(|s| s.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))));
+                        if w.size.is_none() {
+                            return usage("--size is WIDTHxHEIGHT, as in 1400x860".into());
+                        }
+                    }
+                    _ if a.starts_with('-') => return usage(format!("`{a}` is not an option of `open`")),
+                    _ => w.folder = PathBuf::from(a),
+                }
+                i += 1;
+            }
+            if w.folder.as_os_str().is_empty() {
+                return usage("opendaw open FOLDER: which project?".into());
+            }
+            if !w.folder.is_dir() {
+                return usage(format!("{} is not a project folder", w.folder.display()));
+            }
+            match opendaw::window::open(w) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("the window could not open: {e}");
+                    ExitCode::from(1)
+                }
+            }
+        }
         "devices" => {
             let names = player::device_names();
             if names.is_empty() {

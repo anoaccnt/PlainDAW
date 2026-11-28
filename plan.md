@@ -6,12 +6,21 @@ description.
 
 Files in, sound out, is done (checking, rendering and measuring a project), and so is hearing
 it (playing live, from a beat, in a loop, following the files), and the AI's loop (listening
-over time, the notes heard, comparing versions, tools over the files).
+over time, the notes heard, comparing versions, tools over the files), and the window (the
+files drawn, live, and played).
 
-## Next: views
+## Next: editing in the views
 
-- The window of the vision: sounds, instruments, commands, the song along the bottom; editors
-  that are drawings of the files.
+The window draws the files; next, what is done in it writes them. Each edit rewrites only the line
+it changes (a command, a knob's starting value), so a file stays as its writer wrote it, and the
+window and the files stay one.
+
+- Commands: move, lengthen, add and delete notes in the piano roll; drag a knob's lane; move
+  blocks in the song.
+- Instruments: wire and unwire in the graph; turn a knob's starting value.
+- Sounds: drag a sound into the graph (a new sampler node playing it); folders of sounds outside
+  the project, kept as favourites; play a sound on the keyboard before using it.
+- More views of the same commands: a tracker, automation on its own, the waveform of a take.
 
 ## Later, as the music asks for it
 

@@ -1,0 +1,287 @@
+//! The window's app: the project read from its files (again whenever one changes), the views, and
+//! playing.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use super::commands::Commands;
+use super::graph::Graph;
+use super::layout::{song_blocks, Block};
+use super::song::Song as SongView;
+use super::sounds::Sounds;
+use super::{Ask, Cx, Options, View};
+use crate::engine::Song;
+use crate::player::{self, Event, Output, OutputKind, Player, Range, SoundPlayer};
+use crate::project::{self, Project, SONG};
+use crate::timeline::Start;
+
+pub struct App {
+    options: Options,
+    project: Option<Arc<Project>>,
+    mistakes: Vec<String>,
+    signature: u64,
+    last_look: Instant,
+    blocks: Vec<Block>,
+    node: Option<String>,
+    pattern: String,
+    output: Option<Output>,
+    output_note: String,
+    player: Option<Player>,
+    preview: Option<SoundPlayer>,
+    from: f64,
+    looping: bool,
+    status: String,
+    sounds: Sounds,
+    graph: Graph,
+    commands: Commands,
+    song: SongView,
+    frames: u64,
+    shot: Arc<Mutex<Option<Result<(), String>>>>,
+    shot_asked: bool,
+}
+
+impl App {
+    pub fn new(_cc: &eframe::CreationContext<'_>, options: Options) -> Self {
+        let kind = if options.null || options.screenshot.is_some() {
+            OutputKind::Null { paced: true, record: None }
+        } else {
+            OutputKind::Device(None)
+        };
+        let (output, output_note) = match player::open(kind, crate::engine::DEFAULT_RATE) {
+            Ok(o) => {
+                let note = o.name.clone();
+                (Some(o), note)
+            }
+            Err(e) => match player::open(OutputKind::Null { paced: true, record: None }, crate::engine::DEFAULT_RATE) {
+                Ok(o) => (Some(o), format!("no sound ({e}): playing nowhere")),
+                Err(_) => (None, e),
+            },
+        };
+        let mut app = App {
+            sounds: Sounds::new(&options.folder),
+            graph: Graph::new(),
+            commands: Commands::new(),
+            song: SongView::new(),
+            project: None,
+            mistakes: Vec::new(),
+            signature: 0,
+            last_look: Instant::now(),
+            blocks: Vec::new(),
+            node: options.node.clone(),
+            pattern: options.pattern.clone().unwrap_or_else(|| SONG.to_string()),
+            output,
+            output_note,
+            player: None,
+            preview: None,
+            from: 0.0,
+            looping: false,
+            status: String::new(),
+            frames: 0,
+            shot: Arc::new(Mutex::new(None)),
+            shot_asked: false,
+            options,
+        };
+        app.reload();
+        app.from = app.options.from;
+        if app.options.play {
+            app.play(app.options.from);
+        }
+        app
+    }
+
+    /// The files again: a project that reads well replaces the one shown; a mistake is said,
+    /// and the last good project stays.
+    fn reload(&mut self) {
+        self.signature = player::signature(&self.options.folder);
+        match project::load(&self.options.folder) {
+            Ok(p) => {
+                self.mistakes.clear();
+                self.blocks = song_blocks(&p);
+                if !p.patterns.contains_key(&self.pattern) {
+                    self.pattern = p.patterns.keys().next().cloned().unwrap_or_else(|| SONG.into());
+                }
+                let p = Arc::new(p);
+                if let (Some(player), Some(out)) = (&self.player, &self.output) {
+                    match Song::new(&p, &Start::default(), None, out.rate) {
+                        Ok(song) => {
+                            player.swap(song);
+                            self.status = format!("the files changed: the new version goes on from beat {:.1}", player.beat());
+                        }
+                        Err(e) => self.mistakes = vec![e.to_string()],
+                    }
+                }
+                self.project = Some(p);
+            }
+            Err(errors) => self.mistakes = errors.iter().map(|e| e.to_string()).collect(),
+        }
+    }
+
+    fn play(&mut self, from: f64) {
+        self.preview = None;
+        self.player = None; // (one producer at a time: the old one stops first)
+        let (Some(p), Some(out)) = (&self.project, &self.output) else { return };
+        match Song::new(p, &Start::default(), None, out.rate) {
+            Ok(song) => {
+                self.from = from;
+                self.player = Some(Player::start(song, Range { from, to: None, looping: self.looping }, out));
+                self.status = format!("playing from beat {from}");
+            }
+            Err(e) => self.status = e.to_string(),
+        }
+    }
+
+    fn preview(&mut self, path: PathBuf) {
+        self.player = None;
+        self.preview = None;
+        let Some(out) = &self.output else { return };
+        match crate::wav::read(&path) {
+            Ok((l, r, rate)) => {
+                self.preview = Some(SoundPlayer::start(l, r, rate, out));
+                self.status = format!("hearing {}", path.strip_prefix(&self.options.folder).unwrap_or(&path).display());
+            }
+            Err(e) => self.status = format!("{} {e}", path.display()),
+        }
+    }
+
+    fn bar(&mut self, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
+        ui.horizontal(|ui| {
+            let playing = self.player.as_ref().is_some_and(|p| p.is_playing());
+            if ui.button(if playing { "Stop" } else { "Play" }).on_hover_text("Space").clicked() {
+                asks.push(if playing { Ask::Stop } else { Ask::Play { from: self.from } });
+            }
+            ui.add(egui::DragValue::new(&mut self.from).range(0.0..=100_000.0).speed(0.25).prefix("from beat "));
+            ui.checkbox(&mut self.looping, "loop");
+            if let Some(p) = &self.player {
+                ui.monospace(format!("beat {:>7.2}", p.beat()));
+            }
+            ui.separator();
+            let name = self.options.folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            ui.label(name).on_hover_text(self.options.folder.display().to_string());
+            ui.separator();
+            ui.weak(&self.output_note);
+            if !self.mistakes.is_empty() {
+                ui.separator();
+                ui.colored_label(
+                    egui::Color32::from_rgb(240, 110, 100),
+                    format!("{} mistake{}", self.mistakes.len(), if self.mistakes.len() == 1 { "" } else { "s" }),
+                );
+            }
+            if !self.status.is_empty() {
+                ui.separator();
+                ui.weak(&self.status);
+            }
+        });
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // The files are the project: look at them a few times a second.
+        if self.last_look.elapsed() >= Duration::from_millis(300) {
+            self.last_look = Instant::now();
+            let now = player::signature(&self.options.folder);
+            if now != self.signature {
+                self.reload();
+            }
+        }
+        if let Some(p) = &self.player {
+            while let Ok(e) = p.events.try_recv() {
+                match e {
+                    Event::Ended => self.status = "the end".into(),
+                    Event::Guarded(n) => self.status = format!("the guard turned the sound down ({n} samples): it goes above full scale"),
+                    Event::Underruns(n, heavy) => {
+                        let list: Vec<String> = heavy.iter().map(|(name, s)| format!("{name} {:.0}%", s * 100.0)).collect();
+                        self.status = format!("the sound broke up ({n}): the time goes to {}", list.join(", "));
+                    }
+                }
+            }
+        }
+        if self.player.as_ref().is_some_and(|p| !p.is_playing()) {
+            self.player = None;
+        }
+        let mut asks = Vec::new();
+        if ui.input(|i| i.key_pressed(egui::Key::Space)) && !ui.ctx().egui_wants_keyboard_input() {
+            asks.push(if self.player.is_some() { Ask::Stop } else { Ask::Play { from: self.from } });
+        }
+        let playhead = self.player.as_ref().map(|p| p.beat());
+        egui::Panel::top("bar").show(ui, |ui| self.bar(ui, &mut asks));
+        let project = self.project.clone();
+        let mut cx = Cx {
+            project: project.as_deref(),
+            blocks: &self.blocks,
+            node: &mut self.node,
+            pattern: &mut self.pattern,
+            playhead,
+            asks: &mut asks,
+        };
+        egui::Panel::bottom("song").resizable(true).default_size(150.0).show(ui, |ui| self.song.show(ui, &mut cx));
+        if !self.mistakes.is_empty() {
+            let mistakes = self.mistakes.clone();
+            let said = if project.is_some() {
+                "The files have mistakes; what is shown (and played) is the last version that worked:"
+            } else {
+                "The files have mistakes, so there is nothing to show yet; it shows as soon as they are put right:"
+            };
+            egui::Panel::bottom("mistakes").show(ui, |ui| {
+                ui.colored_label(egui::Color32::from_rgb(240, 110, 100), said);
+                for m in mistakes.iter().take(8) {
+                    ui.label(egui::RichText::new(m).monospace().color(egui::Color32::from_rgb(240, 160, 150)));
+                }
+            });
+        }
+        egui::Panel::left("sounds").resizable(true).default_size(220.0).show(ui, |ui| self.sounds.show(ui, &mut cx));
+        egui::Panel::left("instruments").resizable(true).default_size(440.0).show(ui, |ui| self.graph.show(ui, &mut cx));
+        egui::CentralPanel::default().show(ui, |ui| self.commands.show(ui, &mut cx));
+        for ask in asks {
+            match ask {
+                Ask::Play { from } => self.play(from),
+                Ask::Stop => {
+                    self.player = None;
+                    self.preview = None;
+                    self.status = "stopped".into();
+                }
+                Ask::Preview(path) => self.preview(path),
+            }
+        }
+        // Drawing the window to a file, for checking the views (and for an AI to look at them).
+        self.frames += 1;
+        if let Some(path) = self.options.screenshot.clone() {
+            if self.frames >= 6 && !self.shot_asked {
+                self.shot_asked = true;
+                let done = self.shot.clone();
+                ui.ctx().request_screenshot(move |image| {
+                    *done.lock().unwrap() = Some(save_png(&path, &image));
+                });
+            }
+            let finished = self.shot.lock().unwrap().take();
+            if let Some(result) = finished {
+                if let Err(e) = result {
+                    eprintln!("{e}");
+                }
+                SHOT_TAKEN.store(true, Ordering::Relaxed);
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            ui.ctx().request_repaint();
+        } else if self.player.is_some() || self.preview.as_ref().is_some_and(|p| p.is_playing()) {
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
+        } else {
+            ui.ctx().request_repaint_after(Duration::from_millis(300));
+        }
+    }
+}
+
+/// Whether the screenshot asked for was written (the window closes after it).
+pub static SHOT_TAKEN: AtomicBool = AtomicBool::new(false);
+
+fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Result<(), String> {
+    let file = std::fs::File::create(path).map_err(|e| format!("{} could not be written: {e}", path.display()))?;
+    let [w, h] = image.size;
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+    let bytes: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+    writer.write_image_data(&bytes).map_err(|e| e.to_string())
+}

@@ -5,7 +5,8 @@ What has been done. What is next is in [plan.md](plan.md); the direction is in [
 ## Where it stands
 
 A project is a folder of plain files, and one program, `opendaw`, that checks, renders, measures
-and plays it. There are no views yet: the files are written by hand or by an AI.
+and plays it, and opens a window where the files are drawn. The views show; they do not edit yet:
+the files are written by hand or by an AI, and the window follows them.
 
 ```
 opendaw new song            a starter project: a short song using every kind of file
@@ -16,8 +17,25 @@ opendaw measure song --notes        the notes heard; --over 4: a row for every 4
 opendaw compare before.wav song     where an edit changed the sound, by beat
 opendaw play song --watch   through the sound card; a changed file takes over where it is
 opendaw tool …              normalize, reverse or cut a take; quantize a pattern
+opendaw open song           the window
 opendaw reference           how the files are written, for a person or an AI
 ```
+
+The window, as the vision draws it:
+
+- **Sounds** at the left: every WAV file in the project, with its length; click one to hear it.
+- **Instruments**: the graph as the `graph` file wires it, left to right into `out`, coloured by
+  node; nodes in no path apart. Below it the picked node: its knobs, and its file.
+- **Commands**: the picked pattern, drawn: what it plays (patterns, takes) at the top, its notes
+  as a piano roll, a lane for each knob it moves (ramps drawn in their shape), its tempo. Ctrl+wheel
+  zooms. The playhead follows the song into the pattern.
+- **The song** along the bottom: each pattern it plays on a row, every repeat a block; click a
+  block to see its pattern, click the ruler to play from there.
+- A bar at the top: play and stop (Space), from which beat, loop, where it is, where the sound
+  goes. The files are read again a few times a second; a new version takes over while playing,
+  and mistakes are listed while the last version that worked stays.
+- `--screenshot FILE.png` draws the window to a file and closes, so the views can be checked
+  without a screen (and seen by an AI).
 
 `render`, `measure` and `play` can also play a single pattern, listen to one node inside the
 song, or play one node alone on one note (`--node bass --note A1`), which is how a sound is
@@ -68,6 +86,12 @@ a file with a mistake is reported while the last good version goes on playing.
   40 ms).
 - **Comparing works on sound**, whatever made it: two renders, a render and a project, any two WAV
   files. A stretch differs where what changed is above -80 dB, 10 ms at a time.
+- **egui for the window** (with eframe, OpenGL through glow): every view is plain drawing code
+  over the parsed files, nothing in between, so the next view of the song is as easy to add as
+  these were. It is MIT/Apache licensed, which leaves any way of selling the product open. Each
+  view is a type behind one small interface (`View::show` with a shared `Cx`: the project, what is
+  picked, the playhead, and asks to the app such as play or preview). What the views draw is
+  worked out by pure functions (`window/layout.rs`), tested on their own.
 - **Tools are not instruments or commands**: edits done once, over the files. A take is written
   next to the old one (never over it, unless asked); `quantize` edits a pattern's times in place
   and leaves the rest of each line as it was.
@@ -104,12 +128,16 @@ The verbs are `note`, `play` (a voice of a node, or another pattern, repeated or
 | `src/measure.rs` | peak, level, sound length, pitch (YIN, by FFT), brightness (spectral centroid) |
 | `src/listen.rs` | over time: stretches of beats, the notes heard, where two versions differ |
 | `src/tools.rs` | normalize, reverse, cut; quantize a pattern's text |
+| `src/window/` | the window: `app.rs` (reading the files again, playing, previews, the screenshot), `layout.rs` (what the views draw), and a file per view: `sounds.rs`, `graph.rs`, `commands.rs`, `song.rs` |
 | `src/reference.rs`, `src/starter.rs` | the reference text; the starter project |
 | `src/main.rs` | the command line |
 
 Tests (`cargo test`): the parts on their own (in each file), whole projects written to disk
 (`tests/projects.rs`), and the player through an output that keeps what it is given
-(`tests/player.rs`). The listening has its own tests (a melody, notes heard only by their pitch,
+(`tests/player.rs`). Every view is drawn without a window (`tests/window.rs`) on the starter, an
+empty folder, a broken project and odd ones (a node in no path, an empty pattern, a pattern of
+only knob changes, a take that is not a WAV), with every pattern and node picked in turn and the
+playhead anywhere: nothing may fail. The listening has its own tests (a melody, notes heard only by their pitch,
 stretches, differences found where they are), and so do the tools. The projects cover tempo, ramps, nested and cut patterns, takes, voice
 stealing, invalid numbers, a voice that never ends, listening to one node, jumps that chase, the
 block size, and mistakes from every kind of file. The starter song is rendered twice and must come

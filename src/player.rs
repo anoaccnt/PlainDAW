@@ -407,6 +407,57 @@ impl Drop for Player {
     }
 }
 
+/// Plays one sound (a take, heard before it is used) once, at the output's rate, through the
+/// same guard. One producer at a time: the song's player is stopped before.
+pub struct SoundPlayer {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl SoundPlayer {
+    pub fn start(left: Vec<f32>, right: Vec<f32>, rate: u32, out: &Output) -> SoundPlayer {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ring, s, out_rate) = (out.ring.clone(), stop.clone(), out.rate);
+        let thread = std::thread::spawn(move || {
+            let step = rate as f64 / out_rate as f64;
+            let mut guard = Guard::new(out_rate);
+            let mut pos = 0.0f64;
+            let at = |side: &[f32], p: f64| {
+                let i = p.floor() as usize;
+                let f = (p - i as f64) as f32;
+                let a = side.get(i).copied().unwrap_or(0.0);
+                a + (side.get(i + 1).copied().unwrap_or(0.0) - a) * f
+            };
+            while pos < left.len() as f64 && !s.load(Ordering::Relaxed) {
+                if ring.capacity() - ring.len() < BLOCK {
+                    std::thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
+                for _ in 0..BLOCK {
+                    let (mut l, mut r) = (at(&left, pos), at(&right, pos));
+                    guard.process(&mut l, &mut r);
+                    ring.push([l, r]);
+                    pos += step;
+                }
+            }
+        });
+        SoundPlayer { stop, thread: Some(thread) }
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    }
+}
+
+impl Drop for SoundPlayer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
 /// What a project's files are now (names, sizes, times), to see when one changes. The renders
 /// the program writes into the folder (`render.wav`) do not count.
 pub fn signature(folder: &std::path::Path) -> u64 {

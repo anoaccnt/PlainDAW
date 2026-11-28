@@ -1,0 +1,285 @@
+//! What the views draw, worked out from the files: where each node sits in the graph, the blocks
+//! of the song, the notes and knob changes of a pattern. Pure: the views only paint it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::project::{Project, OUT, SONG};
+use crate::score::{Shape, Verb};
+
+/// Where a node sits: its column (sound goes left to right) and its row in that column.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placed {
+    pub name: String,
+    pub column: usize,
+    pub row: usize,
+    pub wired: bool,
+}
+
+/// Columns by the longest path from a node nothing feeds; `out` alone in the last column; nodes
+/// that are not in the graph in a column of their own at the left (column 0).
+pub fn graph(p: &Project) -> Vec<Placed> {
+    let wired: BTreeSet<&str> = p.edges.iter().flat_map(|e| [e.from.as_str(), e.to.as_str()]).filter(|n| *n != OUT).collect();
+    let unwired: Vec<&str> = p.nodes.keys().map(|s| s.as_str()).filter(|n| !wired.contains(n)).collect();
+    let offset = usize::from(!unwired.is_empty());
+    // Longest path from a source: a node's column is one more than its deepest input's.
+    let mut depth: BTreeMap<&str, usize> = BTreeMap::new();
+    fn depth_of<'a>(p: &'a Project, n: &'a str, memo: &mut BTreeMap<&'a str, usize>, guard: usize) -> usize {
+        if let Some(d) = memo.get(n) {
+            return *d;
+        }
+        if guard > 64 {
+            return 0; // (a circle: the project would not have loaded)
+        }
+        let d = p.edges.iter().filter(|e| e.to == n).map(|e| depth_of(p, &e.from, memo, guard + 1) + 1).max().unwrap_or(0);
+        memo.insert(n, d);
+        d
+    }
+    for n in &wired {
+        depth_of(p, n, &mut depth, 0);
+    }
+    let last = depth.values().copied().max().map(|d| d + 1).unwrap_or(0);
+    let mut columns: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    for n in &wired {
+        columns.entry(depth[n] + offset).or_default().push(n.to_string());
+    }
+    let mut out: Vec<Placed> =
+        unwired.iter().enumerate().map(|(row, n)| Placed { name: n.to_string(), column: 0, row, wired: false }).collect();
+    for (column, names) in columns {
+        for (row, name) in names.into_iter().enumerate() {
+            out.push(Placed { name, column, row, wired: true });
+        }
+    }
+    if !p.edges.is_empty() {
+        out.push(Placed { name: OUT.into(), column: last + offset, row: 0, wired: true });
+    }
+    out
+}
+
+/// A block of the song: a pattern played from `beat`, `beats` long.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Block {
+    pub pattern: String,
+    pub beat: f64,
+    pub beats: f64,
+    /// The row it is drawn on: one for each pattern, in the order they first play.
+    pub row: usize,
+}
+
+/// The patterns the song plays, each repeat a block of its own.
+pub fn song_blocks(p: &Project) -> Vec<Block> {
+    let Some(song) = p.patterns.get(SONG) else { return Vec::new() };
+    let mut rows: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    let mut events: Vec<_> = song.events.iter().collect();
+    events.sort_by(|a, b| a.time.total_cmp(&b.time));
+    for ev in events {
+        let Verb::Play { len, times, .. } = &ev.verb else { continue };
+        if !p.patterns.contains_key(&ev.target) {
+            continue;
+        }
+        let one = len.unwrap_or_else(|| p.pattern_length(&ev.target, &mut Vec::new()).unwrap_or(0.0));
+        let row = match rows.iter().position(|r| r == &ev.target) {
+            Some(r) => r,
+            None => {
+                rows.push(ev.target.clone());
+                rows.len() - 1
+            }
+        };
+        for k in 0..*times {
+            out.push(Block { pattern: ev.target.clone(), beat: ev.time + k as f64 * one, beats: one, row });
+        }
+    }
+    out
+}
+
+/// Where in a pattern the song's playhead is, if it is in one of the pattern's blocks.
+pub fn local_beat(blocks: &[Block], pattern: &str, song_beat: f64) -> Option<f64> {
+    if pattern == SONG {
+        return Some(song_beat);
+    }
+    blocks.iter().find(|b| b.pattern == pattern && song_beat >= b.beat && song_beat < b.beat + b.beats).map(|b| song_beat - b.beat)
+}
+
+/// A pattern, as its commands are drawn.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Drawn {
+    pub length: f64,
+    pub notes: Vec<Note>,
+    /// One lane per node and knob that the pattern changes.
+    pub lanes: Vec<Lane>,
+    /// Patterns and voices played (a take, another pattern).
+    pub plays: Vec<Play>,
+    pub tempos: Vec<(f64, f64)>,
+    pub lowest: f64,
+    pub highest: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Note {
+    pub beat: f64,
+    pub beats: f64,
+    pub pitch: f64,
+    pub vel: f64,
+    pub node: String,
+    /// The line of the pattern's file it was written on.
+    pub line: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lane {
+    pub node: String,
+    pub knob: String,
+    pub min: f64,
+    pub max: f64,
+    /// The knob's value through the pattern: (beat, value), straight lines between (a ramp's
+    /// shape is followed).
+    pub points: Vec<(f64, f64)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Play {
+    pub beat: f64,
+    pub beats: Option<f64>,
+    pub target: String,
+    pub is_pattern: bool,
+    pub line: usize,
+}
+
+/// A knob's changes in a pattern: (beat, over beats, from, to, shape); a `set` is over 0 beats.
+type Changes = Vec<(f64, f64, Option<f64>, f64, Shape)>;
+
+pub fn pattern(p: &Project, name: &str) -> Drawn {
+    let Some(pat) = p.patterns.get(name) else { return Drawn::default() };
+    let mut d = Drawn { length: p.pattern_length(name, &mut Vec::new()).unwrap_or(0.0), ..Drawn::default() };
+    let mut events: Vec<_> = pat.events.iter().collect();
+    events.sort_by(|a, b| a.time.total_cmp(&b.time).then(a.line.cmp(&b.line)));
+    let mut lanes: BTreeMap<(String, String), Changes> = BTreeMap::new();
+    for ev in &events {
+        match &ev.verb {
+            Verb::Note { pitch, vel, len } => {
+                d.notes.push(Note { beat: ev.time, beats: *len, pitch: *pitch, vel: *vel, node: ev.target.clone(), line: ev.line })
+            }
+            Verb::Play { len, times, .. } => {
+                let is_pattern = p.patterns.contains_key(&ev.target);
+                let one = match (len, is_pattern) {
+                    (Some(l), _) => Some(*l),
+                    (None, true) => p.pattern_length(&ev.target, &mut Vec::new()).ok(),
+                    (None, false) => None,
+                };
+                for k in 0..*times {
+                    let at = ev.time + k as f64 * one.unwrap_or(0.0);
+                    d.plays.push(Play { beat: at, beats: one, target: ev.target.clone(), is_pattern, line: ev.line });
+                }
+            }
+            Verb::Set { knob, value } => {
+                lanes.entry((ev.target.clone(), knob.clone())).or_default().push((ev.time, 0.0, Some(*value), *value, Shape::Linear))
+            }
+            Verb::Ramp { knob, from, to, over, shape } => {
+                lanes.entry((ev.target.clone(), knob.clone())).or_default().push((ev.time, *over, *from, *to, *shape))
+            }
+            Verb::Tempo { bpm } => d.tempos.push((ev.time, *bpm)),
+        }
+    }
+    for ((node, knob), changes) in lanes {
+        let Some(n) = p.nodes.get(&node) else { continue };
+        let Some(k) = n.knob(&knob) else { continue };
+        let k = &n.knobs[k];
+        // The value from the pattern's start, as the commands move it.
+        let mut value = k.default;
+        let mut points = vec![(0.0, value)];
+        for (beat, over, from, to, shape) in changes {
+            points.push((beat, value));
+            if over == 0.0 {
+                value = to;
+                points.push((beat, value));
+                continue;
+            }
+            let start = from.unwrap_or(value);
+            points.push((beat, start));
+            for i in 1..=16 {
+                let t = i as f64 / 16.0;
+                let v = match shape {
+                    Shape::Linear => start + (to - start) * t,
+                    Shape::Smooth => start + (to - start) * t * t * (3.0 - 2.0 * t),
+                    Shape::Exp if start > 0.0 && to > 0.0 => start * (to / start).powf(t),
+                    Shape::Exp => start + (to - start) * t,
+                };
+                points.push((beat + over * t, v));
+            }
+            value = to;
+        }
+        points.push((d.length.max(points.last().map(|p| p.0).unwrap_or(0.0)), value));
+        d.lanes.push(Lane { node, knob, min: k.min, max: k.max, points });
+    }
+    let (lo, hi) = d.notes.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), n| (lo.min(n.pitch), hi.max(n.pitch)));
+    // At least an octave in view, with a little room above and below.
+    (d.lowest, d.highest) = if lo.is_finite() { ((lo - 2.0).floor(), (hi + 2.0).ceil().max(lo + 12.0)) } else { (48.0, 72.0) };
+    d
+}
+
+/// A colour for a node, the same every time: its hue from its name.
+pub fn hue(name: &str) -> f32 {
+    let h = name.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
+    (h % 360) as f32 / 360.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::starter;
+
+    fn starter_project() -> Project {
+        // (one folder each: the tests run at the same time)
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("opendaw-layout-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (path, text) in starter::FILES {
+            let full = dir.join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, text).unwrap();
+        }
+        let p = crate::project::load(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        p
+    }
+
+    #[test]
+    fn the_graph_goes_left_to_right() {
+        let placed = graph(&starter_project());
+        let col = |n: &str| placed.iter().find(|p| p.name == n).unwrap().column;
+        assert!(col("bass") < col("echo") && col("keys") < col("echo") && col("echo") < col("out"));
+        assert_eq!(col("kick"), col("bass"));
+        assert!(placed.iter().all(|p| p.wired));
+    }
+
+    #[test]
+    fn the_song_is_blocks_of_patterns() {
+        let blocks = song_blocks(&starter_project());
+        let of = |n: &str| blocks.iter().filter(|b| b.pattern == n).count();
+        assert_eq!((of("beat"), of("bassline"), of("chords")), (8, 4, 2));
+        let chords: Vec<f64> = blocks.iter().filter(|b| b.pattern == "chords").map(|b| b.beat).collect();
+        assert_eq!(chords, vec![16.0, 24.0]);
+        assert_eq!(local_beat(&blocks, "chords", 26.5), Some(2.5));
+        assert_eq!(local_beat(&blocks, "chords", 10.0), None);
+        assert_eq!(local_beat(&blocks, "song", 10.0), Some(10.0));
+    }
+
+    #[test]
+    fn a_pattern_is_notes_and_lanes() {
+        let p = starter_project();
+        let d = pattern(&p, "bassline");
+        assert_eq!(d.length, 8.0);
+        assert_eq!(d.notes.len(), 8);
+        assert_eq!(d.notes[0].line, 3); // (the ramp is line 2, before it in the file)
+        assert_eq!(d.lanes.len(), 1);
+        let lane = &d.lanes[0];
+        assert_eq!((lane.node.as_str(), lane.knob.as_str()), ("bass", "cutoff"));
+        assert_eq!(lane.points.first(), Some(&(0.0, 900.0)));
+        assert!((lane.points.last().unwrap().1 - 2400.0).abs() < 1e-9);
+        assert!(d.lowest <= 28.0 && d.highest >= 36.0);
+        let s = pattern(&p, "song");
+        assert_eq!(s.plays.len(), 8 + 4 + 2);
+        assert_eq!(s.tempos, vec![(0.0, 112.0)]);
+    }
+}

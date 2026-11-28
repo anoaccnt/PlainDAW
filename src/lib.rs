@@ -18,3 +18,4 @@ pub mod starter;
 pub mod timeline;
 pub mod tools;
 pub mod wav;
+pub mod window;
