@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# Builds the program for Linux x86_64 and Windows x86_64, checks each, and packs them in binaries/:
+#   binaries/opendaw-linux-x86_64.tar.gz    the program, for glibc 2.31 and newer
+#   binaries/opendaw-windows-x86_64.zip     the program, for 64-bit Windows 10 and 11
+# Each with a read-me and the licences of the libraries built into it.
+#
+# Fetches what it needs into build-dist/ the first time: Zig (to link against an old glibc, so the
+# program runs on older distributions), cargo-zigbuild, and the LLVM-MinGW toolchain for Windows
+# (or LLVM_MINGW=/path/to/llvm-mingw to use one already there). With Wine installed, the Windows
+# program is run too, and its sound must be the Linux program's, sample for sample.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+dist="$root/build-dist"
+out="$root/binaries"
+jobs="${JOBS:-$(( ($(nproc) + 1) / 2 ))}"
+glibc="2.31"
+export PATH="$HOME/.cargo/bin:$dist/zig-venv/bin:$PATH"
+mkdir -p "$dist" "$out"
+cd "$root"
+
+# ---------------------------------------------------------------- tools
+if ! "$dist/zig-venv/bin/python" -m ziglang version >/dev/null 2>&1; then
+    python3 -m venv "$dist/zig-venv"
+    "$dist/zig-venv/bin/pip" install -q ziglang
+fi
+command -v cargo-zigbuild >/dev/null || nice -n 10 cargo install -q cargo-zigbuild -j "$jobs"
+rustup target add x86_64-pc-windows-gnullvm >/dev/null 2>&1
+llvm="${LLVM_MINGW:-$dist/llvm-mingw-20231128-ucrt-ubuntu-20.04-x86_64}"
+if [[ ! -x "$llvm/bin/x86_64-w64-mingw32-clang" ]]; then
+    curl -sSfL "https://github.com/mstorsjo/llvm-mingw/releases/download/20231128/$(basename "$llvm").tar.xz" | tar -xJ -C "$dist"
+fi
+
+# ---------------------------------------------------------------- Linux
+# (the system's libasound was built against a newer glibc: linking may not hold that against it;
+# on the machine that runs the program, its own libasound goes with its own glibc)
+RUSTFLAGS="-C link-arg=-Wl,--allow-shlib-undefined" nice -n 10 cargo zigbuild -q -j "$jobs" --profile dist --target "x86_64-unknown-linux-gnu.$glibc"
+linux="$root/target/x86_64-unknown-linux-gnu/dist/opendaw"
+needs="$(objdump -T "$linux" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)"
+if [[ "$(printf '%s\n%s\n' "$needs" "$glibc" | sort -V | tail -1)" != "$glibc" ]]; then
+    echo "error: the Linux program needs glibc $needs, more than $glibc" >&2
+    exit 1
+fi
+
+# ---------------------------------------------------------------- Windows
+CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER="$llvm/bin/x86_64-w64-mingw32-clang" \
+CC_x86_64_pc_windows_gnullvm="$llvm/bin/x86_64-w64-mingw32-clang" \
+AR_x86_64_pc_windows_gnullvm="$llvm/bin/llvm-ar" \
+    nice -n 10 cargo build -q -j "$jobs" --profile dist --target x86_64-pc-windows-gnullvm
+windows="$root/target/x86_64-pc-windows-gnullvm/dist/opendaw.exe"
+# Only what comes with Windows: no DLL of the toolchain's to ship beside it.
+odd="$("$llvm/bin/llvm-objdump" -p "$windows" | awk '/DLL Name/ {print tolower($3)}' |
+       grep -vE '^(kernel32|ntdll|user32|gdi32|shell32|ole32|oleaut32|combase|dwmapi|imm32|uxtheme|opengl32|bcryptprimitives|advapi32|ws2_32|userenv|winmm|setupapi|api-ms-win-[a-z0-9-]+)\.dll$' || true)"
+if [[ -n "$odd" ]]; then
+    echo "error: the Windows program needs DLLs that do not come with Windows: $odd" >&2
+    exit 1
+fi
+
+# ---------------------------------------------------------------- checks
+check="$(mktemp -d "$dist/check-XXXXXX")"
+trap 'rm -rf "$check"' EXIT
+(cd "$check" && "$linux" new song >/dev/null && "$linux" check song >/dev/null && "$linux" render song -o linux.wav >/dev/null)
+echo "Linux: makes, checks and renders a song (needs glibc $needs or newer)"
+wine="$(command -v wine64 || command -v wine || true)"
+if [[ -n "$wine" ]]; then
+    cp "$windows" "$check/"
+    (cd "$check" && WINEPREFIX="${WINEPREFIX:-$dist/wine}" WINEDEBUG=-all timeout 300 "$wine" opendaw.exe render song -o windows.wav >/dev/null 2>&1)
+    same="$("$linux" compare "$check/linux.wav" "$check/windows.wav")"
+    if [[ "$same" != "the same, sample for sample" ]]; then
+        echo "error: the Windows program's render is not the Linux program's:" >&2
+        echo "$same" >&2
+        exit 1
+    fi
+    echo "Windows (Wine): renders the song the same as Linux, sample for sample"
+else
+    echo "Windows: not run (no Wine here)"
+fi
+
+# ---------------------------------------------------------------- licences and read-me
+licences() { # the libraries built into the program for a platform, with their licence files
+    cargo metadata --format-version 1 --filter-platform "$1" | python3 -I -c '
+import json, os, sys
+m = json.load(sys.stdin)
+root = m["resolve"]["root"]
+ids = set()
+stack = [root]
+nodes = {n["id"]: n for n in m["resolve"]["nodes"]}
+while stack:
+    i = stack.pop()
+    for d in nodes[i]["deps"]:
+        if any(k["kind"] in (None, "build") for k in d["dep_kinds"]) and d["pkg"] not in ids:
+            ids.add(d["pkg"]); stack.append(d["pkg"])
+packages = sorted((p for p in m["packages"] if p["id"] in ids), key=lambda p: (p["name"], p["version"]))
+print("The libraries built into openDAW, each with its licence. openDAW is made with Rust and these.\n")
+for p in packages:
+    print("=" * 78)
+    print(f"{p['"'"'name'"'"']} {p['"'"'version'"'"']}: {p.get('"'"'license'"'"') or p.get('"'"'license_file'"'"') or '"'"'(see below)'"'"'}")
+    if p.get("repository"): print(p["repository"])
+    folder = os.path.dirname(p["manifest_path"])
+    for name in sorted(os.listdir(folder)):
+        if name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT")) and os.path.isfile(os.path.join(folder, name)):
+            print(f"\n--- {name}\n")
+            print(open(os.path.join(folder, name), encoding="utf-8", errors="replace").read().strip())
+    print()
+'
+}
+
+readme() { # $1: how to run it on that system
+cat <<EOF
+openDAW (a working title): a minimal, AI-friendly DAW
+
+A song is a folder of plain files: instruments that make sound (nodes/*.node, written as code)
+and commands that say what happens when (score/*.pat). You write them, or an AI does; openDAW
+checks, plays, renders and measures them.
+
+Start:
+  $1 new song                     a starter song, with every kind of file
+  $1 play song --watch            hear it; it plays the new version whenever a file changes
+  $1 open song                    the window: the files drawn (editing in it comes later)
+  $1 help                         every command
+
+With an AI:
+  $1 reference > reference.md     how the files are written, for a person or an AI
+  Give the AI that text and ask it for a song or a sound. An AI that can run commands (Claude
+  Code and the like) can work in the folder itself: it writes the files, "check" says what is
+  wrong, "measure song --notes" and "compare" let it hear what it made, and "play song --watch"
+  plays every change for you while it works.
+
+The program is one file and writes only where it is told (a project's folder, a render).
+THIRD-PARTY-LICENSES.txt: the libraries built into it, with their licences. openDAW's own licence
+is not decided yet.
+EOF
+}
+
+rm -rf "$out/opendaw-linux-x86_64" "$out/opendaw-windows-x86_64"
+mkdir -p "$out/opendaw-linux-x86_64" "$out/opendaw-windows-x86_64"
+cp "$linux" "$out/opendaw-linux-x86_64/opendaw"
+readme ./opendaw > "$out/opendaw-linux-x86_64/README.txt"
+cat >> "$out/opendaw-linux-x86_64/README.txt" <<'EOF'
+
+Needs: Linux x86_64 with glibc 2.31 or newer (Ubuntu 20.04+, Debian 11+, Fedora 32+), ALSA
+for sound (PulseAudio and PipeWire work through it), and OpenGL for the window.
+EOF
+licences x86_64-unknown-linux-gnu > "$out/opendaw-linux-x86_64/THIRD-PARTY-LICENSES.txt"
+cp "$windows" "$out/opendaw-windows-x86_64/opendaw.exe"
+readme opendaw.exe | sed 's/$/\r/' > "$out/opendaw-windows-x86_64/README.txt"
+printf '\r\nNeeds: 64-bit Windows 10 or 11. Run it from a terminal (cmd or PowerShell) in its folder.\r\n' >> "$out/opendaw-windows-x86_64/README.txt"
+licences x86_64-pc-windows-gnullvm | sed 's/$/\r/' > "$out/opendaw-windows-x86_64/THIRD-PARTY-LICENSES.txt"
+
+rm -f "$out/opendaw-linux-x86_64.tar.gz" "$out/opendaw-windows-x86_64.zip"
+tar -czf "$out/opendaw-linux-x86_64.tar.gz" -C "$out" opendaw-linux-x86_64
+(cd "$out" && zip -qr opendaw-windows-x86_64.zip opendaw-windows-x86_64)
+echo "Archive: $out/opendaw-linux-x86_64.tar.gz ($(du -h "$out/opendaw-linux-x86_64.tar.gz" | cut -f1))"
+echo "Archive: $out/opendaw-windows-x86_64.zip ($(du -h "$out/opendaw-windows-x86_64.zip" | cut -f1))"

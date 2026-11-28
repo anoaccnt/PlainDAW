@@ -36,6 +36,7 @@ The window, as the vision draws it:
   and mistakes are listed while the last version that worked stays.
 - `--screenshot FILE.png` draws the window to a file and closes, so the views can be checked
   without a screen (and seen by an AI).
+- Dark, whatever the system prefers: the views' colours are made for it.
 
 `render`, `measure` and `play` can also play a single pattern, listen to one node inside the
 song, or play one node alone on one note (`--node bass --note A1`), which is how a sound is
@@ -157,6 +158,21 @@ a new version takes over where the old one was; the guard keeps loud sound below
 - Played through cpal on ALSA (here to ALSA's null device, the container having no sound card)
   and through the null output; `--watch` took a changed pattern over at beat 4, reported a broken
   instrument while the last good version went on, and took the fixed one over at beat 11.
+
+## The binaries
+
+`packaging/make-binaries.sh` builds the program for Linux and Windows and packs each, with a
+read-me (how to start, and how to work with an AI) and the licences of the libraries built in
+(`THIRD-PARTY-LICENSES.txt`, from the dependencies' own licence files):
+
+- `binaries/opendaw-linux-x86_64.tar.gz`: one file, linked against glibc 2.31 through Zig
+  (cargo-zigbuild), so it runs on distributions from 2020 on; it needs ALSA and OpenGL.
+- `binaries/opendaw-windows-x86_64.zip`: one file, cross-compiled with LLVM-MinGW (the Rust
+  target `x86_64-pc-windows-gnullvm`); it needs only DLLs that come with Windows 10 and 11.
+
+The script checks each: the Linux program makes, checks and renders a song; the Windows program,
+under Wine, renders it sample for sample as the Linux one does (so far it does: the same files,
+the same sound, across systems). The window opens under Wine too.
 
 ## Working on it
 

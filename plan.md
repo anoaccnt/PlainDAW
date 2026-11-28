@@ -14,8 +14,6 @@ files drawn, live, and played).
 - Songs made with only the files and `opendaw reference`, the way an AI would make them, start to
   end; whatever gets in the way (the language, the reference, the measures, the mistakes it says)
   is put right.
-- A library of instruments and effects ready to use, written in the language: reverb,
-  compressor, EQ, chorus, a drum kit, a sampler for takes. Content, not features.
 - Notes that glide and bend, then tempo that ramps, as the music asks for them.
 
 ## Later, as the music asks for it

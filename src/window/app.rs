@@ -43,7 +43,9 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(_cc: &eframe::CreationContext<'_>, options: Options) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, options: Options) -> Self {
+        // Dark, whatever the system prefers: the views' colours are made for it, as a DAW's are.
+        cc.egui_ctx.set_theme(egui::ThemePreference::Dark);
         let kind = if options.null || options.screenshot.is_some() {
             OutputKind::Null { paced: true, record: None }
         } else {

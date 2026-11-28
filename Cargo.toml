@@ -15,6 +15,14 @@ png = "0.18.1"
 [profile.release]
 debug = 1
 
+# The binaries handed out: no debug information, stripped, smaller and faster.
+[profile.dist]
+inherits = "release"
+debug = false
+strip = true
+lto = "thin"
+codegen-units = 4
+
 [profile.dev]
 opt-level = 1 # (renders sound in tests: unoptimized code is far too slow)
 

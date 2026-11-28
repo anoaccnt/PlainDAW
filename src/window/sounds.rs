@@ -29,7 +29,8 @@ impl Sounds {
             for e in entries.flatten() {
                 let path = e.path();
                 let name = e.file_name().to_string_lossy().to_string();
-                if name.starts_with('.') || name == "target" {
+                // (not hidden files, nor the renders the program writes into the folder)
+                if name.starts_with('.') || name == "target" || name == "render.wav" {
                     continue;
                 }
                 if path.is_dir() && depth < 4 {

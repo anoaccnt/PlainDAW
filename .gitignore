@@ -1,2 +1,7 @@
 /target
 /screenshots
+/build-dist
+# The binaries handed out: only their archives are kept
+/binaries/*
+!/binaries/*.tar.gz
+!/binaries/*.zip
