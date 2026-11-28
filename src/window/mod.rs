@@ -45,17 +45,28 @@ pub trait View {
     fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx);
 }
 
-/// Every view, as the window lays them out, without a window: for tests.
+/// Every view, as the window lays them out, without a window: for tests. (The commands twice:
+/// as code and drawn.)
 pub fn draw_all(ui: &mut egui::Ui, cx: &mut Cx, folder: &std::path::Path) {
     let mut views: Vec<Box<dyn View>> = vec![
         Box::new(sounds::Sounds::new(folder)),
         Box::new(graph::Graph::new()),
         Box::new(commands::Commands::new()),
+        Box::new(commands::Commands::new().showing(commands::Mode::View)),
         Box::new(song::Song::new()),
     ];
     for v in &mut views {
         v.show(ui, cx);
     }
+}
+
+/// A file's text as code: its lines numbered (a mistake says where by line), never wrapped.
+pub(crate) fn show_code(ui: &mut egui::Ui, id: &str, text: &str) {
+    egui::ScrollArea::both().id_salt(id).auto_shrink([false, false]).show(ui, |ui| {
+        let width = text.lines().count().max(1).to_string().len();
+        let numbered: String = text.lines().enumerate().map(|(i, line)| format!("{:>width$} │ {line}\n", i + 1)).collect();
+        ui.add(egui::Label::new(egui::RichText::new(numbered).monospace()).wrap_mode(egui::TextWrapMode::Extend));
+    });
 }
 
 #[derive(Debug, Clone, Default)]
@@ -73,6 +84,8 @@ pub struct Options {
     pub from: f64,
     /// Dark or light; the system's when not given.
     pub theme: Option<egui::Theme>,
+    /// The pattern drawn, not as code.
+    pub view: bool,
 }
 
 pub fn open(options: Options) -> Result<(), String> {

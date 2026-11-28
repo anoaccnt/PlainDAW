@@ -33,11 +33,14 @@ The window, as the vision draws it:
 - **Sounds** at the left: every WAV file in the project, with its length; click one to hear it.
 - **Instruments**: the graph as the `graph` file wires it, left to right into `out`; nodes in no
   path apart, dotted. Below it the picked node: its knobs, and its file.
-- **Commands**: the patterns in a row to pick from; the picked one, drawn: what it plays (patterns, takes) at the top, its notes
-  as a piano roll, a lane for each knob it moves (ramps drawn in their shape), its tempo. Ctrl+wheel
+- **Commands**: the pattern picked in the song below, as **code** (its file, lines numbered) or as
+  a **view** (`--view` to open on it): what it plays (patterns, takes) at the top, its notes as a
+  piano roll, a lane for each knob it moves (ramps drawn in their shape), its tempo. Ctrl+wheel
   zooms. The playhead follows the song into the pattern.
-- **The song** along the bottom: each pattern it plays on a row, every repeat a block; click a
-  block to see its pattern, click the ruler to play from there.
+- **The song** along the bottom: `song.pat`, laid out. A row for each pattern, every time the song
+  plays it a block (patterns it does not play get a row with no blocks). Click a block or a name
+  to see that pattern above, `song.pat` in the corner for the song's own file (its tempo, its
+  knob ramps), the ruler to play from there.
 - A bar at the top: play and stop (Space), from which beat, loop, where it is, where the sound
   goes. The files are read again a few times a second; a new version takes over while playing,
   and mistakes are listed while the last version that worked stays.

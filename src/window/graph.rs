@@ -127,10 +127,8 @@ impl View for Graph {
             self.text = Some((node.file.clone(), std::fs::read_to_string(&path).unwrap_or_default()));
         }
         ui.separator();
-        egui::ScrollArea::vertical().id_salt("source").auto_shrink([false, false]).show(ui, |ui| {
-            if let Some((_, text)) = &self.text {
-                ui.label(egui::RichText::new(text).monospace());
-            }
-        });
+        if let Some((_, text)) = &self.text {
+            super::show_code(ui, "source", text);
+        }
     }
 }

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::commands::Commands;
+use super::commands::{Commands, Mode};
 use super::graph::Graph;
 use super::layout::{song_blocks, Block};
 use super::song::Song as SongView;
@@ -70,7 +70,7 @@ impl App {
         let mut app = App {
             sounds: Sounds::new(&options.folder),
             graph: Graph::new(),
-            commands: Commands::new(),
+            commands: Commands::new().showing(if options.view { Mode::View } else { Mode::Code }),
             song: SongView::new(),
             project: None,
             mistakes: Vec::new(),

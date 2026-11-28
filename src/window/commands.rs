@@ -1,5 +1,6 @@
-//! The commands of one pattern, drawn: what it plays (other patterns, takes) at the top, its notes
-//! as a piano roll, and a lane for each knob it moves. Ctrl+wheel zooms; the wheel scrolls.
+//! The commands of one pattern (the one picked in the song along the bottom), as code or drawn.
+//! As code: its file. Drawn: what it plays (other patterns, takes) at the top, its notes as a
+//! piano roll, and a lane for each knob it moves. Ctrl+wheel zooms; the wheel scrolls.
 
 use egui::{pos2, vec2, Align2, Rect, Sense, Stroke};
 
@@ -12,15 +13,32 @@ const ROW: f32 = 11.0; // a semitone
 const LANE: f32 = 54.0; // a knob's lane
 const PLAYS: f32 = 22.0; // a row of what the pattern plays
 
+/// How the pattern is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Its file, as it is written.
+    Code,
+    /// Drawn: what it plays, its notes, its knobs.
+    View,
+}
+
 pub struct Commands {
+    mode: Mode,
     beat_width: f32,
     /// The pattern the zoom was fitted to: a pattern newly shown is fitted to the view's width.
     fitted: Option<String>,
+    /// (file, its text) of the pattern shown as code.
+    text: Option<(String, String)>,
 }
 
 impl Commands {
     pub fn new() -> Self {
-        Commands { beat_width: 48.0, fitted: None }
+        Commands { mode: Mode::Code, beat_width: 48.0, fitted: None, text: None }
+    }
+
+    pub fn showing(mut self, mode: Mode) -> Self {
+        self.mode = mode;
+        self
     }
 }
 
@@ -31,15 +49,27 @@ impl View for Commands {
             ui.label("(the project could not be read)");
             return;
         };
-        // The patterns, as a row to pick from: the one shown is inverted.
-        ui.horizontal_wrapped(|ui| {
+        // Its file, and how it is shown: as code or drawn (the one chosen, inverted).
+        let file = project.patterns.get(cx.pattern.as_str()).map(|p| p.file.clone());
+        ui.horizontal(|ui| {
             ui.heading("Commands");
-            for name in project.patterns.keys() {
-                ui.selectable_value(cx.pattern, name.clone(), name).on_hover_text(format!("score/{name}.pat"));
-            }
+            ui.label(file.as_deref().unwrap_or(""));
+            ui.add_space(12.0);
+            ui.selectable_value(&mut self.mode, Mode::Code, "code").on_hover_text("the file, as it is written");
+            ui.selectable_value(&mut self.mode, Mode::View, "view").on_hover_text("the file, drawn: what it plays, its notes, its knobs");
         });
-        if !project.patterns.contains_key(cx.pattern.as_str()) {
+        let Some(file) = file else {
             ui.label("there is no such pattern");
+            return;
+        };
+        if self.mode == Mode::Code {
+            if self.text.as_ref().map(|t| &t.0) != Some(&file) || ui.ctx().cumulative_frame_nr().is_multiple_of(30) {
+                let text = std::fs::read_to_string(project.root.join(&file)).unwrap_or_default();
+                self.text = Some((file, text));
+            }
+            if let Some((_, text)) = &self.text {
+                super::show_code(ui, "pattern code", text);
+            }
             return;
         }
         let d: Drawn = pattern(project, cx.pattern);
