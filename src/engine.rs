@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::error::{did_you_mean, Diag};
-use crate::lang::compile::{expr_base, knob_base, side_base, slot, Instr, Kind};
+use crate::lang::compile::{expr_base, knob_base, side_base, slot, Kind, Program};
 use crate::lang::vm::{self, Ctx};
 use crate::node::NodeDef;
 use crate::project::{Project, OUT};
@@ -32,11 +32,14 @@ pub struct Request {
     pub tap: Option<String>,
     pub rate: u32,
     pub tail: f64,
+    /// Interpret every node's code, not the code compiled to native code (the same sound, slower:
+    /// for comparing the two).
+    pub interpret: bool,
 }
 
 impl Default for Request {
     fn default() -> Self {
-        Request { start: Start::default(), tap: None, rate: DEFAULT_RATE, tail: DEFAULT_TAIL }
+        Request { start: Start::default(), tap: None, rate: DEFAULT_RATE, tail: DEFAULT_TAIL, interpret: false }
     }
 }
 
@@ -196,6 +199,8 @@ struct NodeRun {
     invalid_from: Option<u64>,
     /// Where a loop first did not end (and was stopped).
     runaway_from: Option<u64>,
+    /// Its code run compiled to native code (else interpreted: the reference, for comparing).
+    native: bool,
     /// Notes to start at the next sample: those a jump landed in the middle of.
     chased: Vec<Chased>,
     /// The notes it holds now, oldest first.
@@ -218,8 +223,9 @@ fn shaped(shape: Shape, from: f64, to: f64, t: f64) -> f64 {
     }
 }
 
-fn run_code(code: &[Instr], ctx: &mut Ctx, def: &NodeDef, rate: f64) {
-    vm::run(code, ctx, &def.take_data, rate);
+/// A program's `init` or its code, native unless `native` is off (the interpreter, for comparing).
+fn run_code(prog: &Program, init: bool, native: bool, ctx: &mut Ctx, def: &NodeDef, rate: f64) {
+    vm::exec(prog, init, native, ctx, &def.take_data, rate);
 }
 
 impl NodeRun {
@@ -267,6 +273,7 @@ impl NodeRun {
             serial: 0,
             invalid_from: None,
             runaway_from: None,
+            native: true,
             chased: Vec::new(),
             held: Vec::new(),
             value_starts: std::iter::once(0.0).chain(def.exprs.iter().map(|e| e.default)).collect(),
@@ -276,7 +283,7 @@ impl NodeRun {
         if let Some(p) = &def.process {
             for lane in 0..node.lanes.len() {
                 node.write_knobs_to_lane(lane);
-                run_code(&p.init, &mut node.lanes[lane], &def, rate);
+                run_code(p, true, node.native, &mut node.lanes[lane], &def, rate);
             }
         }
         node
@@ -404,7 +411,7 @@ impl NodeRun {
         r[slot::SINCE as usize] = 0.0;
         r[slot::LEGATO as usize] = 0.0;
         r[base..base + self.knobs.len()].copy_from_slice(&self.knobs);
-        run_code(&prog.init, &mut voice.ctx, &def, rate);
+        run_code(prog, true, self.native, &mut voice.ctx, &def, rate);
         voice.active = true;
         voice.note = id;
         voice.started = now;
@@ -500,10 +507,10 @@ impl NodeRun {
                 r[slot::OUTL as usize] = 0.0;
                 r[slot::OUTR as usize] = 0.0;
                 r[base..base + self.knobs.len()].copy_from_slice(&self.knobs);
-                run_code(&prog.code, &mut v.ctx, &def, rate);
+                run_code(prog, false, self.native, &mut v.ctx, &def, rate);
                 if v.ctx.runaway {
-                    v.ctx.runaway = false;
                     self.runaway_from.get_or_insert(frame);
+                    v.active = false;
                 }
                 let r = &v.ctx.regs;
                 let (l, rr) = if prog.stereo {
@@ -565,9 +572,8 @@ impl NodeRun {
                     r[base + 3 * k + 1] = side[0];
                     r[base + 3 * k + 2] = side[1];
                 }
-                run_code(&prog.code, &mut self.lanes[0], &def, rate);
+                run_code(prog, false, self.native, &mut self.lanes[0], &def, rate);
                 if self.lanes[0].runaway {
-                    self.lanes[0].runaway = false;
                     self.runaway_from.get_or_insert(frame);
                 }
                 let r = &self.lanes[0].regs;
@@ -590,9 +596,8 @@ impl NodeRun {
                         r[base + 3 * k + 1] = side[0];
                         r[base + 3 * k + 2] = side[1];
                     }
-                    run_code(&prog.code, &mut self.lanes[lane], &def, rate);
+                    run_code(prog, false, self.native, &mut self.lanes[lane], &def, rate);
                     if self.lanes[lane].runaway {
-                        self.lanes[lane].runaway = false;
                         self.runaway_from.get_or_insert(frame);
                     }
                     *out = self.lanes[lane].regs[slot::POUT as usize];
@@ -712,6 +717,13 @@ impl Song {
         self.tempo.beat(frame as f64 / self.rate)
     }
 
+    /// Every node's code interpreted from now on (the reference), not run compiled.
+    pub fn interpret(&mut self) {
+        for r in &mut self.runs {
+            r.native = false;
+        }
+    }
+
     /// Go on from another place: what sounds goes on sounding (let go), knobs are chased.
     pub fn seek(&mut self, frame: u64) {
         for run in &mut self.runs {
@@ -817,7 +829,7 @@ impl Song {
             }
             if let Some(f) = r.runaway_from {
                 warnings.push(format!(
-                    "`{}` ran a loop that did not end (more than {} passes in one sample) from {:.3} s: each time, it was stopped there",
+                    "`{}` ran a loop that did not end (more than {} passes in one sample) at {:.3} s: it was stopped there, and that code ran no more (a voice ended; the sound code went silent)",
                     r.def.name,
                     crate::lang::vm::MOST_LOOP_PASSES,
                     f as f64 / self.rate
@@ -851,6 +863,9 @@ pub struct Cost {
 pub fn render_with_cost(project: &Project, req: &Request) -> Result<(Rendered, Cost), Diag> {
     let started = Instant::now();
     let mut song = Song::new(project, &req.start, req.tap.as_deref(), req.rate)?;
+    if req.interpret {
+        song.interpret();
+    }
     let rate = req.rate as f64;
     let end = song.end();
     let tail = (req.tail.max(0.0) * rate) as u64;

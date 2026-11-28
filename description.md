@@ -116,6 +116,16 @@ a file with a mistake is reported while the last good version goes on playing.
   notes holds them for its sound code too (`note_count()`, `note_pitch(k)`, `note_vel(k)`,
   `note_age(k)`, `note_id(k)`, `note_from(k)`, `note_value(k, i)`, oldest first, each from its start
   to its end): with no `voice`, it plays them its own way (its own polyphony, chords, unison).
+- **Instruments run compiled to native code** (Cranelift, the `native` feature, on by default), the
+  interpreter kept as the reference. Arithmetic, comparisons, jumps, array indexing and the exact
+  functions (`abs`, `floor`, `ceil`, `trunc`, `sqrt`, `wrap`, `saw`, `square`, `tri`, `fold`, `mix`,
+  `%`, `&&`, `||`) are native instructions, in the order Rust works them out (IEEE, no fused
+  operations, NaN as Rust treats it); everything else calls the very functions the interpreter
+  calls. Every project test renders both ways and they must be the same to the bit; the Windows
+  program renders the same as the Linux one. A register is a variable of the compiled function
+  (loaded at its start, stored at its end), a constant a constant, an array in memory. A program
+  Cranelift cannot compile is interpreted. `--interpret` runs everything interpreted. A loop that
+  does not end is stopped (4000000 passes back in one run), and that code runs no more.
 - **More functions:** `blsaw` and `blsquare` (PolyBLEP: no aliasing), `fold` (a wavefolder),
   `smoothstep`, `asin`, `acos`, `atan`, `trunc`. The compiler and the VM share one implementation
   of every operator and function, so a value worked out when the code is read is the one the VM
@@ -245,6 +255,10 @@ a new version takes over where the old one was; the guard keeps loud sound below
   every voice interpreted: 4.1% of real time (kick 1.9%, keys 1.2%, echo 0.6%, bass 0.3%).
 - The starter's bass playing A1 measures 54.99 Hz, its keys playing A3 220.00 Hz. The song peaks
   at -1.7 dB without clipping.
+- Compiled against interpreted (release build): a 256-tap FIR filter with a 200-pass loop, 24.5%
+  of real time against 106.8% (4.4 times); the starter song with the pad, lead and ducker, 7.7%
+  against 14.2% (its pad's `pow` and `blsaw` cost the same either way); the starter song, 3.5%
+  against 5.3%. The Windows program under Wine, the FIR: 24.5% against 107.4%.
 - The reference's pad (seven band-limited saws a voice, in a loop, through a filter) costs 10% of
   real time for three-note chords in six voices; the starter song with the pad, the gliding lead
   and the kick-keyed ducker added, 15%. The lead, listened to alone, is heard note for note, each

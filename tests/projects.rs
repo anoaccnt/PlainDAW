@@ -38,8 +38,22 @@ fn mistakes(name: &str, files: &[(&str, &str)]) -> Vec<String> {
     load(&dir).err().unwrap_or_default().into_iter().map(|d| d.to_string()).collect()
 }
 
+/// The song rendered, by the code compiled to native code; and the same, to the bit, interpreted.
 fn song(p: &Project) -> Rendered {
-    render(p, &Request::default()).unwrap()
+    let native = render(p, &Request::default()).unwrap();
+    let interpreted = render(p, &Request { interpret: true, ..Request::default() }).unwrap();
+    assert!(native == interpreted, "compiled and interpreted differ: {}", first_difference(&native, &interpreted));
+    native
+}
+
+fn first_difference(a: &Rendered, b: &Rendered) -> String {
+    if a.left.len() != b.left.len() {
+        return format!("{} samples, and {}", a.left.len(), b.left.len());
+    }
+    match (0..a.left.len()).find(|&i| a.left[i].to_bits() != b.left[i].to_bits() || a.right[i].to_bits() != b.right[i].to_bits()) {
+        Some(i) => format!("at sample {i}: {} {} / {} {}", a.left[i], a.right[i], b.left[i], b.right[i]),
+        None => format!("warnings {:?} / {:?}", a.warnings, b.warnings),
+    }
 }
 
 const SINE: &str = "in notes\nout audio\nknob gain 0 .. 1 = 1\nvoice {\n var ph = 0\n env e\n ph = wrap(ph + freq / rate)\n out = sine(ph) * 0.5 * gain * e.adsr(0.005, 0, 1, 0.01)\n}\n";
@@ -676,4 +690,25 @@ fn sound_code_can_hold_its_notes_itself() {
     assert_eq!(at(1.75).0, 2125.0); // C4 bent a semitone
     assert_eq!(at(2.5).0, 1064.0); // C4 let go: E4 alone
     assert_eq!(at(3.5).0, 0.0);
+}
+
+#[test]
+fn instruments_are_compiled_to_native_code() {
+    // (so that comparing compiled and interpreted compares something)
+    let p = project("native", &starter::FILES);
+    for n in p.nodes.values() {
+        assert!(n.voice.iter().chain(&n.process).all(|prog| prog.native.is_some()), "{} was not compiled", n.name);
+    }
+    // A loop that does not end is stopped, compiled as interpreted, and reported.
+    let p = project(
+        "runaway",
+        &[
+            ("graph", "spin -> out\n"),
+            ("nodes/spin.node", "out audio\nprocess {\n while 1 {\n }\n out = 0.5\n}\n"),
+            ("score/song.pat", "length 0.01\n"),
+        ],
+    );
+    assert!(p.nodes["spin"].process.as_ref().unwrap().native.is_some());
+    let a = song(&p);
+    assert!(a.warnings.iter().any(|w| w.contains("did not end")), "{:?}", a.warnings);
 }

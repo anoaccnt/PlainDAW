@@ -675,6 +675,9 @@ pub struct Program {
     /// Whether the block sets `outl` or `outr`: a voice in stereo; sound code that runs once a
     /// sample for both sides.
     pub stereo: bool,
+    /// The same, compiled to native code (when it could be): what runs, the interpreter kept as the
+    /// reference.
+    pub native: Option<std::sync::Arc<super::jit::Native>>,
 }
 
 /// What a node declares besides its blocks, which its blocks can use.
@@ -882,6 +885,7 @@ pub fn compile_block(kind: Kind, block: &Block, decls: Decls, file: &str) -> Res
         filters: c.filters as usize,
         envs: c.envs as usize,
         stereo: c.stereo,
+        native: None,
     })
 }
 
@@ -1812,6 +1816,77 @@ pub fn check_fns(decls: Decls, file: &str) -> Result<(), Diag> {
         walk(&f.body, &check)?;
     }
     Ok(())
+}
+
+impl F1 {
+    /// Every one, in order: what code compiled to native code names it by.
+    pub const ALL: [F1; 29] = [
+        F1::BitNot,
+        F1::Sin,
+        F1::Cos,
+        F1::Tan,
+        F1::Asin,
+        F1::Acos,
+        F1::Atan,
+        F1::Tanh,
+        F1::Exp,
+        F1::Log,
+        F1::Log2,
+        F1::Log10,
+        F1::Sqrt,
+        F1::Abs,
+        F1::Floor,
+        F1::Ceil,
+        F1::Round,
+        F1::Trunc,
+        F1::Sign,
+        F1::Wrap,
+        F1::Fold,
+        F1::Sine,
+        F1::Saw,
+        F1::Square,
+        F1::Tri,
+        F1::Mtof,
+        F1::Ftom,
+        F1::Dbtoa,
+        F1::Atodb,
+    ];
+}
+
+impl F2 {
+    /// Every one, in order: what code compiled to native code names it by.
+    pub const ALL: [F2; 12] =
+        [F2::BitAnd, F2::BitOr, F2::BitXor, F2::Shl, F2::Shr, F2::Min, F2::Max, F2::Pow, F2::Atan2, F2::Mod, F2::Blsaw, F2::Blsquare];
+}
+
+impl F3 {
+    /// Every one, in order: what code compiled to native code names it by.
+    pub const ALL: [F3; 3] = [F3::Clamp, F3::Mix, F3::Smoothstep];
+}
+
+impl FilterMode {
+    /// Every one, in order: what code compiled to native code names it by.
+    pub const ALL: [FilterMode; 8] = [
+        FilterMode::Lp,
+        FilterMode::Hp,
+        FilterMode::Bp,
+        FilterMode::Notch,
+        FilterMode::Allpass,
+        FilterMode::Peak,
+        FilterMode::Lowshelf,
+        FilterMode::Highshelf,
+    ];
+}
+
+impl NoteWhat {
+    /// Every one, in order: what code compiled to native code names it by.
+    pub const ALL: [NoteWhat; 7] =
+        [NoteWhat::Count, NoteWhat::Pitch, NoteWhat::Vel, NoteWhat::Age, NoteWhat::Id, NoteWhat::From, NoteWhat::Value];
+}
+
+impl Channel {
+    /// Every one, in order: what code compiled to native code names it by.
+    pub const ALL: [Channel; 3] = [Channel::Mono, Channel::Left, Channel::Right];
 }
 
 #[cfg(test)]

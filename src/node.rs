@@ -102,8 +102,12 @@ pub fn compile_node(name: &str, file: &str, src: &str, root: Option<&Path>) -> R
         notes: input == Some(InKind::Notes),
     };
     check_fns(decls, file)?;
-    let voice = ast.voice.as_ref().map(|b| compile_block(Kind::Voice, b, decls, file)).transpose()?;
-    let process = ast.process.as_ref().map(|b| compile_block(Kind::Process, b, decls, file)).transpose()?;
+    let mut voice = ast.voice.as_ref().map(|b| compile_block(Kind::Voice, b, decls, file)).transpose()?;
+    let mut process = ast.process.as_ref().map(|b| compile_block(Kind::Process, b, decls, file)).transpose()?;
+    // To native code, as far as it can be (else interpreted).
+    for p in voice.iter_mut().chain(process.iter_mut()) {
+        p.native = crate::lang::jit::compile(p);
+    }
     let mut take_data = Vec::new();
     if let Some(root) = root {
         for t in &ast.takes {

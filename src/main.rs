@@ -78,6 +78,8 @@ struct Options {
     watch: bool,
     device: Option<String>,
     null: bool,
+    /// Interpret the instruments' code instead of running it compiled (the same sound, slower).
+    interpret: bool,
     over: Option<f64>,
     notes: bool,
     other: Option<PathBuf>,
@@ -101,6 +103,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         watch: false,
         device: None,
         null: false,
+        interpret: false,
         over: None,
         notes: false,
         other: None,
@@ -146,6 +149,7 @@ fn options(args: &[String]) -> Result<Options, String> {
             "--watch" => o.watch = true,
             "--device" => o.device = Some(value()?),
             "--null" => o.null = true,
+            "--interpret" => o.interpret = true,
             "--over" => {
                 let v = number(value()?, "--over")?;
                 if !(v > 0.0) {
@@ -194,7 +198,7 @@ fn request(o: &Options) -> Request {
         _ => Start::default(),
     };
     let tap = if o.note.is_none() { o.node.clone() } else { None };
-    Request { start, tap, rate: o.rate, ..Request::default() }
+    Request { start, tap, rate: o.rate, interpret: o.interpret, ..Request::default() }
 }
 
 fn main() -> ExitCode {

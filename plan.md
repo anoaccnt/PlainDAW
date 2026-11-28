@@ -10,17 +10,11 @@ over time, the notes heard, comparing versions, tools over the files), and the w
 files drawn, live, and played), and the language's gaps an AI found making songs (loops and
 arrays, legato and glide, side inputs, feedback in the graph, per-note expression, and the
 primitives for working on a window of samples: loops that run as the sound plays, large arrays,
-`fft`/`ifft`).
+`fft`/`ifft`; the notes held, read by the sound code; and native speed, the instruments compiled
+with Cranelift, the interpreter kept as the reference they match to the bit). The language is as
+low-level as it can be: an agent writes it, and conveniences can come later, as libraries.
 
-## Next: the language complete
-
-A complete language comes first, as low-level as it can be (an agent writes it; conveniences can
-come later, as libraries).
-
-1. Native speed: instruments compiled to native code (Cranelift), the interpreter kept as the
-   reference the compiled code must match sample for sample.
-
-## Then: make music with it
+## Next: make music with it
 
 - Songs made with only the files and `opendaw reference`, the way an AI would make them, start to
   end; whatever gets in the way (the language, the reference, the measures, the mistakes it says)

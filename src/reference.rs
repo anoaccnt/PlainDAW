@@ -233,8 +233,8 @@ Built-in values in `process`:
   value then.
 - `while CONDITION {{ … }}`: the block again and again while CONDITION is not 0. `break` leaves
   the loop; `continue` goes on to its next pass. A run of a block that makes more than 4000000
-  passes back to a loop's start is stopped there (a loop that does not end), and the render says
-  so.
+  passes back to a loop's start is stopped there (a loop that does not end), and that code runs
+  no more: a voice ends, the sound code goes silent; the render says so.
 - `end`: the voice stops.
 
 Arrays: state of many places (oscillators, partials, grains, bands, buffers, frames, tables):
@@ -350,6 +350,8 @@ Examples:
   writes a WAV file (FOLDER/render.wav if not said; 32-bit float if not said). `--pattern` plays
   one pattern instead of the song; `--node` gives only that node's sound (in the song, or with
   `--note`, alone, playing one note).
+- Instruments run compiled to native code. `--interpret` (for render, measure, compare, play)
+  runs them interpreted instead: the same sound to the bit, slower (a check, and the reference).
 - `opendaw measure FOLDER [the same choices] [--json]`: renders and gives numbers: length, peak,
   level, pitch, brightness, and the cost: how much of the time the sound lasts it took to render,
   in all and for each node (below 100% it can play live; keep it well below). A WAV file can be

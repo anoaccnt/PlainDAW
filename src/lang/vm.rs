@@ -199,7 +199,8 @@ pub struct Ctx {
     pub envs: Vec<Adsr>,
     rng: u64,
     pub ended: bool,
-    /// A loop that did not end stopped a run.
+    /// A loop that did not end stopped a run: the code runs no more (a voice ends; the sound code
+    /// is silent from then).
     pub runaway: bool,
     /// The notes the node holds now, oldest first (the engine keeps it, for the sound code).
     pub notes: Vec<HeldNote>,
@@ -245,7 +246,7 @@ impl Ctx {
         self.ended = false;
     }
 
-    fn noise(&mut self) -> f64 {
+    pub(crate) fn noise(&mut self) -> f64 {
         self.rng ^= self.rng >> 12;
         self.rng ^= self.rng << 25;
         self.rng ^= self.rng >> 27;
@@ -258,10 +259,77 @@ impl Ctx {
     }
 }
 
+// What the instructions that do more than arithmetic do: one function each, for the interpreter and
+// for the code compiled to native code alike, so the two give the same sound to the bit.
+
+pub(crate) fn op_note(ctx: &Ctx, what: super::compile::NoteWhat, k: f64, i: f64) -> f64 {
+    use super::compile::NoteWhat;
+    let held = &ctx.notes;
+    let note = if k >= 0.0 { held.get(k as usize) } else { None };
+    match (what, note) {
+        (NoteWhat::Count, _) => held.len() as f64,
+        (_, None) => 0.0,
+        (NoteWhat::Pitch, Some(n)) => n.pitch,
+        (NoteWhat::Vel, Some(n)) => n.vel,
+        (NoteWhat::Age, Some(n)) => n.age,
+        (NoteWhat::Id, Some(n)) => n.id,
+        (NoteWhat::From, Some(n)) => n.from,
+        (NoteWhat::Value, Some(n)) => {
+            if i >= 0.0 {
+                n.values.get(i as usize).copied().unwrap_or(0.0)
+            } else {
+                0.0
+            }
+        }
+    }
+}
+
+pub(crate) fn op_fft(ctx: &mut Ctx, re: u32, im: u32, len: u32, inverse: bool) {
+    let n = len as usize;
+    if !ctx.ffts.iter().any(|f| f.size() == n) {
+        ctx.ffts.push(Fft::new(n));
+    }
+    let fft = ctx.ffts.iter().find(|f| f.size() == n).unwrap();
+    ctx.scratch.clear();
+    ctx.scratch.extend((0..n).map(|k| (ctx.regs[re as usize + k], ctx.regs[im as usize + k])));
+    fft.run(&mut ctx.scratch, inverse);
+    for (k, c) in ctx.scratch.iter().enumerate() {
+        ctx.regs[re as usize + k] = c.0;
+        ctx.regs[im as usize + k] = c.1;
+    }
+}
+
+pub(crate) fn op_delay_read(ctx: &mut Ctx, o: u16, t: f64, rate: f64) -> f64 {
+    let samples = t * rate;
+    ctx.delays[o as usize].read(if samples.is_finite() { samples } else { 1.0 })
+}
+
+pub(crate) fn op_delay_write(ctx: &mut Ctx, o: u16, x: f64) {
+    ctx.delays[o as usize].push(x);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn op_filter(ctx: &mut Ctx, mode: FilterMode, o: u16, x: f64, f: f64, q: f64, g: f64, rate: f64) -> f64 {
+    ctx.filters[o as usize].run(mode, x, f, q, g, rate)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn op_adsr(ctx: &mut Ctx, o: u16, gate: f64, a: f64, d: f64, s: f64, r: f64, rate: f64) -> f64 {
+    ctx.envs[o as usize].run(gate > 0.0, a, d, s, r, rate)
+}
+
+pub(crate) fn op_env_done(ctx: &Ctx, o: u16) -> f64 {
+    if ctx.envs[o as usize].done() {
+        1.0
+    } else {
+        0.0
+    }
+}
+
 /// The place an index names in an array `len` long: past the end it comes round again (-1 is the
 /// last); a value that is not a number is the first.
 #[inline]
-fn place(i: f64, len: u32) -> usize {
+pub(crate) fn place(i: f64, len: u32) -> usize {
     if i.is_finite() {
         (i.floor() as i64).rem_euclid(len as i64) as usize
     } else {
@@ -269,7 +337,26 @@ fn place(i: f64, len: u32) -> usize {
     }
 }
 
+/// A program's `init` (when `init`) or its code: compiled to native code when it is and `native`
+/// is asked for, else interpreted. The two give the same sound, to the bit.
+pub fn exec(prog: &Program, init: bool, native: bool, ctx: &mut Ctx, takes: &[Take], rate: f64) {
+    if ctx.runaway {
+        return;
+    }
+    if native {
+        if let Some(n) = &prog.native {
+            n.run(init, ctx, takes, rate);
+            return;
+        }
+    }
+    run(if init { &prog.init } else { &prog.code }, ctx, takes, rate)
+}
+
+/// Interprets code (the reference for what compiled code does).
 pub fn run(code: &[Instr], ctx: &mut Ctx, takes: &[Take], rate: f64) {
+    if ctx.runaway {
+        return;
+    }
     let mut pc = 0usize;
     let mut passes = 0u64;
     while pc < code.len() {
@@ -292,27 +379,8 @@ pub fn run(code: &[Instr], ctx: &mut Ctx, takes: &[Take], rate: f64) {
                 ctx.regs[d as usize] = v;
             }
             Instr::Note { what, d, k, i } => {
-                use super::compile::NoteWhat;
-                let held = &ctx.notes;
-                let note = if r[k as usize] >= 0.0 { held.get(r[k as usize] as usize) } else { None };
-                let v = match (what, note) {
-                    (NoteWhat::Count, _) => held.len() as f64,
-                    (_, None) => 0.0,
-                    (NoteWhat::Pitch, Some(n)) => n.pitch,
-                    (NoteWhat::Vel, Some(n)) => n.vel,
-                    (NoteWhat::Age, Some(n)) => n.age,
-                    (NoteWhat::Id, Some(n)) => n.id,
-                    (NoteWhat::From, Some(n)) => n.from,
-                    (NoteWhat::Value, Some(n)) => {
-                        let j = r[i as usize];
-                        if j >= 0.0 {
-                            n.values.get(j as usize).copied().unwrap_or(0.0)
-                        } else {
-                            0.0
-                        }
-                    }
-                };
-                ctx.regs[d as usize] = v;
+                let (kv, iv) = (r[k as usize], r[i as usize]);
+                ctx.regs[d as usize] = op_note(ctx, what, kv, iv);
             }
             Instr::Fill { base, len, s } => {
                 let v = r[s as usize];
@@ -327,20 +395,7 @@ pub fn run(code: &[Instr], ctx: &mut Ctx, takes: &[Take], rate: f64) {
                 pc = to as usize;
                 continue;
             }
-            Instr::Fft { re, im, len, inverse } => {
-                let n = len as usize;
-                if !ctx.ffts.iter().any(|f| f.size() == n) {
-                    ctx.ffts.push(Fft::new(n));
-                }
-                let fft = ctx.ffts.iter().find(|f| f.size() == n).unwrap();
-                ctx.scratch.clear();
-                ctx.scratch.extend((0..n).map(|k| (ctx.regs[re as usize + k], ctx.regs[im as usize + k])));
-                fft.run(&mut ctx.scratch, inverse);
-                for (k, c) in ctx.scratch.iter().enumerate() {
-                    ctx.regs[re as usize + k] = c.0;
-                    ctx.regs[im as usize + k] = c.1;
-                }
-            }
+            Instr::Fft { re, im, len, inverse } => op_fft(ctx, re, im, len, inverse),
             Instr::TakeAt { ch, d, t, i } => r[d as usize] = takes[t as usize].at(ch, r[i as usize]),
             Instr::TakeFrames { d, t } => r[d as usize] = takes[t as usize].left.len() as f64,
             Instr::TakeRate { d, t } => r[d as usize] = takes[t as usize].rate,
@@ -355,29 +410,23 @@ pub fn run(code: &[Instr], ctx: &mut Ctx, takes: &[Take], rate: f64) {
                 continue;
             }
             Instr::DelayRead { d, o, t } => {
-                let samples = r[t as usize] * rate;
-                let v = ctx.delays[o as usize].read(if samples.is_finite() { samples } else { 1.0 });
-                ctx.regs[d as usize] = v;
+                let tv = r[t as usize];
+                ctx.regs[d as usize] = op_delay_read(ctx, o, tv, rate);
             }
             Instr::DelayWrite { o, x } => {
                 let v = r[x as usize];
-                ctx.delays[o as usize].push(v);
+                op_delay_write(ctx, o, v);
             }
             Instr::Filter { mode, d, o, x, f, q, g } => {
                 let (xv, fv, qv, gv) = (r[x as usize], r[f as usize], r[q as usize], r[g as usize]);
-                let v = ctx.filters[o as usize].run(mode, xv, fv, qv, gv, rate);
-                ctx.regs[d as usize] = v;
+                ctx.regs[d as usize] = op_filter(ctx, mode, o, xv, fv, qv, gv, rate);
             }
             Instr::Adsr { d, o, a, dc, s, r: rr } => {
-                let gate = r[slot::GATE as usize] > 0.0;
+                let gate = r[slot::GATE as usize];
                 let (av, dv, sv, rv) = (r[a as usize], r[dc as usize], r[s as usize], r[rr as usize]);
-                let v = ctx.envs[o as usize].run(gate, av, dv, sv, rv, rate);
-                ctx.regs[d as usize] = v;
+                ctx.regs[d as usize] = op_adsr(ctx, o, gate, av, dv, sv, rv, rate);
             }
-            Instr::EnvDone { d, o } => {
-                let v = if ctx.envs[o as usize].done() { 1.0 } else { 0.0 };
-                ctx.regs[d as usize] = v;
-            }
+            Instr::EnvDone { d, o } => ctx.regs[d as usize] = op_env_done(ctx, o),
             Instr::Take { ch, d, t, at } => r[d as usize] = takes[t as usize].read(ch, r[at as usize]),
             Instr::TakeLen { d, t } => r[d as usize] = takes[t as usize].seconds(),
             Instr::End => {

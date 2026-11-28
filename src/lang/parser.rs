@@ -32,6 +32,25 @@ pub enum BinOp {
     Or,
 }
 
+impl BinOp {
+    /// Every one, in order.
+    pub const ALL: [BinOp; 13] = [
+        BinOp::Add,
+        BinOp::Sub,
+        BinOp::Mul,
+        BinOp::Div,
+        BinOp::Mod,
+        BinOp::Lt,
+        BinOp::Le,
+        BinOp::Gt,
+        BinOp::Ge,
+        BinOp::Eq,
+        BinOp::Ne,
+        BinOp::And,
+        BinOp::Or,
+    ];
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Num(f64, Pos),
