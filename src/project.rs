@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::error::{did_you_mean, Diag};
 use crate::node::{compile_node, NodeDef};
@@ -22,7 +23,7 @@ pub struct Edge {
 #[derive(Debug, Clone)]
 pub struct Project {
     pub root: PathBuf,
-    pub nodes: BTreeMap<String, NodeDef>,
+    pub nodes: BTreeMap<String, Arc<NodeDef>>,
     pub patterns: BTreeMap<String, Pattern>,
     pub edges: Vec<Edge>,
 }
@@ -76,7 +77,7 @@ pub fn load(root: &Path) -> Result<Project, Vec<Diag>> {
         match std::fs::read_to_string(&path) {
             Ok(src) => match compile_node(&name, &rel, &src, Some(root)) {
                 Ok(node) => {
-                    nodes.insert(name, node);
+                    nodes.insert(name, Arc::new(node));
                 }
                 Err(d) => errors.push(d),
             },

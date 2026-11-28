@@ -6,8 +6,9 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use opendaw::engine::{render, Request, DEFAULT_RATE};
+use opendaw::engine::{render_with_cost, Request, Song, DEFAULT_RATE};
 use opendaw::measure::measure;
+use opendaw::player::{self, Event, OutputKind, Player, Range};
 use opendaw::score::parse_pitch;
 use opendaw::timeline::Start;
 use opendaw::{project, reference, starter, wav};
@@ -18,6 +19,8 @@ const USAGE: &str = "opendaw: a minimal, AI-friendly DAW
   opendaw check FOLDER      what is wrong in it, if anything
   opendaw render FOLDER     the song as a WAV file (FOLDER/render.wav)
   opendaw measure FOLDER    numbers about the sound: length, level, pitch, brightness
+  opendaw play FOLDER       the song through the sound card (Ctrl+C stops)
+  opendaw devices           the sound card outputs there are
   opendaw reference         how the files are written
 
 render and measure also take:
@@ -28,6 +31,14 @@ render and measure also take:
   --bits 16|24|32  the WAV's samples (32-bit float if not said)
   --rate HZ        samples per second (48000 if not said)
   --json           measures as JSON (measure)
+
+play also takes:
+  --from BEAT      start there (the knobs as the commands before it left them)
+  --to BEAT        stop there (the end of the music if not said)
+  --loop           from --from to --to, again and again
+  --watch          play again when a file changes, from the beat it was at
+  --device NAME    an output by name (see `opendaw devices`)
+  --null           play nowhere, at the speed of a sound card
 ";
 
 struct Options {
@@ -41,6 +52,12 @@ struct Options {
     bits: u16,
     rate: u32,
     json: bool,
+    from: f64,
+    to: Option<f64>,
+    looping: bool,
+    watch: bool,
+    device: Option<String>,
+    null: bool,
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
@@ -55,6 +72,12 @@ fn options(args: &[String]) -> Result<Options, String> {
         bits: 32,
         rate: DEFAULT_RATE,
         json: false,
+        from: 0.0,
+        to: None,
+        looping: false,
+        watch: false,
+        device: None,
+        null: false,
     };
     let mut folder = None;
     let mut i = 0;
@@ -91,6 +114,12 @@ fn options(args: &[String]) -> Result<Options, String> {
                 o.rate = v as u32;
             }
             "--json" => o.json = true,
+            "--from" => o.from = number(value()?, "--from")?,
+            "--to" => o.to = Some(number(value()?, "--to")?),
+            "--loop" => o.looping = true,
+            "--watch" => o.watch = true,
+            "--device" => o.device = Some(value()?),
+            "--null" => o.null = true,
             _ if a.starts_with('-') => return Err(format!("`{a}` is not an option (see `opendaw help`)")),
             _ if folder.is_none() => folder = Some(PathBuf::from(a)),
             _ => return Err(format!("`{a}`: one folder at a time")),
@@ -106,6 +135,9 @@ fn options(args: &[String]) -> Result<Options, String> {
     }
     if !(o.len > 0.0) || !(0.0..=1.0).contains(&o.vel) {
         return Err("--len is more than 0 beats, --vel from 0 to 1".into());
+    }
+    if !(o.from >= 0.0) || o.to.is_some_and(|t| !(t > o.from)) {
+        return Err("--from is 0 or more beats, and --to after it".into());
     }
     Ok(o)
 }
@@ -201,7 +233,7 @@ fn main() -> ExitCode {
                 Ok(p) => p,
                 Err(code) => return code,
             };
-            let rendered = match render(&p, &request(&o)) {
+            let (rendered, cost) = match render_with_cost(&p, &request(&o)) {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("{e}");
@@ -213,10 +245,19 @@ fn main() -> ExitCode {
             }
             if command == "measure" {
                 let m = measure(&rendered);
+                let nodes: Vec<String> = cost.nodes.iter().map(|(n, c)| format!("{n} {:.1}%", c * 100.0)).collect();
                 if o.json {
-                    println!("{}", m.json());
+                    let per: Vec<String> = cost.nodes.iter().map(|(n, c)| format!("\"{n}\": {c:.4}")).collect();
+                    let json = m.json();
+                    println!(
+                        "{}, \"cost\": {{\"total\": {:.4}, \"nodes\": {{{}}}}}}}",
+                        &json[..json.len() - 1],
+                        cost.total,
+                        per.join(", ")
+                    );
                 } else {
                     print!("{}", m.text());
+                    println!("cost        {:.1}% of real time ({})", cost.total * 100.0, nodes.join(", "));
                 }
                 return ExitCode::SUCCESS;
             }
@@ -242,6 +283,144 @@ fn main() -> ExitCode {
                 }
             }
         }
+        "devices" => {
+            let names = player::device_names();
+            if names.is_empty() {
+                println!("no sound card outputs (`opendaw play --null` plays nowhere)");
+            }
+            for n in names {
+                println!("{n}");
+            }
+            ExitCode::SUCCESS
+        }
+        "play" => match options(rest) {
+            Ok(o) => play(&o),
+            Err(e) => usage(e),
+        },
         other => usage(format!("`{other}` is not a command\n\n{USAGE}")),
+    }
+}
+
+/// The files, as a song ready to play; mistakes said. In `--watch`, mistakes are not the end.
+fn ready(o: &Options, rate: u32) -> Option<Song> {
+    let p = project::load(&o.folder)
+        .map_err(|errors| {
+            for e in &errors {
+                eprintln!("{e}");
+            }
+        })
+        .ok()?;
+    let r = request(o);
+    Song::new(&p, &r.start, r.tap.as_deref(), rate).map_err(|e| eprintln!("{e}")).ok()
+}
+
+/// Waits until the files have changed and stayed as they are for a moment (an editor or an AI
+/// may write several in a row).
+fn wait_for_change(folder: &Path, seen: &mut u64) {
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let now = player::signature(folder);
+        if now != *seen {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            if player::signature(folder) == now {
+                *seen = now;
+                return;
+            }
+        }
+    }
+}
+
+fn play(o: &Options) -> ExitCode {
+    let kind = if o.null { OutputKind::Null { paced: true, record: None } } else { OutputKind::Device(o.device.clone()) };
+    let out = match player::open(kind, o.rate) {
+        Ok(out) => out,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    let range = Range { from: o.from, to: o.to, looping: o.looping };
+    let mut seen = player::signature(&o.folder);
+    let song = loop {
+        if let Some(song) = ready(o, out.rate) {
+            break song;
+        }
+        if !o.watch {
+            return ExitCode::from(1);
+        }
+        eprintln!("waiting for the mistakes to be put right…");
+        wait_for_change(&o.folder, &mut seen);
+    };
+    let what = match &o.pattern {
+        Some(p) => format!("pattern `{p}`"),
+        None => "the song".into(),
+    };
+    println!(
+        "playing {what} of {} from beat {}{} on {} at {} Hz. Ctrl+C stops.",
+        o.folder.display(),
+        o.from,
+        if o.looping { ", in a loop" } else { "" },
+        out.name,
+        out.rate
+    );
+    let mut player = Some(Player::start(song, range, &out));
+    loop {
+        let mut ended = false;
+        if let Some(p) = &player {
+            while let Ok(event) = p.events.try_recv() {
+                match event {
+                    Event::Ended => ended = true,
+                    Event::Guarded(n) => eprintln!(
+                        "the guard turned the sound down ({n} samples so far, near beat {:.1}): the song goes above full scale there",
+                        p.beat()
+                    ),
+                    Event::Underruns(n, heavy) => {
+                        let list: Vec<String> = heavy.iter().map(|(name, share)| format!("{name} {:.0}%", share * 100.0)).collect();
+                        eprintln!(
+                            "the sound broke up ({n} times so far): rendering is slower than real time. The time goes to {}",
+                            list.join(", ")
+                        );
+                    }
+                }
+            }
+        }
+        if ended {
+            if !o.watch {
+                return ExitCode::SUCCESS;
+            }
+            println!("the end: it plays again when a file changes");
+            player = None;
+        }
+        if !o.watch {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            continue;
+        }
+        if player.is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let now = player::signature(&o.folder);
+            if now == seen {
+                continue;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            if player::signature(&o.folder) != now {
+                continue; // (still being written)
+            }
+            seen = now;
+        } else {
+            wait_for_change(&o.folder, &mut seen);
+        }
+        match ready(o, out.rate) {
+            None => eprintln!("still playing the last version that worked"),
+            Some(song) => match &player {
+                Some(p) => {
+                    p.swap(song);
+                    println!("changed: the new version goes on from beat {:.2}", p.beat());
+                }
+                None => {
+                    player = Some(Player::start(song, range, &out));
+                    println!("changed: playing from beat {}", o.from);
+                }
+            },
+        }
     }
 }

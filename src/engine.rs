@@ -1,16 +1,27 @@
-//! Renders a project: every node heard, a sample at a time, in stereo.
+//! Renders a project: every node heard, in stereo, a block of samples at a time.
+//!
+//! A [`Song`] is a project ready to sound: it renders the next block, jumps to a beat (the knobs
+//! taking the values the commands before it gave them), and says where it is. [`render`] plays
+//! one from the start into a buffer; the player plays one through the sound card. The graph has
+//! no circles, so each node renders its whole block after those that feed it: the samples are the
+//! same whatever the block size.
 
-use crate::error::Diag;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crate::error::{did_you_mean, Diag};
 use crate::lang::compile::{knob_base, slot, Instr, Kind};
 use crate::lang::vm::{self, Ctx};
 use crate::node::NodeDef;
-use crate::project::Project;
+use crate::project::{Project, OUT};
 use crate::score::Shape;
-use crate::timeline::{build, Action, Start, Timed, Timeline};
+use crate::timeline::{build, Action, Start, TempoMap, Timed};
 
 pub const DEFAULT_RATE: u32 = 48000;
 /// After the music ends, sound goes on (an echo, a release) until it is silent, at most this long.
 pub const DEFAULT_TAIL: f64 = 10.0;
+/// The most samples one block renders.
+pub const BLOCK: usize = 64;
 const SILENT: f64 = 1e-5; // -100 dB
 const VOICE_SILENT: f64 = 1e-4; // -80 dB: a released voice this quiet for 50 ms is done
 
@@ -49,11 +60,13 @@ struct Voice {
     ctx: Ctx,
     active: bool,
     note: u64,
+    /// When it started, on the song's own clock (which goes on through jumps).
     started: u64,
     gate: bool,
     quiet: u32,
 }
 
+#[derive(Clone, Copy)]
 struct Ramp {
     from: f64,
     to: f64,
@@ -62,19 +75,27 @@ struct Ramp {
     shape: Shape,
 }
 
-struct NodeRun<'p> {
-    def: &'p NodeDef,
+impl Ramp {
+    fn at(&self, frame: u64) -> (f64, bool) {
+        let t = (frame.saturating_sub(self.start) as f64 / self.frames as f64).min(1.0);
+        (shaped(self.shape, self.from, self.to, t), t >= 1.0)
+    }
+}
+
+struct NodeRun {
+    def: Arc<NodeDef>,
     lanes: Vec<Ctx>,
     voices: Vec<Voice>,
     knobs: Vec<f64>,
     ramps: Vec<Option<Ramp>>,
-    actions: &'p [Timed],
+    actions: Vec<Timed>,
     next: usize,
     inputs: Vec<usize>,
-    out: [f64; 2],
     seed: u64,
     serial: u64,
     invalid_from: Option<u64>,
+    /// Notes to start at the next sample: those a jump landed in the middle of.
+    chased: Vec<(u64, f64, f64, f64)>,
 }
 
 fn name_seed(name: &str) -> u64 {
@@ -91,8 +112,12 @@ fn shaped(shape: Shape, from: f64, to: f64, t: f64) -> f64 {
     }
 }
 
-impl<'p> NodeRun<'p> {
-    fn new(def: &'p NodeDef, actions: &'p [Timed], rate: f64) -> Self {
+fn run_code(code: &[Instr], ctx: &mut Ctx, def: &NodeDef, rate: f64) {
+    vm::run(code, ctx, &def.take_data, rate);
+}
+
+impl NodeRun {
+    fn new(def: Arc<NodeDef>, actions: Vec<Timed>, rate: f64) -> Self {
         let seed = name_seed(&def.name);
         let lanes = match &def.process {
             Some(p) => (0..2)
@@ -112,23 +137,24 @@ impl<'p> NodeRun<'p> {
         };
         let knobs: Vec<f64> = def.knobs.iter().map(|k| k.default).collect();
         let mut node = NodeRun {
-            def,
+            ramps: vec![None; knobs.len()],
+            knobs,
             lanes,
             voices,
-            ramps: knobs.iter().map(|_| None).collect(),
-            knobs,
             actions,
             next: 0,
             inputs: Vec::new(),
-            out: [0.0; 2],
             seed,
             serial: 0,
             invalid_from: None,
+            chased: Vec::new(),
+            def,
         };
+        let def = node.def.clone();
         if let Some(p) = &def.process {
             for lane in 0..node.lanes.len() {
                 node.write_knobs_to_lane(lane);
-                run_code(&p.init, &mut node.lanes[lane], def, rate);
+                run_code(&p.init, &mut node.lanes[lane], &def, rate);
             }
         }
         node
@@ -140,8 +166,62 @@ impl<'p> NodeRun<'p> {
         regs[base..base + self.knobs.len()].copy_from_slice(&self.knobs);
     }
 
-    fn note_on(&mut self, frame: u64, id: u64, pitch: f64, vel: f64, from: f64, rate: f64) {
-        let def = self.def;
+    /// Ready to go on from `frame`: knobs as the commands before it left them (a ramp under way
+    /// goes on), the notes held until now let go, the notes that would be sounding at `frame`
+    /// started there (with `from` how far into them it is), the next command the first at
+    /// `frame` or after.
+    fn chase(&mut self, frame: u64, rate: f64) {
+        self.chased.clear();
+        for (k, knob) in self.def.knobs.iter().enumerate() {
+            self.knobs[k] = knob.default;
+            self.ramps[k] = None;
+        }
+        let mut next = 0;
+        while next < self.actions.len() && self.actions[next].frame < frame {
+            let at = self.actions[next].frame;
+            match self.actions[next].action {
+                Action::Set { knob, value } => {
+                    self.knobs[knob] = value;
+                    self.ramps[knob] = None;
+                }
+                Action::Ramp { knob, from, to, frames, shape } => {
+                    let from = from.unwrap_or_else(|| match self.ramps[knob] {
+                        Some(r) => r.at(at).0,
+                        None => self.knobs[knob],
+                    });
+                    self.ramps[knob] = Some(Ramp { from, to, start: at, frames, shape });
+                }
+                Action::NoteOn { id, pitch, vel, from } => {
+                    let into = (frame - at) as f64 / rate;
+                    self.chased.push((id, pitch, vel, from + into));
+                }
+                Action::NoteOff { id } => self.chased.retain(|c| c.0 != id),
+            }
+            next += 1;
+        }
+        // (a note that ends right where it lands is over, not to be started again)
+        for a in self.actions[next..].iter().take_while(|a| a.frame == frame) {
+            if let Action::NoteOff { id } = a.action {
+                self.chased.retain(|c| c.0 != id);
+            }
+        }
+        for k in 0..self.knobs.len() {
+            if let Some(r) = self.ramps[k] {
+                let (value, done) = r.at(frame);
+                self.knobs[k] = value;
+                if done {
+                    self.ramps[k] = None;
+                }
+            }
+        }
+        self.next = next;
+        for v in self.voices.iter_mut() {
+            v.gate = false;
+        }
+    }
+
+    fn note_on(&mut self, now: u64, id: u64, pitch: f64, vel: f64, from: f64, rate: f64) {
+        let def = self.def.clone();
         let Some(prog) = &def.voice else { return };
         // A free voice, else the one that has sounded longest.
         let i = match self.voices.iter().position(|v| !v.active) {
@@ -161,18 +241,23 @@ impl<'p> NodeRun<'p> {
         r[slot::AGE as usize] = 0.0;
         r[slot::FROM as usize] = from;
         r[base..base + self.knobs.len()].copy_from_slice(&self.knobs);
-        run_code(&prog.init, &mut voice.ctx, def, rate);
+        run_code(&prog.init, &mut voice.ctx, &def, rate);
         voice.active = true;
         voice.note = id;
-        voice.started = frame;
+        voice.started = now;
         voice.gate = true;
         voice.quiet = 0;
     }
 
-    fn apply(&mut self, frame: u64, rate: f64) {
+    fn apply(&mut self, frame: u64, now: u64, rate: f64) {
+        if !self.chased.is_empty() {
+            for (id, pitch, vel, from) in std::mem::take(&mut self.chased) {
+                self.note_on(now, id, pitch, vel, from, rate);
+            }
+        }
         while self.next < self.actions.len() && self.actions[self.next].frame <= frame {
-            match self.actions[self.next].action.clone() {
-                Action::NoteOn { id, pitch, vel, from } => self.note_on(frame, id, pitch, vel, from, rate),
+            match self.actions[self.next].action {
+                Action::NoteOn { id, pitch, vel, from } => self.note_on(now, id, pitch, vel, from, rate),
                 Action::NoteOff { id } => {
                     if let Some(v) = self.voices.iter_mut().find(|v| v.active && v.note == id) {
                         v.gate = false;
@@ -189,151 +274,302 @@ impl<'p> NodeRun<'p> {
             }
             self.next += 1;
         }
-        for (k, ramp) in self.ramps.iter_mut().enumerate() {
-            if let Some(r) = ramp {
-                let t = ((frame - r.start) as f64 / r.frames as f64).min(1.0);
-                self.knobs[k] = shaped(r.shape, r.from, r.to, t);
-                if t >= 1.0 {
-                    *ramp = None;
+        for k in 0..self.knobs.len() {
+            if let Some(r) = self.ramps[k] {
+                let (value, done) = r.at(frame);
+                self.knobs[k] = value;
+                if done {
+                    self.ramps[k] = None;
                 }
             }
         }
     }
 
-    fn step(&mut self, frame: u64, input: [f64; 2], rate: f64) {
-        self.apply(frame, rate);
-        let def = self.def;
-        let mut voices = [0.0f64; 2];
-        if let Some(prog) = &def.voice {
-            let base = knob_base(Kind::Voice) as usize;
-            let quiet_limit = (0.05 * rate) as u32;
-            for v in self.voices.iter_mut().filter(|v| v.active) {
-                let r = &mut v.ctx.regs;
-                r[slot::GATE as usize] = if v.gate { 1.0 } else { 0.0 };
-                r[slot::AGE as usize] = (frame - v.started) as f64 / rate;
-                r[slot::OUT as usize] = 0.0;
-                r[slot::PAN as usize] = 0.0;
-                r[slot::OUTL as usize] = 0.0;
-                r[slot::OUTR as usize] = 0.0;
-                r[base..base + self.knobs.len()].copy_from_slice(&self.knobs);
-                run_code(&prog.code, &mut v.ctx, def, rate);
-                let r = &v.ctx.regs;
-                let (l, rr) = if prog.stereo {
-                    (r[slot::OUTL as usize], r[slot::OUTR as usize])
-                } else {
-                    let out = r[slot::OUT as usize];
-                    let pan = r[slot::PAN as usize].clamp(-1.0, 1.0);
-                    (out * (1.0 - pan).min(1.0), out * (1.0 + pan).min(1.0))
-                };
-                voices[0] += l;
-                voices[1] += rr;
-                if v.ctx.ended {
-                    v.active = false;
-                } else if !v.gate {
-                    if v.ctx.envs_done() {
-                        v.active = false;
-                    } else if l.abs() < VOICE_SILENT && rr.abs() < VOICE_SILENT {
-                        v.quiet += 1;
-                        if v.quiet > quiet_limit {
-                            v.active = false;
-                        }
+    /// `n` samples from timeline `frame` (on the song's clock `now`), from `input`, into `out`.
+    fn block(&mut self, frame: u64, now: u64, n: usize, input: &[Vec<f64>; 2], out: &mut [Vec<f64>; 2], rate: f64) {
+        let def = self.def.clone();
+        let quiet_limit = (0.05 * rate) as u32;
+        for i in 0..n {
+            let (frame, now) = (frame + i as u64, now + i as u64);
+            self.apply(frame, now, rate);
+            let mut voices = [0.0f64; 2];
+            if let Some(prog) = &def.voice {
+                let base = knob_base(Kind::Voice) as usize;
+                for v in self.voices.iter_mut().filter(|v| v.active) {
+                    let r = &mut v.ctx.regs;
+                    r[slot::GATE as usize] = if v.gate { 1.0 } else { 0.0 };
+                    r[slot::AGE as usize] = (now - v.started) as f64 / rate;
+                    r[slot::OUT as usize] = 0.0;
+                    r[slot::PAN as usize] = 0.0;
+                    r[slot::OUTL as usize] = 0.0;
+                    r[slot::OUTR as usize] = 0.0;
+                    r[base..base + self.knobs.len()].copy_from_slice(&self.knobs);
+                    run_code(&prog.code, &mut v.ctx, &def, rate);
+                    let r = &v.ctx.regs;
+                    let (l, rr) = if prog.stereo {
+                        (r[slot::OUTL as usize], r[slot::OUTR as usize])
                     } else {
-                        v.quiet = 0;
+                        let out = r[slot::OUT as usize];
+                        let pan = r[slot::PAN as usize].clamp(-1.0, 1.0);
+                        (out * (1.0 - pan).min(1.0), out * (1.0 + pan).min(1.0))
+                    };
+                    voices[0] += l;
+                    voices[1] += rr;
+                    if v.ctx.ended {
+                        v.active = false;
+                    } else if !v.gate {
+                        if v.ctx.envs_done() {
+                            v.active = false;
+                        } else if l.abs() < VOICE_SILENT && rr.abs() < VOICE_SILENT {
+                            v.quiet += 1;
+                            if v.quiet > quiet_limit {
+                                v.active = false;
+                            }
+                        } else {
+                            v.quiet = 0;
+                        }
                     }
                 }
             }
-        }
-        let out = match &def.process {
-            Some(prog) => {
-                let mut out = [0.0; 2];
-                for lane in 0..2 {
-                    self.write_knobs_to_lane(lane);
-                    let r = &mut self.lanes[lane].regs;
-                    r[slot::IN as usize] = input[lane];
-                    r[slot::INL as usize] = input[0];
-                    r[slot::INR as usize] = input[1];
-                    r[slot::VOICES as usize] = voices[lane];
-                    r[slot::POUT as usize] = 0.0;
-                    run_code(&prog.code, &mut self.lanes[lane], def, rate);
-                    out[lane] = self.lanes[lane].regs[slot::POUT as usize];
+            let sample = match &def.process {
+                Some(prog) => {
+                    let mut s = [0.0; 2];
+                    for (lane, out) in s.iter_mut().enumerate() {
+                        self.write_knobs_to_lane(lane);
+                        let r = &mut self.lanes[lane].regs;
+                        r[slot::IN as usize] = input[lane][i];
+                        r[slot::INL as usize] = input[0][i];
+                        r[slot::INR as usize] = input[1][i];
+                        r[slot::VOICES as usize] = voices[lane];
+                        r[slot::POUT as usize] = 0.0;
+                        run_code(&prog.code, &mut self.lanes[lane], &def, rate);
+                        *out = self.lanes[lane].regs[slot::POUT as usize];
+                    }
+                    s
                 }
-                out
-            }
-            None => voices,
-        };
-        // Numbers that are not numbers (a division by zero, a filter blown up) never go further.
-        for lane in 0..2 {
-            self.out[lane] = if out[lane].is_finite() {
-                out[lane]
-            } else {
-                self.invalid_from.get_or_insert(frame);
-                0.0
+                None => voices,
             };
-        }
-    }
-}
-
-fn run_code(code: &[Instr], ctx: &mut Ctx, def: &NodeDef, rate: f64) {
-    vm::run(code, ctx, &def.take_data, rate);
-}
-
-pub fn render(project: &Project, req: &Request) -> Result<Rendered, Diag> {
-    let rate = req.rate as f64;
-    let timeline: Timeline = build(project, &req.start, rate)?;
-    // Which nodes run, in order: one node for a single note, else what is heard at the output
-    // (or at the node listened to).
-    let names: Vec<String> = match (&req.start, &req.tap) {
-        (Start::Note { node, .. }, _) => vec![node.clone()],
-        (_, Some(tap)) => {
-            if !project.nodes.contains_key(tap) {
-                return Err(Diag::new(format!("there is no node `{tap}`.{}", crate::error::did_you_mean(tap, project.names()))));
+            // Numbers that are not numbers (a division by zero, a filter blown up) never go further.
+            for lane in 0..2 {
+                out[lane][i] = if sample[lane].is_finite() {
+                    sample[lane]
+                } else {
+                    self.invalid_from.get_or_insert(frame);
+                    0.0
+                };
             }
-            project.order(Some(tap)).map_err(|c| Diag::new(format!("sound goes round in a circle: {}", c.join(" -> "))))?
         }
-        _ => project.order(None).map_err(|c| Diag::new(format!("sound goes round in a circle: {}", c.join(" -> "))))?,
-    };
-    static NONE: [Timed; 0] = [];
-    let mut runs: Vec<NodeRun> = names
-        .iter()
-        .map(|n| NodeRun::new(&project.nodes[n], timeline.actions.get(n).map(|a| a.as_slice()).unwrap_or(&NONE), rate))
-        .collect();
-    for i in 0..runs.len() {
-        let inputs: Vec<usize> = project.inputs(&names[i]).iter().filter_map(|f| names.iter().position(|n| n == f)).collect();
-        runs[i].inputs = inputs;
     }
-    let heard: Vec<usize> = match (&req.start, &req.tap) {
-        (Start::Note { .. }, _) => vec![0],
-        (_, Some(tap)) => vec![names.iter().position(|n| n == tap).unwrap()],
-        _ => project.inputs(crate::project::OUT).iter().filter_map(|f| names.iter().position(|n| n == f)).collect(),
-    };
-    let end = timeline.end_frame;
+
+    fn sounding(&self) -> usize {
+        self.voices.iter().filter(|v| v.active).count()
+    }
+}
+
+/// A project ready to sound, from some beat on.
+pub struct Song {
+    rate: f64,
+    runs: Vec<NodeRun>,
+    heard: Vec<usize>,
+    outs: Vec<[Vec<f64>; 2]>,
+    input: [Vec<f64>; 2],
+    /// Where it is on the timeline, in samples.
+    pos: u64,
+    /// Samples it has rendered: its own clock, which goes on through jumps.
+    clock: u64,
+    end: u64,
+    end_beat: f64,
+    tempo: TempoMap,
+    /// Time spent rendering each node.
+    cpu: Vec<Duration>,
+}
+
+impl Song {
+    pub fn new(project: &Project, start: &Start, tap: Option<&str>, rate: u32) -> Result<Song, Diag> {
+        let rate_f = rate as f64;
+        let mut timeline = build(project, start, rate_f)?;
+        let circle = |c: Vec<String>| Diag::new(format!("sound goes round in a circle: {}", c.join(" -> ")));
+        // Which nodes run, in order: one node for a single note, else what is heard at the output
+        // (or at the node listened to).
+        let names: Vec<String> = match (start, tap) {
+            (Start::Note { node, .. }, _) => vec![node.clone()],
+            (_, Some(tap)) => {
+                if !project.nodes.contains_key(tap) {
+                    return Err(Diag::new(format!("there is no node `{tap}`.{}", did_you_mean(tap, project.names()))));
+                }
+                project.order(Some(tap)).map_err(circle)?
+            }
+            _ => project.order(None).map_err(circle)?,
+        };
+        let mut runs: Vec<NodeRun> =
+            names.iter().map(|n| NodeRun::new(project.nodes[n].clone(), timeline.actions.remove(n).unwrap_or_default(), rate_f)).collect();
+        for (i, run) in runs.iter_mut().enumerate() {
+            run.inputs = project.inputs(&names[i]).iter().filter_map(|f| names.iter().position(|n| n == f)).collect();
+        }
+        let heard: Vec<usize> = match (start, tap) {
+            (Start::Note { .. }, _) => vec![0],
+            (_, Some(tap)) => vec![names.iter().position(|n| n == tap).unwrap()],
+            _ => project.inputs(OUT).iter().filter_map(|f| names.iter().position(|n| n == f)).collect(),
+        };
+        let n = runs.len();
+        Ok(Song {
+            rate: rate_f,
+            runs,
+            heard,
+            outs: (0..n).map(|_| [vec![0.0; BLOCK], vec![0.0; BLOCK]]).collect(),
+            input: [vec![0.0; BLOCK], vec![0.0; BLOCK]],
+            pos: 0,
+            clock: 0,
+            end: timeline.end_frame,
+            end_beat: timeline.end_beat,
+            tempo: timeline.tempo,
+            cpu: vec![Duration::ZERO; n],
+        })
+    }
+
+    pub fn rate(&self) -> u32 {
+        self.rate as u32
+    }
+
+    /// Where the music ends (its pattern's length), in samples.
+    pub fn end(&self) -> u64 {
+        self.end
+    }
+
+    pub fn end_beat(&self) -> f64 {
+        self.end_beat
+    }
+
+    pub fn position(&self) -> u64 {
+        self.pos
+    }
+
+    pub fn frame_at(&self, beat: f64) -> u64 {
+        (self.tempo.seconds(beat.max(0.0)) * self.rate).round() as u64
+    }
+
+    pub fn beat_at(&self, frame: u64) -> f64 {
+        self.tempo.beat(frame as f64 / self.rate)
+    }
+
+    /// Go on from another place: what sounds goes on sounding (let go), knobs are chased.
+    pub fn seek(&mut self, frame: u64) {
+        for run in &mut self.runs {
+            run.chase(frame, self.rate);
+        }
+        self.pos = frame;
+    }
+
+    /// The next `left.len()` samples (at most [`BLOCK`]).
+    pub fn render_block(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let n = left.len().min(right.len()).min(BLOCK);
+        for i in 0..self.runs.len() {
+            for side in self.input.iter_mut() {
+                side[..n].fill(0.0);
+            }
+            for &k in &self.runs[i].inputs {
+                for lane in 0..2 {
+                    for (x, y) in self.input[lane][..n].iter_mut().zip(&self.outs[k][lane][..n]) {
+                        *x += y;
+                    }
+                }
+            }
+            let started = Instant::now();
+            self.runs[i].block(self.pos, self.clock, n, &self.input, &mut self.outs[i], self.rate);
+            self.cpu[i] += started.elapsed();
+        }
+        for j in 0..n {
+            let (mut l, mut r) = (0.0, 0.0);
+            for &h in &self.heard {
+                l += self.outs[h][0][j];
+                r += self.outs[h][1][j];
+            }
+            left[j] = l as f32;
+            right[j] = r as f32;
+        }
+        self.pos += n as u64;
+        self.clock += n as u64;
+    }
+
+    /// How many voices are sounding.
+    pub fn sounding(&self) -> usize {
+        self.runs.iter().map(|r| r.sounding()).sum()
+    }
+
+    /// Each node's share of the rendering time so far, the largest first.
+    pub fn cpu_shares(&self) -> Vec<(String, f64)> {
+        let total: f64 = self.cpu.iter().map(|d| d.as_secs_f64()).sum();
+        let mut shares: Vec<(String, f64)> = self
+            .runs
+            .iter()
+            .zip(&self.cpu)
+            .map(|(r, d)| (r.def.name.clone(), if total > 0.0 { d.as_secs_f64() / total } else { 0.0 }))
+            .collect();
+        shares.sort_by(|a, b| b.1.total_cmp(&a.1));
+        shares
+    }
+
+    /// What went wrong while it played: invalid numbers, and the voices still sounding when a
+    /// render stopped `stopped_early` seconds after the music.
+    pub fn warnings(&self, stopped_early: Option<f64>) -> Vec<String> {
+        let mut warnings = Vec::new();
+        for r in &self.runs {
+            if let (Some(tail), n @ 1..) = (stopped_early, r.sounding()) {
+                warnings.push(format!(
+                    "{n} voice{} of `{}` {} still sounding when the render stopped, {tail} s after the music: a voice ends with \
+                     `end`, when its `env`s finish, or after 50 ms of silence once its note is over",
+                    if n == 1 { "" } else { "s" },
+                    r.def.name,
+                    if n == 1 { "was" } else { "were" },
+                ));
+            }
+            if let Some(f) = r.invalid_from {
+                warnings.push(format!(
+                    "`{}` made numbers that are not numbers (a division by zero?) from {:.3} s: they were replaced by silence",
+                    r.def.name,
+                    f as f64 / self.rate
+                ));
+            }
+        }
+        warnings
+    }
+}
+
+/// Plays a project from its start into a buffer, until the music and its tail are over.
+pub fn render(project: &Project, req: &Request) -> Result<Rendered, Diag> {
+    render_with_cost(project, req).map(|(r, _)| r)
+}
+
+/// What rendering took, as a share of the time the sound lasts: in all, and for each node (the
+/// largest first). Below 1 it can play live; the lower, the more room for the rest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cost {
+    pub total: f64,
+    pub nodes: Vec<(String, f64)>,
+}
+
+pub fn render_with_cost(project: &Project, req: &Request) -> Result<(Rendered, Cost), Diag> {
+    let started = Instant::now();
+    let mut song = Song::new(project, &req.start, req.tap.as_deref(), req.rate)?;
+    let rate = req.rate as f64;
+    let end = song.end();
     let tail = (req.tail.max(0.0) * rate) as u64;
     let quiet_needed = (0.2 * rate) as u64;
-    let mut left = Vec::with_capacity(end as usize);
-    let mut right = Vec::with_capacity(end as usize);
+    let (mut left, mut right) = (Vec::with_capacity(end as usize), Vec::with_capacity(end as usize));
+    let (mut bl, mut br) = ([0f32; BLOCK], [0f32; BLOCK]);
     let mut quiet = 0u64;
     let mut frame = 0u64;
-    loop {
-        for i in 0..runs.len() {
-            let mut input = [0.0; 2];
-            for &k in &runs[i].inputs.clone() {
-                input[0] += runs[k].out[0];
-                input[1] += runs[k].out[1];
-            }
-            runs[i].step(frame, input, rate);
-        }
-        let (mut l, mut r) = (0.0, 0.0);
-        for &h in &heard {
-            l += runs[h].out[0];
-            r += runs[h].out[1];
-        }
-        left.push(l as f32);
-        right.push(r as f32);
-        frame += 1;
-        if frame >= end {
-            quiet = if l.abs() < SILENT && r.abs() < SILENT { quiet + 1 } else { 0 };
-            if quiet >= quiet_needed || frame >= end + tail {
-                break;
+    'blocks: loop {
+        song.render_block(&mut bl, &mut br);
+        for j in 0..BLOCK {
+            left.push(bl[j]);
+            right.push(br[j]);
+            frame += 1;
+            if frame >= end {
+                quiet = if (bl[j] as f64).abs() < SILENT && (br[j] as f64).abs() < SILENT { quiet + 1 } else { 0 };
+                if quiet >= quiet_needed || frame >= end + tail {
+                    break 'blocks;
+                }
             }
         }
     }
@@ -341,26 +577,13 @@ pub fn render(project: &Project, req: &Request) -> Result<Rendered, Diag> {
     let keep = (frame - quiet + (0.05 * rate) as u64).max(end).min(frame) as usize;
     left.truncate(keep);
     right.truncate(keep);
-    let mut warnings = Vec::new();
-    for r in &runs {
-        let sounding = r.voices.iter().filter(|v| v.active).count();
-        if sounding > 0 && frame >= end + tail {
-            warnings.push(format!(
-                "{sounding} voice{} of `{}` {} still sounding when the render stopped, {} s after the music: a voice ends with \
-                 `end`, when its `env`s finish, or after 50 ms of silence once its note is over",
-                if sounding == 1 { "" } else { "s" },
-                r.def.name,
-                if sounding == 1 { "was" } else { "were" },
-                req.tail
-            ));
-        }
-        if let Some(f) = r.invalid_from {
-            warnings.push(format!(
-                "`{}` made numbers that are not numbers (a division by zero?) from {:.3} s: they were replaced by silence",
-                r.def.name,
-                f as f64 / rate
-            ));
-        }
-    }
-    Ok(Rendered { left, right, rate: req.rate, end_frame: end, warnings })
+    let warnings = song.warnings((frame >= end + tail).then_some(req.tail));
+    let lasts = (frame as f64 / rate).max(1e-9);
+    let cost = Cost {
+        total: started.elapsed().as_secs_f64() / lasts,
+        nodes: song.cpu.iter().zip(&song.runs).map(|(d, r)| (r.def.name.clone(), d.as_secs_f64() / lasts)).collect(),
+    };
+    let mut cost = cost;
+    cost.nodes.sort_by(|a, b| b.1.total_cmp(&a.1));
+    Ok((Rendered { left, right, rate: req.rate, end_frame: end, warnings }, cost))
 }

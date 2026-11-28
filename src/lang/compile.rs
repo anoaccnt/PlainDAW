@@ -56,7 +56,12 @@ pub fn builtins(kind: Kind) -> &'static [(&'static str, u32, bool, &'static str)
             ("vel", VEL, false, "the note's velocity, 0 to 1"),
             ("gate", GATE, false, "1 while the note is held, 0 after its length"),
             ("age", AGE, false, "seconds since the note started"),
-            ("from", FROM, false, "where `play` starts, in seconds (0 for notes)"),
+            (
+                "from",
+                FROM,
+                false,
+                "where `play` starts, in seconds; when playing starts in the middle of a note, how far into it (else 0 for notes)",
+            ),
             ("out", OUT, true, "the voice's sound (set it each sample)"),
             ("pan", PAN, true, "where the voice sits, -1 left to 1 right (0, the middle, by default)"),
             ("outl", OUTL, true, "the left side, in place of `out` and `pan`"),
@@ -753,12 +758,14 @@ impl<'a> Comp<'a> {
             }
             (ObjKind::Env, "done", None) => self.emit(Instr::EnvDone { d, o }),
             _ => {
-                let has = match kind {
-                    ObjKind::Delay => "`.read(seconds)` and `.write(x)`",
-                    ObjKind::Filter => "`.lp(x, cutoff, q)`, `.hp(…)`, `.bp(…)` and `.notch(…)`",
-                    ObjKind::Env => "`.adsr(attack, decay, sustain, release)` and `.done`",
+                let (has, names): (&str, &[&str]) = match kind {
+                    ObjKind::Delay => ("`.read(seconds)` and `.write(x)`", &["read", "write"]),
+                    ObjKind::Filter => ("`.lp(x, cutoff, q)`, `.hp(…)`, `.bp(…)` and `.notch(…)`", &["lp", "hp", "bp", "notch"]),
+                    ObjKind::Env => ("`.adsr(attack, decay, sustain, release)` and `.done`", &["adsr", "done"]),
                 };
-                return Err(self.err(pos, format!("`{obj}` has {has}, not `.{method}`{}", if args.is_none() { "" } else { "(…)" })));
+                let called = if args.is_none() { "" } else { "(…)" };
+                let hint = did_you_mean(method, names.iter().copied());
+                return Err(self.err(pos, format!("`{obj}` has {has}, not `.{method}{called}`.{hint}")));
             }
         }
         Ok(d)
@@ -798,6 +805,7 @@ mod tests {
         assert!(msg("process {\n out = sin(1, 2)\n}").contains("takes 1 value"));
         assert!(msg("process {\n out = sinn(1)\n}").contains("Did you mean `sin`"));
         assert!(msg("process {\n delay d 1\n out = d.peek(1)\n}").contains("`.read(seconds)`"));
+        assert!(msg("process {\n filter f\n out = f.lpp(1, 2, 3)\n}").ends_with("not `.lpp(…)`. Did you mean `lp`?"));
         assert!(msg("process {\n env e\n}").contains("declare it in `voice`"));
         assert!(msg("process {\n let x = 1\n let x = 2\n}").contains("a `let` already"));
         assert!(msg("take t \"a.wav\"\nprocess {\n out = t\n}").contains("is a take"));

@@ -40,6 +40,13 @@ impl TempoMap {
         s + (beat - b) * 60.0 / bpm
     }
 
+    /// The beat heard at a time: the reverse of `seconds`.
+    pub fn beat(&self, seconds: f64) -> f64 {
+        let i = self.segments.partition_point(|s| s.1 <= seconds).max(1) - 1;
+        let (b, s, bpm) = self.segments[i];
+        b + (seconds - s) * bpm / 60.0
+    }
+
     pub fn tempo_at(&self, beat: f64) -> f64 {
         let i = self.segments.partition_point(|s| s.0 <= beat).max(1) - 1;
         self.segments[i].2
@@ -236,5 +243,8 @@ mod tests {
         assert_eq!(t.seconds(6.0), 5.0);
         assert_eq!(t.tempo_at(5.0), 120.0);
         assert_eq!(t.tempo_at(1.0), 60.0);
+        for beat in [0.0, 1.5, 4.0, 7.25] {
+            assert!((t.beat(t.seconds(beat)) - beat).abs() < 1e-12);
+        }
     }
 }

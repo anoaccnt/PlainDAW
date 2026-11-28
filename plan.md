@@ -4,15 +4,15 @@ What is to be done, in order. What was done is in [description.md](description.m
 direction is in [vision.md](vision.md). When a step is finished it moves from here to the
 description.
 
-Files in, sound out, is done: checking, rendering and measuring a project.
+Files in, sound out, is done (checking, rendering and measuring a project), and so is hearing
+it (playing live, from a beat, in a loop, following the files).
 
-## Next: hear it
+## Next: native speed
 
-- Play the song through the sound card, from a beat, in a loop.
-- Follow the files: play again when one changes, so working with an AI is a loop of edit and
-  listen.
-- Speed: instruments compiled to native code; a budget per instrument, and a guard on the output
-  (no invalid numbers, a limiter) before anything reaches the speakers.
+- Instruments compiled to native code (Cranelift), with the interpreter kept as the reference the
+  compiled code must match sample for sample.
+- Then a budget: an instrument that costs too much for live playing is said to, before it is
+  played.
 
 ## Then: the AI's loop
 

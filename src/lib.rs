@@ -9,6 +9,7 @@ pub mod error;
 pub mod lang;
 pub mod measure;
 pub mod node;
+pub mod player;
 pub mod project;
 pub mod reference;
 pub mod score;

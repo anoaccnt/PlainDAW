@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use opendaw::engine::{render, Rendered, Request};
+use opendaw::engine::{render, Rendered, Request, Song};
 use opendaw::measure::measure;
 use opendaw::project::{load, Project};
 use opendaw::starter;
@@ -274,4 +274,73 @@ fn the_parts_must_fit_together() {
     assert!(one("m9", "tone -> out\n", "0 tone tempo 90\n").contains("for the clock"));
     assert!(one("m10", "out -> fx\n", "").contains("nothing comes out of it"));
     assert!(one("m11", "tone -> out\n", "length 2\n3 tone note C4\n").contains("past the pattern's length"));
+}
+
+#[test]
+fn the_block_size_changes_nothing() {
+    let p = project("blocks", &starter::FILES);
+    let whole = song(&p);
+    for size in [1usize, 7, 64] {
+        let mut s = Song::new(&p, &Start::default(), None, 48000).unwrap();
+        let (mut l, mut r) = (vec![0f32; size], vec![0f32; size]);
+        let mut got = Vec::new();
+        while got.len() < 3 * 48000 {
+            s.render_block(&mut l, &mut r);
+            got.extend_from_slice(&l);
+        }
+        assert_eq!(&got[..3 * 48000], &whole.left[..3 * 48000], "blocks of {size}");
+    }
+}
+
+#[test]
+fn jumping_to_a_beat_chases_the_knobs() {
+    let p = project(
+        "chase",
+        &[
+            ("graph", "level -> out\n"),
+            ("nodes/level.node", "out audio\nknob v 0 .. 10 = 0\nprocess {\n out = v\n}\n"),
+            ("score/song.pat", "length 8\n0 level ramp v 0 -> 4 over 4\n5 level set v 9\n6 level ramp v -> 1 over 2\n"),
+        ],
+    );
+    let mut s = Song::new(&p, &Start::default(), None, 48000).unwrap();
+    let mut at = |beat: f64| {
+        let frame = s.frame_at(beat);
+        s.seek(frame);
+        let (mut l, mut r) = ([0f32; 1], [0f32; 1]);
+        s.render_block(&mut l, &mut r);
+        l[0] as f64
+    };
+    assert!((at(2.0) - 2.0).abs() < 1e-3); // half way up the first ramp
+    assert!((at(4.5) - 4.0).abs() < 1e-3); // the ramp is over
+    assert!((at(5.5) - 9.0).abs() < 1e-3); // set
+    assert!((at(7.0) - 5.0).abs() < 1e-3); // from 9 towards 1, half way
+    assert!(at(0.0).abs() < 1e-3); // and back to the start
+    let s2 = Song::new(&p, &Start::default(), None, 48000).unwrap();
+    assert!((s2.beat_at(s2.frame_at(6.25)) - 6.25).abs() < 1e-4);
+}
+
+#[test]
+fn jumping_into_a_note_starts_it_there() {
+    let dir = folder("into-a-take");
+    std::fs::create_dir_all(dir.join("takes")).unwrap();
+    let spec = hound::WavSpec { channels: 1, sample_rate: 48000, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+    let mut w = hound::WavWriter::create(dir.join("takes/ramp.wav"), spec).unwrap();
+    for i in 0..96000 {
+        w.write_sample(i as f32 / 96000.0).unwrap(); // a take that says where it is: 0 to 1 over 2 s
+    }
+    w.finalize().unwrap();
+    write(
+        &dir,
+        &[
+            ("graph", "player -> out\n"),
+            ("nodes/player.node", "in notes\nout audio\ntake t \"takes/ramp.wav\"\nvoice {\n out = t.read(from + age)\n if from + age >= t.length {\n end\n }\n}\n"),
+            ("score/song.pat", "0 player play\n"),
+        ],
+    );
+    let p = load(&dir).unwrap();
+    let mut s = Song::new(&p, &Start::default(), None, 48000).unwrap();
+    s.seek(48000); // one second in: the take goes on from its middle
+    let (mut l, mut r) = ([0f32; 64], [0f32; 64]);
+    s.render_block(&mut l, &mut r);
+    assert!((l[0] - 0.5).abs() < 1e-4, "{}", l[0]);
 }

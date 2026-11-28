@@ -146,6 +146,11 @@ Examples:
   silence there, and the render says so.
 - After the music ends, the render goes on while there is sound (an echo, a release), at most 10
   seconds, and ends when it has been silent for 0.2 seconds.
+- Playing from a beat (or looping back to one, or a new version of the files taking over) goes on
+  from there: knobs as the commands before it left them, and the notes that would be sounding
+  there started at once, with `from` how far into them it is. What was sounding goes on, let go.
+- Live sound goes through a guard that keeps it below full scale (it says when it acts); a render
+  is never changed by it.
 
 ## The program
 
@@ -156,7 +161,12 @@ Examples:
   one pattern instead of the song; `--node` gives only that node's sound (in the song, or with
   `--note`, alone, playing one note).
 - `opendaw measure FOLDER [the same choices] [--json]`: renders and gives numbers: length, peak,
-  level, pitch, brightness.
+  level, pitch, brightness, and the cost: how much of the time the sound lasts it took to render,
+  in all and for each node (below 100% it can play live; keep it well below).
+- `opendaw play FOLDER [--pattern NAME] [--node NAME] [--from BEAT] [--to BEAT] [--loop] [--watch] [--device NAME] [--null]`:
+  plays through the sound card. `--watch` plays the new version whenever a file changes, from the
+  beat it was at; while the files have a mistake, it says so and the last good version goes on.
+  `--null` plays nowhere (for a machine without a sound card). `opendaw devices` lists the outputs.
 - `opendaw reference`: this text.
 "#,
         graph = graph,

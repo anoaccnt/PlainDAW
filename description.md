@@ -4,20 +4,23 @@ What has been done. What is next is in [plan.md](plan.md); the direction is in [
 
 ## Where it stands
 
-A project is a folder of plain files, and one program, `opendaw`, that checks, renders and
-measures it. There are no views yet: the files are written by hand or by an AI.
+A project is a folder of plain files, and one program, `opendaw`, that checks, renders, measures
+and plays it. There are no views yet: the files are written by hand or by an AI.
 
 ```
-opendaw new song        a starter project: a short song using every kind of file
-opendaw check song      every file read; what is wrong, as file:line:col
-opendaw render song     the song as a WAV file
-opendaw measure song    length, peak, level, pitch, brightness
-opendaw reference       how the files are written, for a person or an AI
+opendaw new song            a starter project: a short song using every kind of file
+opendaw check song          every file read; what is wrong, as file:line:col
+opendaw render song         the song as a WAV file
+opendaw measure song        length, peak, level, pitch, brightness, and what it costs to render
+opendaw play song --watch   through the sound card; a changed file takes over where it is
+opendaw reference           how the files are written, for a person or an AI
 ```
 
-`render` and `measure` can also play a single pattern, listen to one node inside the song, or
-play one node alone on one note (`--node bass --note A1`), which is how a sound is designed and
-checked.
+`render`, `measure` and `play` can also play a single pattern, listen to one node inside the
+song, or play one node alone on one note (`--node bass --note A1`), which is how a sound is
+designed and checked. `play` starts from a beat, stops at one, loops, and with `--watch` is the
+loop of working with an AI: it edits a file, the new version goes on from the beat it was at, and
+a file with a mistake is reported while the last good version goes on playing.
 
 ## Choices made
 
@@ -40,6 +43,20 @@ checked.
 - **Invalid numbers never go further** than the node that made them: they become silence, and
   the render says from when.
 - **Takes stay inside the project**, so a project folder can be passed on whole.
+- **Rendering goes a block at a time** (64 samples): each node renders its block after those that
+  feed it. The graph has no circles, so the samples are the same for any block size (tested with
+  1, 7 and 64).
+- **A jump** (playing from a beat, looping back, a new version taking over) chases: knobs take the
+  values the commands before it left them, a ramp under way goes on, and the notes that would be
+  sounding there start at once, with `from` how far into them it is (a take goes on from its
+  middle). What was sounding goes on, let go; a voice's age follows its own clock, not the song's.
+- **Live sound is guarded, renders are not.** Before the sound card, a limiter keeps the sound
+  below full scale (it acts at once, lets go over 100 ms, and is silent about nothing: the player
+  says when it acted). A render is exactly what the files say.
+- **The sound card never waits.** A render thread fills a ring of a tenth of a second; the sound
+  card's callback only takes samples from it. When the ring runs dry, the player says so, with the
+  nodes that take the most time.
+- **A new version fades in over 20 ms**, so a change heard while playing does not click.
 - **The reference is generated from the code.** Its tables of built-in values and functions come
   from the compiler, its examples are the starter project's files, and tests check that every
   example compiles and that every built-in is explained.
@@ -68,22 +85,30 @@ The verbs are `note`, `play` (a voice of a node, or another pattern, repeated or
 | `src/score.rs` | pattern files; note names |
 | `src/project.rs` | the folder: every file loaded, the graph and every command checked against what it is sent to |
 | `src/timeline.rs` | patterns expanded into each other, the tempo map, what each node is told at which sample |
-| `src/engine.rs` | renders: nodes in the graph's order, voices (allocation, stealing, ending), knobs and ramps, the guard against invalid numbers, the tail |
+| `src/engine.rs` | a `Song`: nodes in the graph's order, a block at a time; voices (allocation, stealing, ending), knobs and ramps, jumps that chase, the guard against invalid numbers, the cost of each node; `render` to a buffer, with its tail |
+| `src/player.rs` | playing live: the ring, the guard, the render thread, a new version taking over, the outputs (a sound card through cpal, or nowhere), the files' signature for `--watch` |
 | `src/measure.rs` | peak, level, sound length, pitch (YIN), brightness (spectral centroid) |
 | `src/reference.rs`, `src/starter.rs` | the reference text; the starter project |
 | `src/main.rs` | the command line |
 
-Tests (`cargo test`): the parts on their own (in each file), and whole projects written to disk
-(`tests/projects.rs`). The projects cover tempo, ramps, nested and cut patterns, takes, voice
-stealing, invalid numbers, a voice that never ends, listening to one node, and mistakes from every
-kind of file. The starter song is rendered twice and must come out identical.
+Tests (`cargo test`): the parts on their own (in each file), whole projects written to disk
+(`tests/projects.rs`), and the player through an output that keeps what it is given
+(`tests/player.rs`). The projects cover tempo, ramps, nested and cut patterns, takes, voice
+stealing, invalid numbers, a voice that never ends, listening to one node, jumps that chase, the
+block size, and mistakes from every kind of file. The starter song is rendered twice and must come
+out identical. The player's sound must be the song's, sample for sample; a loop stays in its range;
+a new version takes over where the old one was; the guard keeps loud sound below full scale.
 
 ## Measured
 
 - The starter song renders 21 s of stereo at 48 kHz in about one second (release build), with
-  every voice interpreted.
+  every voice interpreted: 4.1% of real time (kick 1.9%, keys 1.2%, echo 0.6%, bass 0.3%).
 - The starter's bass playing A1 measures 54.99 Hz, its keys playing A3 220.00 Hz. The song peaks
   at -1.7 dB without clipping.
+
+- Played through cpal on ALSA (here to ALSA's null device, the container having no sound card)
+  and through the null output; `--watch` took a changed pattern over at beat 4, reported a broken
+  instrument while the last good version went on, and took the fixed one over at beat 11.
 
 ## Working on it
 

@@ -7,6 +7,7 @@ description = "A minimal, AI-friendly DAW"
 
 [dependencies]
 hound = "3.5"
+cpal = "0.15"
 
 [profile.release]
 debug = 1
