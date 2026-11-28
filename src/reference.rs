@@ -34,7 +34,9 @@ my-song/
 ```
 
 Write the files, then: `opendaw check my-song`, `opendaw render my-song`, `opendaw measure my-song`.
-Mistakes come back as `file:line:column: what is wrong`.
+Mistakes come back as `file:line:column: what is wrong`. To check that a part is what it should
+be, listen to it: `opendaw measure my-song --node bass --notes` gives the notes heard;
+`opendaw compare` gives where an edit changed the sound.
 
 ## The graph
 
@@ -162,7 +164,21 @@ Examples:
   `--note`, alone, playing one note).
 - `opendaw measure FOLDER [the same choices] [--json]`: renders and gives numbers: length, peak,
   level, pitch, brightness, and the cost: how much of the time the sound lasts it took to render,
-  in all and for each node (below 100% it can play live; keep it well below).
+  in all and for each node (below 100% it can play live; keep it well below). A WAV file can be
+  measured too: `opendaw measure take.wav`.
+  - `--over BEATS`: a row for each stretch of that many beats (peak, level, brightness, pitch).
+  - `--notes`: the notes heard, one after another, with their beat, pitch, level and length. A
+    note is heard where the sound rises sharply or its pitch moves and stays moved; one at a time
+    (a chord is heard as one sound; the same note again without a dip is not heard again). Listen
+    to one node with `--node` to check a part.
+- `opendaw compare A B`: where two versions differ, each a project folder (rendered now, with the
+  same choices as render) or a WAV file: by beat, with the level and brightness on each side. To
+  check an edit: `opendaw render song -o before.wav`, edit, `opendaw compare before.wav song`.
+- `opendaw tool normalize|reverse|cut TAKE.wav …` and `opendaw tool quantize PATTERN.pat --grid
+  BEATS [--strength 0..1]`: edits done once, offline. A take is written next to the old one
+  (`NAME-normalized.wav` and so on) unless `-o` says where; quantize rewrites the pattern's times
+  in place and leaves the rest of each line as it was. `cut` takes `--from` and `--to` in seconds;
+  `normalize` takes `--peak DB` (-1 if not said).
 - `opendaw play FOLDER [--pattern NAME] [--node NAME] [--from BEAT] [--to BEAT] [--loop] [--watch] [--device NAME] [--null]`:
   plays through the sound card. `--watch` plays the new version whenever a file changes, from the
   beat it was at; while the files have a mistake, it says so and the last good version goes on.

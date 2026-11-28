@@ -48,11 +48,28 @@ pub struct Rendered {
     /// Where the music ends (the pattern's length); what follows is its tail.
     pub end_frame: u64,
     pub warnings: Vec<String>,
+    /// Beats and seconds, for saying where something is (120 bpm throughout for a sound that came
+    /// from a file).
+    pub tempo: TempoMap,
 }
 
 impl Rendered {
     pub fn seconds(&self) -> f64 {
         self.left.len() as f64 / self.rate as f64
+    }
+
+    /// A sound with no song behind it (read from a file, or made by a test).
+    pub fn sound(left: Vec<f32>, right: Vec<f32>, rate: u32) -> Self {
+        let end = left.len() as u64;
+        Rendered { left, right, rate, end_frame: end, warnings: Vec::new(), tempo: TempoMap::new(&[]) }
+    }
+
+    pub fn beat_at(&self, frame: usize) -> f64 {
+        self.tempo.beat(frame as f64 / self.rate as f64)
+    }
+
+    pub fn frame_at(&self, beat: f64) -> usize {
+        (self.tempo.seconds(beat.max(0.0)) * self.rate as f64).round() as usize
     }
 }
 
@@ -585,5 +602,5 @@ pub fn render_with_cost(project: &Project, req: &Request) -> Result<(Rendered, C
     };
     let mut cost = cost;
     cost.nodes.sort_by(|a, b| b.1.total_cmp(&a.1));
-    Ok((Rendered { left, right, rate: req.rate, end_frame: end, warnings }, cost))
+    Ok((Rendered { left, right, rate: req.rate, end_frame: end, warnings, tempo: song.tempo.clone() }, cost))
 }

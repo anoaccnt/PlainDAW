@@ -19,7 +19,7 @@ pub struct Measures {
     pub clipped: u64,
 }
 
-fn db(x: f64) -> f64 {
+pub(crate) fn db(x: f64) -> f64 {
     if x > 0.0 {
         20.0 * x.log10()
     } else {
@@ -70,7 +70,7 @@ pub fn measure(r: &Rendered) -> Measures {
 }
 
 /// The `size` samples around the loudest stretch, or nothing for silence.
-fn loudest_window(x: &[f64], size: usize) -> Option<&[f64]> {
+pub(crate) fn loudest_window(x: &[f64], size: usize) -> Option<&[f64]> {
     if x.len() < 64 {
         return None;
     }
@@ -93,21 +93,38 @@ fn loudest_window(x: &[f64], size: usize) -> Option<&[f64]> {
 }
 
 /// The fundamental by YIN (de Cheveigné and Kawahara, 2002), from 30 Hz to 5 kHz.
-fn pitch(x: &[f64], rate: f64) -> Option<f64> {
+pub(crate) fn pitch(x: &[f64], rate: f64) -> Option<f64> {
     let lo = (rate / 5000.0).floor().max(2.0) as usize;
     let hi = ((rate / 30.0).ceil() as usize).min(x.len() / 2);
     if hi <= lo + 2 {
         return None;
     }
     let w = x.len() - hi;
+    // d(τ) = Σ (x[j] - x[j+τ])² over j < w = Σ x[j]² + Σ x[j+τ]² - 2 Σ x[j] x[j+τ]; the last sum
+    // for every τ at once by FFT, the others from running sums.
+    let size = (x.len() + w).next_power_of_two();
+    let (mut ar, mut ai) = (vec![0.0; size], vec![0.0; size]);
+    let (mut br, mut bi) = (vec![0.0; size], vec![0.0; size]);
+    ar[..x.len()].copy_from_slice(x);
+    br[..w].copy_from_slice(&x[..w]);
+    fft(&mut ar, &mut ai);
+    fft(&mut br, &mut bi);
+    // A · conj(B), conjugated, transformed and conjugated again: the inverse transform.
+    for k in 0..size {
+        let (re, im) = (ar[k] * br[k] + ai[k] * bi[k], ai[k] * br[k] - ar[k] * bi[k]);
+        ar[k] = re;
+        ai[k] = -im;
+    }
+    fft(&mut ar, &mut ai);
+    let cross = |tau: usize| ar[tau] / size as f64;
+    let mut prefix = vec![0.0; x.len() + 1];
+    for (j, v) in x.iter().enumerate() {
+        prefix[j + 1] = prefix[j] + v * v;
+    }
+    let head = prefix[w];
     let mut d = vec![0.0; hi + 1];
-    for tau in 1..=hi {
-        let mut s = 0.0;
-        for j in 0..w {
-            let diff = x[j] - x[j + tau];
-            s += diff * diff;
-        }
-        d[tau] = s;
+    for (tau, dt) in d.iter_mut().enumerate().skip(1) {
+        *dt = (head + prefix[tau + w] - prefix[tau] - 2.0 * cross(tau)).max(0.0);
     }
     // Cumulative mean normalized difference.
     let mut cmnd = vec![1.0; hi + 1];
@@ -135,8 +152,13 @@ fn pitch(x: &[f64], rate: f64) -> Option<f64> {
     Some(rate / (found as f64 + shift.clamp(-1.0, 1.0)))
 }
 
+/// The pitch of a stretch, if it has one clearly (YIN, 30 Hz to 5 kHz).
+pub fn pitch_of(x: &[f64], rate: f64) -> Option<f64> {
+    pitch(x, rate)
+}
+
 /// The spectral centroid of a Hann-windowed stretch.
-fn brightness(x: &[f64], rate: f64) -> Option<f64> {
+pub(crate) fn brightness(x: &[f64], rate: f64) -> Option<f64> {
     let n = x.len().next_power_of_two() / if x.len().is_power_of_two() { 1 } else { 2 };
     if n < 64 {
         return None;
@@ -240,7 +262,7 @@ mod tests {
         let rate = 48000;
         let n = (seconds * rate as f64) as usize;
         let s: Vec<f32> = (0..n).map(|i| (gain * (std::f64::consts::TAU * hz * i as f64 / rate as f64).sin()) as f32).collect();
-        Rendered { left: s.clone(), right: s, rate, end_frame: n as u64, warnings: vec![] }
+        Rendered::sound(s.clone(), s, rate)
     }
 
     #[test]
@@ -267,10 +289,10 @@ mod tests {
                 ((x >> 33) as f64 / (1u64 << 31) as f64 - 1.0) as f32 * 0.5
             })
             .collect();
-        let m = measure(&Rendered { left: s.clone(), right: s, rate: 48000, end_frame: 48000, warnings: vec![] });
+        let m = measure(&Rendered::sound(s.clone(), s, 48000));
         assert!(m.pitch_hz.is_none(), "{:?}", m.pitch_hz);
         assert!(m.brightness_hz.unwrap() > 5000.0);
-        let quiet = measure(&Rendered { left: vec![0.0; 4800], right: vec![0.0; 4800], rate: 48000, end_frame: 4800, warnings: vec![] });
+        let quiet = measure(&Rendered::sound(vec![0.0; 4800], vec![0.0; 4800], 48000));
         assert_eq!(quiet.peak_db, f64::NEG_INFINITY);
         assert!(quiet.pitch_hz.is_none() && quiet.brightness_hz.is_none());
         assert!(quiet.json().contains("\"peak_db\": null"));

@@ -12,7 +12,10 @@ opendaw new song            a starter project: a short song using every kind of 
 opendaw check song          every file read; what is wrong, as file:line:col
 opendaw render song         the song as a WAV file
 opendaw measure song        length, peak, level, pitch, brightness, and what it costs to render
+opendaw measure song --notes        the notes heard; --over 4: a row for every 4 beats
+opendaw compare before.wav song     where an edit changed the sound, by beat
 opendaw play song --watch   through the sound card; a changed file takes over where it is
+opendaw tool …              normalize, reverse or cut a take; quantize a pattern
 opendaw reference           how the files are written, for a person or an AI
 ```
 
@@ -57,6 +60,17 @@ a file with a mistake is reported while the last good version goes on playing.
   card's callback only takes samples from it. When the ring runs dry, the player says so, with the
   nodes that take the most time.
 - **A new version fades in over 20 ms**, so a change heard while playing does not click.
+- **Listening is for checking.** The notes heard start where the level (over 40 ms, a low note's
+  whole cycle) rises 6 dB, or where the pitch moves half a semitone and stays moved, placed to
+  about 10 ms. That last was measured, not guessed: the first window of 4096 samples to hear a new
+  pitch starts 0 to 20 ms before the change, from 41 Hz to 440 Hz. One note at a time: a chord is
+  one sound. Pitch is YIN, its difference function computed by FFT (fast enough to run every
+  40 ms).
+- **Comparing works on sound**, whatever made it: two renders, a render and a project, any two WAV
+  files. A stretch differs where what changed is above -80 dB, 10 ms at a time.
+- **Tools are not instruments or commands**: edits done once, over the files. A take is written
+  next to the old one (never over it, unless asked); `quantize` edits a pattern's times in place
+  and leaves the rest of each line as it was.
 - **The reference is generated from the code.** Its tables of built-in values and functions come
   from the compiler, its examples are the starter project's files, and tests check that every
   example compiles and that every built-in is explained.
@@ -87,13 +101,16 @@ The verbs are `note`, `play` (a voice of a node, or another pattern, repeated or
 | `src/timeline.rs` | patterns expanded into each other, the tempo map, what each node is told at which sample |
 | `src/engine.rs` | a `Song`: nodes in the graph's order, a block at a time; voices (allocation, stealing, ending), knobs and ramps, jumps that chase, the guard against invalid numbers, the cost of each node; `render` to a buffer, with its tail |
 | `src/player.rs` | playing live: the ring, the guard, the render thread, a new version taking over, the outputs (a sound card through cpal, or nowhere), the files' signature for `--watch` |
-| `src/measure.rs` | peak, level, sound length, pitch (YIN), brightness (spectral centroid) |
+| `src/measure.rs` | peak, level, sound length, pitch (YIN, by FFT), brightness (spectral centroid) |
+| `src/listen.rs` | over time: stretches of beats, the notes heard, where two versions differ |
+| `src/tools.rs` | normalize, reverse, cut; quantize a pattern's text |
 | `src/reference.rs`, `src/starter.rs` | the reference text; the starter project |
 | `src/main.rs` | the command line |
 
 Tests (`cargo test`): the parts on their own (in each file), whole projects written to disk
 (`tests/projects.rs`), and the player through an output that keeps what it is given
-(`tests/player.rs`). The projects cover tempo, ramps, nested and cut patterns, takes, voice
+(`tests/player.rs`). The listening has its own tests (a melody, notes heard only by their pitch,
+stretches, differences found where they are), and so do the tools. The projects cover tempo, ramps, nested and cut patterns, takes, voice
 stealing, invalid numbers, a voice that never ends, listening to one node, jumps that chase, the
 block size, and mistakes from every kind of file. The starter song is rendered twice and must come
 out identical. The player's sound must be the song's, sample for sample; a loop stays in its range;
@@ -106,6 +123,9 @@ a new version takes over where the old one was; the guard keeps loud sound below
 - The starter's bass playing A1 measures 54.99 Hz, its keys playing A3 220.00 Hz. The song peaks
   at -1.7 dB without clipping.
 
+- The starter's bass, listened to in the song, is heard as its pattern says: A1, A1, C2, A1, F1,
+  F1, G1, E1, each within 0.03 beats (the A1 and the E1 come straight after the note before: heard
+  by their pitch).
 - Played through cpal on ALSA (here to ALSA's null device, the container having no sound card)
   and through the null output; `--watch` took a changed pattern over at beat 4, reported a broken
   instrument while the last good version went on, and took the fixed one over at beat 11.

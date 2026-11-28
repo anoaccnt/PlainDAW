@@ -5,6 +5,11 @@ use std::path::Path;
 use crate::engine::Rendered;
 use crate::error::Diag;
 
+/// A WAV file read back: its sides (a mono file gives both) and its rate.
+pub fn read(path: &Path) -> Result<(Vec<f32>, Vec<f32>, u32), String> {
+    crate::node::read_wav(path)
+}
+
 /// Writes 16- or 24-bit whole numbers, or 32-bit floats. Returns how many samples were cut off
 /// at full scale (never for floats, which keep them).
 pub fn write(path: &Path, r: &Rendered, bits: u16) -> Result<u64, Diag> {

@@ -184,7 +184,7 @@ fn voices_are_shared_and_stolen() {
     );
     let r = song(&p);
     // One voice: G4 takes it from C4; after G4's length, nothing sounds.
-    let m = measure(&Rendered { left: r.left[26000..46000].to_vec(), right: r.right[26000..46000].to_vec(), ..r.clone() });
+    let m = measure(&Rendered::sound(r.left[26000..46000].to_vec(), r.right[26000..46000].to_vec(), 48000));
     assert!((m.pitch_hz.unwrap() - 392.0).abs() < 1.0, "{:?}", m.pitch_hz);
     assert!(measure(&r).sound_seconds < 1.1);
 }
@@ -343,4 +343,33 @@ fn jumping_into_a_note_starts_it_there() {
     let (mut l, mut r) = ([0f32; 64], [0f32; 64]);
     s.render_block(&mut l, &mut r);
     assert!((l[0] - 0.5).abs() < 1e-4, "{}", l[0]);
+}
+
+#[test]
+fn the_bassline_is_heard_note_for_note() {
+    let p = project("hear-bass", &starter::FILES);
+    let r = render(&p, &Request { tap: Some("bass".into()), ..Request::default() }).unwrap();
+    let heard = opendaw::listen::notes(&r);
+    // bassline.pat: A1, A1, C2, A1 (straight after C2: heard by its pitch), F1, F1, G1, E1.
+    let want = [(0.0, 33.0), (0.75, 33.0), (1.5, 36.0), (2.0, 33.0), (4.0, 29.0), (4.75, 29.0), (5.5, 31.0), (6.0, 28.0)];
+    for (h, (beat, key)) in heard.iter().zip(want) {
+        let got = 69.0 + 12.0 * (h.pitch_hz.unwrap() / 440.0).log2();
+        assert!((h.beat - beat).abs() < 0.05 && (got - key).abs() < 0.1, "{h:?} for {beat} {key}");
+    }
+    assert!(heard.len() >= 8);
+}
+
+#[test]
+fn a_comparison_finds_where_an_edit_took_effect() {
+    let before = song(&project("compare-a", &starter::FILES));
+    let moved: Vec<(&str, String)> = starter::FILES
+        .iter()
+        .map(|(p, t)| (*p, if *p == "score/song.pat" { t.replace("16 chords", "20 chords") } else { t.to_string() }))
+        .collect();
+    let files: Vec<(&str, &str)> = moved.iter().map(|(p, t)| (*p, t.as_str())).collect();
+    let after = song(&project("compare-b", &files));
+    let c = opendaw::listen::compare(&before, &after).unwrap();
+    assert!(!c.same);
+    assert!((c.differences[0].from_beat - 16.0).abs() < 0.05, "{:?}", c.differences[0]);
+    assert!(opendaw::listen::compare(&before, &before).unwrap().same);
 }

@@ -91,8 +91,13 @@ fn load_take(root: &Path, path: &str) -> Result<Take, String> {
     if rel.is_absolute() || rel.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(format!("`{path}`: takes are files inside the project, named from its folder (as in \"takes/voice.wav\")"));
     }
-    let full = root.join(rel);
-    let mut reader = hound::WavReader::open(&full).map_err(|e| format!("`{path}` could not be read as a WAV file: {e}"))?;
+    let (left, right, rate) = crate::wav::read(&root.join(rel)).map_err(|e| format!("`{path}` {e}"))?;
+    Ok(Take { left, right, rate: rate as f64 })
+}
+
+/// A WAV file's sides (a mono file gives both) and its rate.
+pub fn read_wav(full: &Path) -> Result<(Vec<f32>, Vec<f32>, u32), String> {
+    let mut reader = hound::WavReader::open(full).map_err(|e| format!("could not be read as a WAV file: {e}"))?;
     let spec = reader.spec();
     let samples: Vec<f32> = match spec.sample_format {
         hound::SampleFormat::Float => reader.samples::<f32>().collect::<Result<_, _>>(),
@@ -101,7 +106,7 @@ fn load_take(root: &Path, path: &str) -> Result<Take, String> {
             reader.samples::<i32>().map(|s| s.map(|v| v as f32 * scale)).collect::<Result<_, _>>()
         }
     }
-    .map_err(|e| format!("`{path}` is damaged: {e}"))?;
+    .map_err(|e| format!("is damaged: {e}"))?;
     let channels = spec.channels.max(1) as usize;
     let frames = samples.len() / channels;
     let mut left = Vec::with_capacity(frames);
@@ -110,7 +115,7 @@ fn load_take(root: &Path, path: &str) -> Result<Take, String> {
         left.push(samples[f * channels]);
         right.push(samples[f * channels + if channels > 1 { 1 } else { 0 }]);
     }
-    Ok(Take { left, right, rate: spec.sample_rate as f64 })
+    Ok((left, right, spec.sample_rate))
 }
 
 #[cfg(test)]

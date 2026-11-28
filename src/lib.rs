@@ -7,6 +7,7 @@
 pub mod engine;
 pub mod error;
 pub mod lang;
+pub mod listen;
 pub mod measure;
 pub mod node;
 pub mod player;
@@ -15,4 +16,5 @@ pub mod reference;
 pub mod score;
 pub mod starter;
 pub mod timeline;
+pub mod tools;
 pub mod wav;

@@ -6,7 +6,9 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use opendaw::engine::Rendered;
 use opendaw::engine::{render_with_cost, Request, Song, DEFAULT_RATE};
+use opendaw::listen;
 use opendaw::measure::measure;
 use opendaw::player::{self, Event, OutputKind, Player, Range};
 use opendaw::score::parse_pitch;
@@ -19,8 +21,10 @@ const USAGE: &str = "opendaw: a minimal, AI-friendly DAW
   opendaw check FOLDER      what is wrong in it, if anything
   opendaw render FOLDER     the song as a WAV file (FOLDER/render.wav)
   opendaw measure FOLDER    numbers about the sound: length, level, pitch, brightness
+  opendaw compare A B       where two versions differ (each a project folder or a WAV file)
   opendaw play FOLDER       the song through the sound card (Ctrl+C stops)
   opendaw devices           the sound card outputs there are
+  opendaw tool NAME FILE    an edit done once: normalize, reverse or cut a take; quantize a pattern
   opendaw reference         how the files are written
 
 render and measure also take:
@@ -31,6 +35,15 @@ render and measure also take:
   --bits 16|24|32  the WAV's samples (32-bit float if not said)
   --rate HZ        samples per second (48000 if not said)
   --json           measures as JSON (measure)
+  --over BEATS     measure: a row for each stretch of that many beats
+  --notes          measure: the notes heard, one after another
+
+tools:
+  opendaw tool normalize TAKE.wav [--peak DB] [-o OUT.wav]    the loudest sample to DB (-1 if not said)
+  opendaw tool reverse TAKE.wav [-o OUT.wav]                  backwards
+  opendaw tool cut TAKE.wav --from SECONDS [--to SECONDS] [-o OUT.wav]
+  opendaw tool quantize PATTERN.pat --grid BEATS [--strength 0..1]   times to the grid, in place
+  (a new take goes next to the old one, as NAME-normalized.wav and so on, as 32-bit float)
 
 play also takes:
   --from BEAT      start there (the knobs as the commands before it left them)
@@ -58,6 +71,9 @@ struct Options {
     watch: bool,
     device: Option<String>,
     null: bool,
+    over: Option<f64>,
+    notes: bool,
+    other: Option<PathBuf>,
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
@@ -78,6 +94,9 @@ fn options(args: &[String]) -> Result<Options, String> {
         watch: false,
         device: None,
         null: false,
+        over: None,
+        notes: false,
+        other: None,
     };
     let mut folder = None;
     let mut i = 0;
@@ -120,8 +139,17 @@ fn options(args: &[String]) -> Result<Options, String> {
             "--watch" => o.watch = true,
             "--device" => o.device = Some(value()?),
             "--null" => o.null = true,
+            "--over" => {
+                let v = number(value()?, "--over")?;
+                if !(v > 0.0) {
+                    return Err("--over is more than 0 beats".into());
+                }
+                o.over = Some(v);
+            }
+            "--notes" => o.notes = true,
             _ if a.starts_with('-') => return Err(format!("`{a}` is not an option (see `opendaw help`)")),
             _ if folder.is_none() => folder = Some(PathBuf::from(a)),
+            _ if o.other.is_none() => o.other = Some(PathBuf::from(a)),
             _ => return Err(format!("`{a}`: one folder at a time")),
         }
         i += 1;
@@ -229,35 +257,76 @@ fn main() -> ExitCode {
                 Ok(o) => o,
                 Err(e) => return usage(e),
             };
-            let p = match load(&o.folder) {
-                Ok(p) => p,
-                Err(code) => return code,
-            };
-            let (rendered, cost) = match render_with_cost(&p, &request(&o)) {
-                Ok(r) => r,
-                Err(e) => {
-                    eprintln!("{e}");
-                    return ExitCode::from(1);
+            if let Some(extra) = &o.other {
+                return usage(format!("`{}`: one folder at a time", extra.display()));
+            }
+            // (a sound file is measured as it is: there is nothing to render)
+            let from_file = command == "measure" && o.folder.is_file();
+            if from_file && (o.node.is_some() || o.pattern.is_some() || o.note.is_some()) {
+                return usage("a WAV file has no nodes or patterns: --node, --pattern and --note are for a project".into());
+            }
+            let (rendered, cost) = if from_file {
+                match sound_of(&o.folder, &o) {
+                    Ok(r) => (r, None),
+                    Err(code) => return code,
+                }
+            } else {
+                let p = match load(&o.folder) {
+                    Ok(p) => p,
+                    Err(code) => return code,
+                };
+                match render_with_cost(&p, &request(&o)) {
+                    Ok((r, c)) => (r, Some(c)),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return ExitCode::from(1);
+                    }
                 }
             };
             for w in &rendered.warnings {
                 eprintln!("warning: {w}");
             }
+            if command == "measure" && (o.over.is_some() || o.notes) {
+                if let Some(beats) = o.over {
+                    let rows = listen::over(&rendered, beats);
+                    if o.json {
+                        println!("{}", listen::over_json(&rows));
+                    } else {
+                        print!("{}", listen::over_text(&rows));
+                    }
+                }
+                if o.notes {
+                    let heard = listen::notes(&rendered);
+                    if o.json {
+                        println!("{}", listen::notes_json(&heard));
+                    } else {
+                        print!("{}", listen::notes_text(&heard));
+                    }
+                }
+                return ExitCode::SUCCESS;
+            }
             if command == "measure" {
                 let m = measure(&rendered);
-                let nodes: Vec<String> = cost.nodes.iter().map(|(n, c)| format!("{n} {:.1}%", c * 100.0)).collect();
                 if o.json {
-                    let per: Vec<String> = cost.nodes.iter().map(|(n, c)| format!("\"{n}\": {c:.4}")).collect();
                     let json = m.json();
-                    println!(
-                        "{}, \"cost\": {{\"total\": {:.4}, \"nodes\": {{{}}}}}}}",
-                        &json[..json.len() - 1],
-                        cost.total,
-                        per.join(", ")
-                    );
+                    match &cost {
+                        Some(cost) => {
+                            let per: Vec<String> = cost.nodes.iter().map(|(n, c)| format!("\"{n}\": {c:.4}")).collect();
+                            println!(
+                                "{}, \"cost\": {{\"total\": {:.4}, \"nodes\": {{{}}}}}}}",
+                                &json[..json.len() - 1],
+                                cost.total,
+                                per.join(", ")
+                            );
+                        }
+                        None => println!("{json}"),
+                    }
                 } else {
                     print!("{}", m.text());
-                    println!("cost        {:.1}% of real time ({})", cost.total * 100.0, nodes.join(", "));
+                    if let Some(cost) = &cost {
+                        let nodes: Vec<String> = cost.nodes.iter().map(|(n, c)| format!("{n} {:.1}%", c * 100.0)).collect();
+                        println!("cost        {:.1}% of real time ({})", cost.total * 100.0, nodes.join(", "));
+                    }
                 }
                 return ExitCode::SUCCESS;
             }
@@ -283,6 +352,30 @@ fn main() -> ExitCode {
                 }
             }
         }
+        "compare" => {
+            let o = match options(rest) {
+                Ok(o) => o,
+                Err(e) => return usage(e),
+            };
+            let Some(other) = o.other.clone() else {
+                return usage("opendaw compare A B: two versions, each a project folder or a WAV file".into());
+            };
+            let (a, b) = match (sound_of(&o.folder, &o), sound_of(&other, &o)) {
+                (Ok(a), Ok(b)) => (a, b),
+                (Err(code), _) | (_, Err(code)) => return code,
+            };
+            match listen::compare(&a, &b) {
+                Ok(c) => {
+                    print!("{}", c.text(&o.folder.display().to_string(), &other.display().to_string()));
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        "tool" => tool(rest),
         "devices" => {
             let names = player::device_names();
             if names.is_empty() {
@@ -421,6 +514,107 @@ fn play(o: &Options) -> ExitCode {
                     println!("changed: playing from beat {}", o.from);
                 }
             },
+        }
+    }
+}
+
+/// A version to compare: a project folder, rendered now (with the choices given), or a WAV file.
+fn sound_of(path: &Path, o: &Options) -> Result<Rendered, ExitCode> {
+    if path.is_dir() {
+        let p = load(path)?;
+        return opendaw::engine::render(&p, &request(o)).map_err(|e| {
+            eprintln!("{e}");
+            ExitCode::from(1)
+        });
+    }
+    let (l, r, rate) = wav::read(path).map_err(|e| {
+        eprintln!("{} {e}", path.display());
+        ExitCode::from(1)
+    })?;
+    Ok(Rendered::sound(l, r, rate))
+}
+
+fn tool(args: &[String]) -> ExitCode {
+    let fail = |e: String| {
+        eprintln!("{e}");
+        ExitCode::from(2)
+    };
+    let (Some(name), Some(file)) = (args.first(), args.get(1)) else {
+        return fail("opendaw tool NAME FILE: normalize, reverse, cut or quantize (see `opendaw help`)".into());
+    };
+    let file = PathBuf::from(file);
+    let mut opts: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut i = 2;
+    while i < args.len() {
+        let key = args[i].trim_start_matches('-').to_string();
+        let Some(value) = args.get(i + 1) else { return fail(format!("`{}` needs a value", args[i])) };
+        opts.insert(if key == "o" { "output".into() } else { key }, value.clone());
+        i += 2;
+    }
+    let allowed: &[&str] = match name.as_str() {
+        "normalize" => &["peak", "output"],
+        "reverse" => &["output"],
+        "cut" => &["from", "to", "output"],
+        "quantize" => &["grid", "strength"],
+        other => return fail(format!("`{other}` is not a tool: normalize, reverse, cut or quantize")),
+    };
+    if let Some(k) = opts.keys().find(|k| !allowed.contains(&k.as_str())) {
+        return fail(format!("`tool {name}` does not take --{k}"));
+    }
+    let num = |k: &str| -> Result<Option<f64>, String> {
+        opts.get(k).map(|v| v.parse::<f64>().map_err(|_| format!("--{k} is a number, not `{v}`"))).transpose()
+    };
+    let run = || -> Result<String, String> {
+        if name == "quantize" {
+            let grid = num("grid")?.ok_or("quantize needs --grid BEATS, as in --grid 0.25")?;
+            let strength = num("strength")?.unwrap_or(1.0);
+            if !(grid > 0.0) || !(0.0..=1.0).contains(&strength) {
+                return Err("--grid is more than 0 beats, --strength from 0 to 1".into());
+            }
+            let text = std::fs::read_to_string(&file).map_err(|e| format!("{} could not be read: {e}", file.display()))?;
+            if let Err(d) = opendaw::score::parse_pattern("p", &file.display().to_string(), &text) {
+                return Err(format!("{d} (put it right before quantizing)"));
+            }
+            let (new, moved) = opendaw::tools::quantize(&text, grid, strength);
+            std::fs::write(&file, new).map_err(|e| format!("{} could not be written: {e}", file.display()))?;
+            return Ok(format!("{moved} command{} moved to the {grid}-beat grid in {}", if moved == 1 { "" } else { "s" }, file.display()));
+        }
+        let (mut l, mut r, rate) = wav::read(&file).map_err(|e| format!("{} {e}", file.display()))?;
+        let suffix = match name.as_str() {
+            "normalize" => {
+                let peak = num("peak")?.unwrap_or(-1.0);
+                opendaw::tools::normalize(&mut l, &mut r, peak);
+                "normalized"
+            }
+            "reverse" => {
+                opendaw::tools::reverse(&mut l, &mut r);
+                "reversed"
+            }
+            _ => {
+                let from = num("from")?.ok_or("cut needs --from SECONDS")?;
+                (l, r) = opendaw::tools::cut(&l, &r, rate, from, num("to")?)?;
+                "cut"
+            }
+        };
+        let out = match opts.get("output") {
+            Some(o) => PathBuf::from(o),
+            None => {
+                let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("take");
+                file.with_file_name(format!("{stem}-{suffix}.wav"))
+            }
+        };
+        let sound = Rendered::sound(l, r, rate);
+        wav::write(&out, &sound, 32).map_err(|e| e.to_string())?;
+        Ok(format!("wrote {} ({:.3} s)", out.display(), sound.seconds()))
+    };
+    match run() {
+        Ok(said) => {
+            println!("{said}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(1)
         }
     }
 }
