@@ -14,6 +14,7 @@ use super::sounds::Sounds;
 use super::start::StartPage;
 use super::{theme, Ask, Cx, Mode, Options, View};
 use crate::engine::Song;
+use crate::link::{self, Follower};
 use crate::player::{self, Event, Output, OutputKind, Player, Range, SoundPlayer};
 use crate::project::{self, Project, SONG};
 use crate::timeline::Start;
@@ -42,6 +43,8 @@ pub struct App {
     shot: Arc<Mutex<Option<Result<(), String>>>>,
     shot_asked: bool,
     start: StartPage,
+    /// The song's linked file, while it is linked: an AI runs the program through it.
+    link: Option<Follower>,
 }
 
 impl App {
@@ -90,10 +93,14 @@ impl App {
             shot: Arc::new(Mutex::new(None)),
             shot_asked: false,
             start: StartPage::new(),
+            link: None,
             options,
         };
         if app.has_song() {
             app.reload();
+            if app.options.link {
+                app.set_link(true);
+            }
             app.from = app.options.from;
             if app.options.play {
                 app.play(app.options.from);
@@ -120,6 +127,7 @@ impl App {
         self.pattern = SONG.to_string();
         self.from = 0.0;
         self.status.clear();
+        self.link = None;
         self.reload();
         let name = self.options.folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("openDAW: {name}")));
@@ -132,7 +140,24 @@ impl App {
         self.project = None;
         self.mistakes.clear();
         self.status.clear();
+        self.link = None;
         ctx.send_viewport_cmd(egui::ViewportCommand::Title("openDAW".into()));
+    }
+
+    /// Links the song (its `opendaw.md` is made if it is not there), or ends the link.
+    fn set_link(&mut self, on: bool) {
+        self.link = None;
+        if on {
+            match Follower::start(&self.options.folder, &crate::platform::program()) {
+                Ok(f) => {
+                    self.status = format!("linked: an AI runs the program through {}", link::FILE);
+                    self.link = Some(f);
+                }
+                Err(e) => self.status = e,
+            }
+        } else {
+            self.status = format!("not linked: {} is left as it is", link::FILE);
+        }
     }
 
     /// After each frame: the screenshot asked for, and when to draw again.
@@ -255,6 +280,19 @@ impl App {
                 ui.ctx().copy_text(crate::reference::for_ai(Some(&self.options.folder)));
                 self.status = "the reference is copied: paste it to your AI".into();
             }
+            let mut linked = self.link.is_some();
+            let busy = self.link.as_ref().is_some_and(|f| f.busy());
+            let label = if busy { format!("linked ({} running)", link::FILE) } else { "linked for an AI".to_string() };
+            if ui
+                .checkbox(&mut linked, label)
+                .on_hover_text(format!(
+                    "an AI that cannot run the program (in a container that shares only this folder, say) runs it through {} in the song's folder: it adds a command, the window runs it and adds the answer",
+                    link::FILE
+                ))
+                .changed()
+            {
+                self.set_link(linked);
+            }
             ui.separator();
             ui.label(&self.output_note);
             if !self.mistakes.is_empty() {
@@ -289,6 +327,16 @@ impl eframe::App for App {
             let now = player::signature(&self.options.folder);
             if now != self.signature {
                 self.reload();
+            }
+            if let Some(f) = &mut self.link {
+                match f.step() {
+                    Ok(Some(said)) => self.status = said,
+                    Ok(None) => {}
+                    Err(e) => {
+                        self.status = e;
+                        self.link = None;
+                    }
+                }
             }
         }
         if let Some(p) = &self.player {

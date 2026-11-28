@@ -22,6 +22,7 @@ const USAGE: &str = "opendaw: a minimal, AI-friendly DAW
   opendaw open FOLDER       the window: the project's files drawn, live, and played
                             (--play to start at once; --screenshot FILE.png draws it to a file;
                             --code or --view: every panel on its file as code, or drawn;
+                            --link: an AI runs the program through opendaw.md in the song;
                             --theme dark|light)
   opendaw new FOLDER        a starter project
   opendaw check FOLDER      what is wrong in it, if anything
@@ -409,6 +410,7 @@ fn main() -> ExitCode {
                     "--node" => w.node = value(),
                     "--null" => w.null = true,
                     "--play" => w.play = true,
+                    "--link" => w.link = true,
                     "--code" => w.mode = Some(opendaw::window::Mode::Code),
                     "--view" => w.mode = Some(opendaw::window::Mode::View),
                     "--theme" => match value().as_deref() {

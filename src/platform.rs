@@ -26,6 +26,20 @@ pub fn has_display() -> bool {
     std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some()
 }
 
+/// A command that runs without a window of its own: on Windows, a program started from the window
+/// would otherwise flash a console window up.
+pub fn quiet(command: std::process::Command) -> std::process::Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut command = command;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        command
+    }
+    #[cfg(not(windows))]
+    command
+}
+
 /// Opens a folder in the system's file manager.
 pub fn show_folder(path: &Path) -> Result<(), String> {
     let program = if cfg!(windows) {

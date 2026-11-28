@@ -126,6 +126,8 @@ pub struct Options {
     pub theme: Option<egui::Theme>,
     /// Every panel on its file as code, or drawn; each its own way when not given.
     pub mode: Option<Mode>,
+    /// Link the song at once: an AI runs the program through its `opendaw.md`.
+    pub link: bool,
 }
 
 pub fn open(options: Options) -> Result<(), String> {

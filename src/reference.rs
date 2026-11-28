@@ -39,11 +39,13 @@ fn whereabouts(program: &Path, song: Option<&Path>, songs: &Path) -> String {
 
 `opendaw`, wherever this reference says it, is this program: `{program}`. It is installed nowhere, so run it by that path: `{run} help`{powershell}.
 
-{the_song}
+{the_song} If these paths do not exist where you are (a container, another machine), the song is the folder you were given.
 
 - **If you can run commands**, work in the song's folder: write its files, then `{run} check {check}` says what is wrong, if anything, and `{run} help` lists every command (to render the song, to measure it, to hear which notes come out). The person may have the window open on the song: it plays each file as soon as it is saved.
+- **If you can write files but not run the program** (in a container that shares only the song's folder, say), run it through the window: when the person ticks "linked for an AI", the song's folder has a file `{link}`, and it says how.
 - **If you cannot** (in a chat), answer with each file you write or change, whole, under its path in the song (`nodes/pad.node`, `score/verse.pat`), for the person to save in the song's folder.
 "#,
+        link = crate::link::FILE,
         program = program.display()
     )
 }
