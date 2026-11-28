@@ -11,6 +11,7 @@ use super::graph::Graph;
 use super::layout::{song_blocks, Block};
 use super::song::Song as SongView;
 use super::sounds::Sounds;
+use super::start::StartPage;
 use super::{Ask, Cx, Options, View};
 use crate::engine::Song;
 use crate::player::{self, Event, Output, OutputKind, Player, Range, SoundPlayer};
@@ -40,6 +41,7 @@ pub struct App {
     frames: u64,
     shot: Arc<Mutex<Option<Result<(), String>>>>,
     shot_asked: bool,
+    start: StartPage,
 }
 
 impl App {
@@ -83,19 +85,85 @@ impl App {
             frames: 0,
             shot: Arc::new(Mutex::new(None)),
             shot_asked: false,
+            start: StartPage::new(),
             options,
         };
-        app.reload();
-        app.from = app.options.from;
-        if app.options.play {
-            app.play(app.options.from);
+        if app.has_song() {
+            app.reload();
+            app.from = app.options.from;
+            if app.options.play {
+                app.play(app.options.from);
+            }
         }
         app
+    }
+
+    /// No song yet: the start page.
+    fn has_song(&self) -> bool {
+        !self.options.folder.as_os_str().is_empty()
+    }
+
+    /// Another song: what was playing stops, everything picked is let go.
+    fn open_song(&mut self, ctx: &egui::Context, folder: PathBuf) {
+        self.player = None;
+        self.preview = None;
+        self.sounds = Sounds::new(&folder);
+        self.options.folder = folder;
+        self.project = None;
+        self.mistakes.clear();
+        self.blocks.clear();
+        self.node = None;
+        self.pattern = SONG.to_string();
+        self.from = 0.0;
+        self.status.clear();
+        self.reload();
+        let name = self.options.folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("openDAW: {name}")));
+    }
+
+    fn close_song(&mut self, ctx: &egui::Context) {
+        self.player = None;
+        self.preview = None;
+        self.options.folder = PathBuf::new();
+        self.project = None;
+        self.mistakes.clear();
+        self.status.clear();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title("openDAW".into()));
+    }
+
+    /// After each frame: the screenshot asked for, and when to draw again.
+    fn after_frame(&mut self, ui: &mut egui::Ui) {
+        self.frames += 1;
+        if let Some(path) = self.options.screenshot.clone() {
+            if self.frames >= 6 && !self.shot_asked {
+                self.shot_asked = true;
+                let done = self.shot.clone();
+                ui.ctx().request_screenshot(move |image| {
+                    *done.lock().unwrap() = Some(save_png(&path, &image));
+                });
+            }
+            let finished = self.shot.lock().unwrap().take();
+            if let Some(result) = finished {
+                if let Err(e) = result {
+                    eprintln!("{e}");
+                }
+                SHOT_TAKEN.store(true, Ordering::Relaxed);
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            ui.ctx().request_repaint();
+        } else if self.player.is_some() || self.preview.as_ref().is_some_and(|p| p.is_playing()) {
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
+        } else {
+            ui.ctx().request_repaint_after(Duration::from_millis(300));
+        }
     }
 
     /// The files again: a project that reads well replaces the one shown; a mistake is said,
     /// and the last good project stays.
     fn reload(&mut self) {
+        if !self.has_song() {
+            return;
+        }
         self.signature = player::signature(&self.options.folder);
         match project::load(&self.options.folder) {
             Ok(p) => {
@@ -147,8 +215,13 @@ impl App {
         }
     }
 
-    fn bar(&mut self, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
+    fn bar(&mut self, ui: &mut egui::Ui, asks: &mut Vec<Ask>) -> bool {
+        let mut back = false;
         ui.horizontal(|ui| {
+            if ui.button("Songs").on_hover_text("back to your songs").clicked() {
+                back = true;
+            }
+            ui.separator();
             let playing = self.player.as_ref().is_some_and(|p| p.is_playing());
             if ui.button(if playing { "Stop" } else { "Play" }).on_hover_text("Space").clicked() {
                 asks.push(if playing { Ask::Stop } else { Ask::Play { from: self.from } });
@@ -161,6 +234,15 @@ impl App {
             ui.separator();
             let name = self.options.folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             ui.label(name).on_hover_text(self.options.folder.display().to_string());
+            if ui.small_button("Show the folder").on_hover_text("where the song's files are: where your AI writes").clicked() {
+                if let Err(e) = crate::platform::show_folder(&self.options.folder) {
+                    self.status = e;
+                }
+            }
+            if ui.small_button("Copy the reference").on_hover_text("how the files are written: paste it to your AI").clicked() {
+                ui.ctx().copy_text(crate::reference::reference());
+                self.status = "the reference is copied: paste it to your AI".into();
+            }
             ui.separator();
             ui.weak(&self.output_note);
             if !self.mistakes.is_empty() {
@@ -175,11 +257,20 @@ impl App {
                 ui.weak(&self.status);
             }
         });
+        back
     }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if !self.has_song() {
+            if let Some(folder) = self.start.show(ui) {
+                let ctx = ui.ctx().clone();
+                self.open_song(&ctx, folder);
+            }
+            self.after_frame(ui);
+            return;
+        }
         // The files are the project: look at them a few times a second.
         if self.last_look.elapsed() >= Duration::from_millis(300) {
             self.last_look = Instant::now();
@@ -208,7 +299,7 @@ impl eframe::App for App {
             asks.push(if self.player.is_some() { Ask::Stop } else { Ask::Play { from: self.from } });
         }
         let playhead = self.player.as_ref().map(|p| p.beat());
-        egui::Panel::top("bar").show(ui, |ui| self.bar(ui, &mut asks));
+        let back = egui::Panel::top("bar").show(ui, |ui| self.bar(ui, &mut asks)).inner;
         let project = self.project.clone();
         let mut cx = Cx {
             project: project.as_deref(),
@@ -247,30 +338,11 @@ impl eframe::App for App {
                 Ask::Preview(path) => self.preview(path),
             }
         }
-        // Drawing the window to a file, for checking the views (and for an AI to look at them).
-        self.frames += 1;
-        if let Some(path) = self.options.screenshot.clone() {
-            if self.frames >= 6 && !self.shot_asked {
-                self.shot_asked = true;
-                let done = self.shot.clone();
-                ui.ctx().request_screenshot(move |image| {
-                    *done.lock().unwrap() = Some(save_png(&path, &image));
-                });
-            }
-            let finished = self.shot.lock().unwrap().take();
-            if let Some(result) = finished {
-                if let Err(e) = result {
-                    eprintln!("{e}");
-                }
-                SHOT_TAKEN.store(true, Ordering::Relaxed);
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-            ui.ctx().request_repaint();
-        } else if self.player.is_some() || self.preview.as_ref().is_some_and(|p| p.is_playing()) {
-            ui.ctx().request_repaint_after(Duration::from_millis(16));
-        } else {
-            ui.ctx().request_repaint_after(Duration::from_millis(300));
+        if back {
+            let ctx = ui.ctx().clone();
+            self.close_song(&ctx);
         }
+        self.after_frame(ui);
     }
 }
 

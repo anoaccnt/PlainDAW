@@ -113,20 +113,26 @@ A song is a folder of plain files: instruments that make sound (nodes/*.node, wr
 and commands that say what happens when (score/*.pat). You write them, or an AI does; openDAW
 checks, plays, renders and measures them.
 
-Start:
-  $1 new song                     a starter song, with every kind of file
-  $1 play song --watch            hear it; it plays the new version whenever a file changes
-  $1 open song                    the window: the files drawn (editing in it comes later)
+Start: double-click the program (on Linux, if your file manager does not run it, run $1 in a
+terminal in this folder). The window opens on your songs: "New song" makes one, a short starter
+song, and opens it. Play plays it; the window plays every change made to its files.
+
+Your songs are in the "songs" folder next to the program. The program writes nothing anywhere
+else on your system: move this folder, and your songs go with it.
+
+From a terminal:
+  $1 new songs/my-song            a starter song
+  $1 play songs/my-song --watch   hear it; it plays the new version whenever a file changes
   $1 help                         every command
 
 With an AI:
-  $1 reference > reference.md     how the files are written, for a person or an AI
-  Give the AI that text and ask it for a song or a sound. An AI that can run commands (Claude
-  Code and the like) can work in the folder itself: it writes the files, "check" says what is
-  wrong, "measure song --notes" and "compare" let it hear what it made, and "play song --watch"
-  plays every change for you while it works.
+  In the window, "Copy the reference" puts how the files are written on the clipboard: paste it
+  to your AI, ask it for a song or a sound, and put the files it writes in the song's folder
+  ("Show the folder" opens it). The window plays every change and says what is wrong, if
+  anything is. An AI that can run commands (Claude Code and the like) can work in the folder
+  itself: tell it to run "$1 help". It writes the files, "check" says what is wrong,
+  "measure --notes" and "compare" let it hear what it made.
 
-The program is one file and writes only where it is told (a project's folder, a render).
 THIRD-PARTY-LICENSES.txt: the libraries built into it, with their licences. openDAW's own licence
 is not decided yet.
 EOF

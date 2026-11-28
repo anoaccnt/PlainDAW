@@ -10,6 +10,7 @@ pub mod lang;
 pub mod listen;
 pub mod measure;
 pub mod node;
+pub mod platform;
 pub mod player;
 pub mod project;
 pub mod reference;

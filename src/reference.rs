@@ -183,6 +183,8 @@ Examples:
   plays through the sound card. `--watch` plays the new version whenever a file changes, from the
   beat it was at; while the files have a mistake, it says so and the last good version goes on.
   `--null` plays nowhere (for a machine without a sound card). `opendaw devices` lists the outputs.
+- `opendaw` alone (or a double-click on the program): the window, on its start page: the songs in
+  the `songs` folder next to the program, a new one, any other folder.
 - `opendaw open FOLDER [--play] [--from BEAT] [--pattern NAME] [--node NAME]`: the window, the
   files drawn and played, again whenever one changes. `--screenshot FILE.png` draws the window to
   a file and closes: a way to look at the views without a screen.

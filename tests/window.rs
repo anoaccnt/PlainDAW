@@ -82,3 +82,20 @@ fn odd_projects() {
         ],
     ));
 }
+
+#[test]
+fn the_start_page() {
+    // (it only reads: nothing is clicked, so nothing is made)
+    let ctx = egui::Context::default();
+    let mut page = opendaw::window::start::StartPage::new();
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 800.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            assert!(page.show(ui).is_none());
+        });
+        out.textures_delta.clear();
+    }
+}

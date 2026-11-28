@@ -11,6 +11,7 @@ mod graph;
 pub mod layout;
 mod song;
 mod sounds;
+pub mod start;
 
 use std::path::PathBuf;
 
@@ -73,7 +74,10 @@ pub struct Options {
 
 pub fn open(options: Options) -> Result<(), String> {
     let (w, h) = options.size.unwrap_or((1400.0, 860.0));
-    let title = format!("openDAW: {}", options.folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+    let title = match options.folder.file_name() {
+        Some(n) => format!("openDAW: {}", n.to_string_lossy()),
+        None => "openDAW".to_string(),
+    };
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([w, h]).with_title(title),
         ..Default::default()

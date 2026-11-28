@@ -17,9 +17,16 @@ opendaw measure song --notes        the notes heard; --over 4: a row for every 4
 opendaw compare before.wav song     where an edit changed the sound, by beat
 opendaw play song --watch   through the sound card; a changed file takes over where it is
 opendaw tool …              normalize, reverse or cut a take; quantize a pattern
-opendaw open song           the window
+opendaw                     the window, on its start page (also a double-click)
+opendaw open song           the window, on a song
 opendaw reference           how the files are written, for a person or an AI
 ```
+
+The window opens on a start page when no song is given: the songs in the `songs` folder next to
+the program, "New song" (a starter song, opened at once), any other folder, and "Copy the
+reference" for an AI in a chat. The program writes nothing anywhere else on the system: its
+folder carries the songs with it. Inside a song, "Songs" goes back, "Show the folder" opens the
+song's folder in the file manager, "Copy the reference" is there too.
 
 The window, as the vision draws it:
 
@@ -129,7 +136,8 @@ The verbs are `note`, `play` (a voice of a node, or another pattern, repeated or
 | `src/measure.rs` | peak, level, sound length, pitch (YIN, by FFT), brightness (spectral centroid) |
 | `src/listen.rs` | over time: stretches of beats, the notes heard, where two versions differ |
 | `src/tools.rs` | normalize, reverse, cut; quantize a pattern's text |
-| `src/window/` | the window: `app.rs` (reading the files again, playing, previews, the screenshot), `layout.rs` (what the views draw), and a file per view: `sounds.rs`, `graph.rs`, `commands.rs`, `song.rs` |
+| `src/window/` | the window: `app.rs` (reading the files again, playing, previews, the screenshot), `start.rs` (the start page), `layout.rs` (what the views draw), and a file per view: `sounds.rs`, `graph.rs`, `commands.rs`, `song.rs` |
+| `src/platform.rs` | what differs between systems: the program's folder, showing a folder, a display, the console a double-click brings on Windows |
 | `src/reference.rs`, `src/starter.rs` | the reference text; the starter project |
 | `src/main.rs` | the command line |
 

@@ -28,3 +28,6 @@ opt-level = 1 # (renders sound in tests: unoptimized code is far too slow)
 
 [dev-dependencies]
 egui = "0.37.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console"] }

@@ -163,3 +163,17 @@ process {
 pub fn file(path: &str) -> &'static str {
     FILES.iter().find(|f| f.0 == path).map(|f| f.1).unwrap_or_default()
 }
+
+/// Writes the starter project into `folder`, which must be new or empty.
+pub fn write(folder: &std::path::Path) -> Result<(), String> {
+    if folder.exists() && std::fs::read_dir(folder).map(|mut d| d.next().is_some()).unwrap_or(true) {
+        return Err(format!("{} is not empty: a new project goes into a new folder", folder.display()));
+    }
+    for (path, text) in FILES {
+        let full = folder.join(path);
+        std::fs::create_dir_all(full.parent().unwrap())
+            .and_then(|_| std::fs::write(&full, text))
+            .map_err(|e| format!("{} could not be written: {e}", full.display()))?;
+    }
+    Ok(())
+}

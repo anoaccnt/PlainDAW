@@ -17,6 +17,8 @@ use opendaw::{project, reference, starter, wav};
 
 const USAGE: &str = "opendaw: a minimal, AI-friendly DAW
 
+  opendaw                   (or a double-click) the window: your songs, a new one, any folder
+
   opendaw open FOLDER       the window: the project's files drawn, live, and played
                             (--play to start at once; --screenshot FILE.png draws it to a file)
   opendaw new FOLDER        a starter project
@@ -195,8 +197,21 @@ fn request(o: &Options) -> Request {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(command) = args.first() else {
-        print!("{USAGE}");
-        return ExitCode::from(2);
+        // Started with nothing to do (a double-click): the window, on its start page. Without a
+        // desktop to show it on, what the program can do.
+        if !opendaw::platform::has_display() {
+            print!("{USAGE}");
+            return ExitCode::from(2);
+        }
+        opendaw::platform::let_go_of_own_console();
+        return match opendaw::window::open(opendaw::window::Options::default()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("the window could not open: {e}");
+                print!("{USAGE}");
+                ExitCode::from(1)
+            }
+        };
     };
     let rest = &args[1..];
     let usage = |e: String| {
@@ -215,18 +230,13 @@ fn main() -> ExitCode {
         "new" => {
             let Some(folder) = rest.first() else { return usage("opendaw new FOLDER: where should the project go?".into()) };
             let folder = Path::new(folder);
-            if folder.exists() && std::fs::read_dir(folder).map(|mut d| d.next().is_some()).unwrap_or(true) {
-                return usage(format!("{} is not empty: a new project goes into a new folder", folder.display()));
-            }
-            for (path, text) in starter::FILES {
-                let full = folder.join(path);
-                if let Err(e) = std::fs::create_dir_all(full.parent().unwrap()).and_then(|_| std::fs::write(&full, text)) {
-                    eprintln!("{} could not be written: {e}", full.display());
-                    return ExitCode::from(1);
+            match starter::write(folder) {
+                Ok(()) => {
+                    println!("a new project in {}: try `opendaw render {}`", folder.display(), folder.display());
+                    ExitCode::SUCCESS
                 }
+                Err(e) => usage(e),
             }
-            println!("a new project in {}: try `opendaw render {}`", folder.display(), folder.display());
-            ExitCode::SUCCESS
         }
         "check" => {
             let o = match options(rest) {
@@ -408,10 +418,7 @@ fn main() -> ExitCode {
                 }
                 i += 1;
             }
-            if w.folder.as_os_str().is_empty() {
-                return usage("opendaw open FOLDER: which project?".into());
-            }
-            if !w.folder.is_dir() {
+            if !w.folder.as_os_str().is_empty() && !w.folder.is_dir() {
                 return usage(format!("{} is not a project folder", w.folder.display()));
             }
             match opendaw::window::open(w) {
