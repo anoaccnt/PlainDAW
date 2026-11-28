@@ -164,6 +164,9 @@ a line, and up to two blocks of code:
 - `out audio`: it makes sound. Every node has it.
 - `knob NAME MIN .. MAX = START [unit]`: a value that commands set or ramp, and the code reads.
   The unit is only a word for people (hz, s, db).
+- `expression NAME MIN .. MAX = START [unit]`: a value of each note's own (pressure, timbre, …),
+  START at every note's start; commands to one note set or ramp it (see Patterns), and a voice
+  reads it.
 - `voices N`: how many notes it plays at once (1 to 64, 8 if not said). When all are busy, a new
   note takes the one that has sounded longest.
 - `take NAME "path/in/the/project.wav"`: recorded sound the code can read.
@@ -284,6 +287,20 @@ pattern `song`, played from beat 0.
   left out and notes are shortened to it.
 - `TIME clock tempo BPM`: the tempo from that beat on (120 until the first). Tempo commands count
   wherever they are, in any pattern.
+
+Commands to one sounding note: name it with `as NAME` at the end of its line, then send it
+commands, in the same pattern, at its time or after (each time the pattern plays, its own notes):
+
+- `TIME NAME bend SEMITONES [over BEATS] [linear|smooth]`: its pitch moved that far from its own
+  (`bend 0` takes it back), at once or over BEATS. The voice's `pitch` and `freq` follow.
+- `TIME NAME set VALUE V`, `TIME NAME ramp VALUE [FROM] -> TO over BEATS [shape]`: one of its node's
+  `expression`s, for this note only.
+
+```
+0 lead note C4 len 4 as a
+1 a bend 2 over 0.5 smooth
+2 a ramp press -> 1 over 2
+```
 
 Every time is in beats; the tempo turns beats into seconds. Instruments see only seconds.
 

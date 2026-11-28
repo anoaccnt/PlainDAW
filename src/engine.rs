@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::error::{did_you_mean, Diag};
-use crate::lang::compile::{knob_base, side_base, slot, Instr, Kind};
+use crate::lang::compile::{expr_base, knob_base, side_base, slot, Instr, Kind};
 use crate::lang::vm::{self, Ctx};
 use crate::node::NodeDef;
 use crate::project::{Project, OUT};
@@ -73,10 +73,75 @@ impl Rendered {
     }
 }
 
+/// A note's own values: its bend in semitones, then the node's `expression`s; with their ramps.
+#[derive(Clone)]
+struct NoteValues {
+    values: Vec<f64>,
+    ramps: Vec<Option<Ramp>>,
+}
+
+impl NoteValues {
+    fn new(starts: &[f64]) -> Self {
+        NoteValues { values: starts.to_vec(), ramps: vec![None; starts.len()] }
+    }
+
+    /// A command to the note, at `frame`: at once when `frames` is 0, else a ramp from `from` (or
+    /// from where the value is).
+    fn command(&mut self, index: usize, from: Option<f64>, to: f64, frames: u64, shape: Shape, frame: u64) {
+        if frames == 0 {
+            self.values[index] = to;
+            self.ramps[index] = None;
+        } else {
+            let from = from.unwrap_or(match self.ramps[index] {
+                Some(r) => r.at(frame).0,
+                None => self.values[index],
+            });
+            self.ramps[index] = Some(Ramp { from, to, start: frame, frames, shape });
+        }
+    }
+
+    /// The ramps moved on to `frame`: whether any value moved.
+    fn advance(&mut self, frame: u64) -> bool {
+        let mut moved = false;
+        for (value, ramp) in self.values.iter_mut().zip(self.ramps.iter_mut()) {
+            if let Some(r) = *ramp {
+                let (v, done) = r.at(frame);
+                *value = v;
+                if done {
+                    *ramp = None;
+                }
+                moved = true;
+            }
+        }
+        moved
+    }
+
+    /// Into a voice's registers: its pitch and frequency (the note's own, bent), its expressions.
+    fn write(&self, regs: &mut [f64], pitch: f64, knobs: usize) {
+        let p = pitch + self.values[0];
+        regs[slot::PITCH as usize] = p;
+        regs[slot::FREQ as usize] = 440.0 * ((p - 69.0) / 12.0).exp2();
+        let base = expr_base(knobs) as usize;
+        regs[base..base + self.values.len() - 1].copy_from_slice(&self.values[1..]);
+    }
+}
+
+/// A note a jump landed in the middle of, to start at the next sample.
+struct Chased {
+    id: u64,
+    pitch: f64,
+    vel: f64,
+    from: f64,
+    values: NoteValues,
+}
+
 struct Voice {
     ctx: Ctx,
     active: bool,
     note: u64,
+    /// Its note's own pitch, and its own values.
+    pitch: f64,
+    values: NoteValues,
     /// When it started, on the song's own clock (which goes on through jumps).
     started: u64,
     /// When its note began: when it started, or when a note took it over (`legato`).
@@ -120,7 +185,9 @@ struct NodeRun {
     serial: u64,
     invalid_from: Option<u64>,
     /// Notes to start at the next sample: those a jump landed in the middle of.
-    chased: Vec<(u64, f64, f64, f64)>,
+    chased: Vec<Chased>,
+    /// What a note's own values start at: no bend, then the `expression`s' starting values.
+    value_starts: Vec<f64>,
 }
 
 fn name_seed(name: &str) -> u64 {
@@ -160,6 +227,8 @@ impl NodeRun {
                     ctx: Ctx::new(v, rate, 1),
                     active: false,
                     note: 0,
+                    pitch: 0.0,
+                    values: NoteValues::new(&[0.0]),
                     started: 0,
                     since: 0,
                     released: None,
@@ -184,6 +253,7 @@ impl NodeRun {
             serial: 0,
             invalid_from: None,
             chased: Vec::new(),
+            value_starts: std::iter::once(0.0).chain(def.exprs.iter().map(|e| e.default)).collect(),
             def,
         };
         let def = node.def.clone();
@@ -230,18 +300,27 @@ impl NodeRun {
                 }
                 Action::NoteOn { id, pitch, vel, from } => {
                     let into = (frame - at) as f64 / rate;
-                    self.chased.push((id, pitch, vel, from + into));
+                    let values = NoteValues::new(&self.value_starts);
+                    self.chased.push(Chased { id, pitch, vel, from: from + into, values });
                     self.last_pitch = Some(pitch);
                 }
-                Action::NoteOff { id } => self.chased.retain(|c| c.0 != id),
+                Action::NoteOff { id } => self.chased.retain(|c| c.id != id),
+                Action::NoteValue { id, index, from, to, frames, shape } => {
+                    if let Some(c) = self.chased.iter_mut().find(|c| c.id == id) {
+                        c.values.command(index, from, to, frames, shape, at);
+                    }
+                }
             }
             next += 1;
         }
         // (a note that ends right where it lands is over, not to be started again)
         for a in self.actions[next..].iter().take_while(|a| a.frame == frame) {
             if let Action::NoteOff { id } = a.action {
-                self.chased.retain(|c| c.0 != id);
+                self.chased.retain(|c| c.id != id);
             }
+        }
+        for c in &mut self.chased {
+            c.values.advance(frame);
         }
         for k in 0..self.knobs.len() {
             if let Some(r) = self.ramps[k] {
@@ -258,19 +337,23 @@ impl NodeRun {
         }
     }
 
-    fn note_on(&mut self, now: u64, id: u64, pitch: f64, vel: f64, from: f64, rate: f64) {
+    /// A note starts (or, with `legato`, takes the held one's voice over): the voice it went to.
+    fn note_on(&mut self, now: u64, id: u64, pitch: f64, vel: f64, from: f64, rate: f64) -> Option<usize> {
         let def = self.def.clone();
-        let Some(prog) = &def.voice else { return };
+        let prog = def.voice.as_ref()?;
+        let knobs = self.knobs.len();
         let prev = self.last_pitch.unwrap_or(pitch);
         self.last_pitch = Some(pitch);
         // Legato: a note that comes while one is held (or just as it ends) takes its voice over, its
         // state going on.
         if def.legato {
-            if let Some(voice) = self.voices.iter_mut().find(|v| v.active && (v.gate || v.released == Some(now))) {
+            if let Some(i) = self.voices.iter().position(|v| v.active && (v.gate || v.released == Some(now))) {
+                let voice = &mut self.voices[i];
+                voice.pitch = pitch;
+                voice.values = NoteValues::new(&self.value_starts);
                 let r = &mut voice.ctx.regs;
                 r[slot::PREV as usize] = r[slot::PITCH as usize];
-                r[slot::PITCH as usize] = pitch;
-                r[slot::FREQ as usize] = 440.0 * ((pitch - 69.0) / 12.0).exp2();
+                voice.values.write(r, pitch, knobs);
                 r[slot::VEL as usize] = vel;
                 r[slot::LEGATO as usize] = 1.0;
                 r[slot::SINCE as usize] = 0.0;
@@ -279,7 +362,7 @@ impl NodeRun {
                 voice.gate = true;
                 voice.released = None;
                 voice.quiet = 0;
-                return;
+                return Some(i);
             }
         }
         // A free voice, else the one that has sounded longest.
@@ -292,9 +375,10 @@ impl NodeRun {
         let base = knob_base(Kind::Voice) as usize;
         let voice = &mut self.voices[i];
         voice.ctx.restart(prog, rate, seed);
+        voice.pitch = pitch;
+        voice.values = NoteValues::new(&self.value_starts);
         let r = &mut voice.ctx.regs;
-        r[slot::PITCH as usize] = pitch;
-        r[slot::FREQ as usize] = 440.0 * ((pitch - 69.0) / 12.0).exp2();
+        voice.values.write(r, pitch, knobs);
         r[slot::VEL as usize] = vel;
         r[slot::GATE as usize] = 1.0;
         r[slot::AGE as usize] = 0.0;
@@ -311,17 +395,33 @@ impl NodeRun {
         voice.released = None;
         voice.gate = true;
         voice.quiet = 0;
+        Some(i)
     }
 
     fn apply(&mut self, frame: u64, now: u64, rate: f64) {
         if !self.chased.is_empty() {
-            for (id, pitch, vel, from) in std::mem::take(&mut self.chased) {
-                self.note_on(now, id, pitch, vel, from, rate);
+            let knobs = self.knobs.len();
+            for c in std::mem::take(&mut self.chased) {
+                if let Some(i) = self.note_on(now, c.id, c.pitch, c.vel, c.from, rate) {
+                    let v = &mut self.voices[i];
+                    v.values = c.values;
+                    v.values.write(&mut v.ctx.regs, v.pitch, knobs);
+                }
             }
         }
         while self.next < self.actions.len() && self.actions[self.next].frame <= frame {
             match self.actions[self.next].action {
-                Action::NoteOn { id, pitch, vel, from } => self.note_on(now, id, pitch, vel, from, rate),
+                Action::NoteOn { id, pitch, vel, from } => {
+                    self.note_on(now, id, pitch, vel, from, rate);
+                }
+                Action::NoteValue { id, index, from, to, frames, shape } => {
+                    let knobs = self.knobs.len();
+                    if let Some(v) = self.voices.iter_mut().find(|v| v.active && v.note == id) {
+                        v.values.command(index, from, to, frames, shape, frame);
+                        v.values.advance(frame);
+                        v.values.write(&mut v.ctx.regs, v.pitch, knobs);
+                    }
+                }
                 Action::NoteOff { id } => {
                     if let Some(v) = self.voices.iter_mut().find(|v| v.active && v.note == id) {
                         v.gate = false;
@@ -359,7 +459,11 @@ impl NodeRun {
         let mut voices = [0.0f64; 2];
         if let Some(prog) = &def.voice {
             let base = knob_base(Kind::Voice) as usize;
+            let knobs = self.knobs.len();
             for v in self.voices.iter_mut().filter(|v| v.active) {
+                if v.values.advance(frame) {
+                    v.values.write(&mut v.ctx.regs, v.pitch, knobs);
+                }
                 let r = &mut v.ctx.regs;
                 r[slot::GATE as usize] = if v.gate { 1.0 } else { 0.0 };
                 r[slot::AGE as usize] = (now - v.started) as f64 / rate;

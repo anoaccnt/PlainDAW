@@ -3,7 +3,7 @@
 //! Commands are in beats. The clock's `tempo` commands, wherever they are, make the tempo map that
 //! turns beats into seconds; instruments only ever see seconds and samples.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::error::{did_you_mean, Diag};
 use crate::project::{Project, CLOCK, SONG};
@@ -55,19 +55,47 @@ impl TempoMap {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    NoteOn { id: u64, pitch: f64, vel: f64, from: f64 },
-    NoteOff { id: u64 },
-    Set { knob: usize, value: f64 },
-    Ramp { knob: usize, from: Option<f64>, to: f64, frames: u64, shape: Shape },
+    NoteOn {
+        id: u64,
+        pitch: f64,
+        vel: f64,
+        from: f64,
+    },
+    NoteOff {
+        id: u64,
+    },
+    Set {
+        knob: usize,
+        value: f64,
+    },
+    Ramp {
+        knob: usize,
+        from: Option<f64>,
+        to: f64,
+        frames: u64,
+        shape: Shape,
+    },
+    /// One sounding note's own value (`index` 0 its bend in semitones, 1 on the node's
+    /// `expression`s): to `to`, at once when `frames` is 0, else from `from` (or where it is).
+    NoteValue {
+        id: u64,
+        index: usize,
+        from: Option<f64>,
+        to: f64,
+        frames: u64,
+        shape: Shape,
+    },
 }
 
 impl Action {
-    /// At the same sample: notes end, then knobs change, then notes start (and see the new knobs).
+    /// At the same sample: notes end, then knobs change, then notes start (and see the new knobs),
+    /// then commands to one note (to a note started then too).
     fn rank(&self) -> u8 {
         match self {
             Action::NoteOff { .. } => 0,
             Action::Set { .. } | Action::Ramp { .. } => 1,
             Action::NoteOn { .. } => 2,
+            Action::NoteValue { .. } => 3,
         }
     }
 }
@@ -104,12 +132,25 @@ struct Abs {
     seq: u64,
     target: String,
     verb: Verb,
+    /// Which time a pattern was played: a note's name (`as`) means a note of the same one.
+    instance: u64,
+    label: Option<String>,
 }
 
-fn expand(project: &Project, name: &str, offset: f64, cut: Option<f64>, out: &mut Vec<Abs>, depth: usize) -> Result<(), Diag> {
+fn expand(
+    project: &Project,
+    name: &str,
+    offset: f64,
+    cut: Option<f64>,
+    out: &mut Vec<Abs>,
+    instances: &mut u64,
+    depth: usize,
+) -> Result<(), Diag> {
     if depth > 64 {
         return Err(Diag::new(format!("patterns are nested more than 64 deep, at `{name}`")));
     }
+    let instance = *instances;
+    *instances += 1;
     let p = &project.patterns[name];
     for ev in &p.events {
         if cut.is_some_and(|c| ev.time >= c) {
@@ -117,7 +158,7 @@ fn expand(project: &Project, name: &str, offset: f64, cut: Option<f64>, out: &mu
         }
         let mut push = |beat: f64, verb: Verb| {
             let seq = out.len() as u64;
-            out.push(Abs { beat, seq, target: ev.target.clone(), verb });
+            out.push(Abs { beat, seq, target: ev.target.clone(), verb, instance, label: ev.label.as_ref().map(|l| l.0.clone()) });
         };
         match &ev.verb {
             Verb::Play { len, times, .. } if project.patterns.contains_key(&ev.target) => {
@@ -134,7 +175,7 @@ fn expand(project: &Project, name: &str, offset: f64, cut: Option<f64>, out: &mu
                     if let Some(c) = cut {
                         inner = Some(inner.map_or(c - start, |i| i.min(c - start)));
                     }
-                    expand(project, &ev.target, offset + start, inner, out, depth + 1)?;
+                    expand(project, &ev.target, offset + start, inner, out, instances, depth + 1)?;
                 }
             }
             Verb::Play { from, len, vel, times } => {
@@ -173,7 +214,7 @@ pub fn build(project: &Project, start: &Start, rate: f64) -> Result<Timeline, Di
                 };
                 return Err(Diag::new(what));
             }
-            expand(project, name, 0.0, None, &mut abs, 0)?;
+            expand(project, name, 0.0, None, &mut abs, &mut 0, 0)?;
             project.pattern_length(name, &mut Vec::new())?
         }
         Start::Note { node, pitch, vel, len } => {
@@ -182,7 +223,14 @@ pub fn build(project: &Project, start: &Start, rate: f64) -> Result<Timeline, Di
                 Some(n) if !n.plays_notes() => return Err(Diag::new(format!("`{node}` plays no notes: it has no `voice`"))),
                 _ => {}
             }
-            abs.push(Abs { beat: 0.0, seq: 0, target: node.clone(), verb: Verb::Note { pitch: *pitch, vel: *vel, len: *len } });
+            abs.push(Abs {
+                beat: 0.0,
+                seq: 0,
+                target: node.clone(),
+                verb: Verb::Note { pitch: *pitch, vel: *vel, len: *len },
+                instance: 0,
+                label: None,
+            });
             *len
         }
     };
@@ -192,17 +240,53 @@ pub fn build(project: &Project, start: &Start, rate: f64) -> Result<Timeline, Di
     let tempo = TempoMap::new(&changes);
     let frame = |beat: f64| (tempo.seconds(beat) * rate).round() as u64;
     let mut actions: BTreeMap<String, Vec<(u64, u64, Action)>> = BTreeMap::new();
+    // Every note its id first, so that a command to a named note finds it on any line.
+    let mut ids: Vec<u64> = vec![0; abs.len()];
+    let mut named: HashMap<(u64, &str), (u64, &str)> = HashMap::new();
     let mut next_id = 0u64;
-    for a in &abs {
+    for (k, a) in abs.iter().enumerate() {
+        if matches!(a.verb, Verb::Note { .. } | Verb::Play { .. }) && project.nodes.contains_key(&a.target) {
+            ids[k] = next_id;
+            if let Some(label) = &a.label {
+                named.insert((a.instance, label.as_str()), (next_id, a.target.as_str()));
+            }
+            next_id += 1;
+        }
+    }
+    for (k, a) in abs.iter().enumerate() {
         if a.target == CLOCK {
+            continue;
+        }
+        let at = frame(a.beat);
+        // A command to a named note: one of that note's own values.
+        if let Some(&(id, node)) = named.get(&(a.instance, a.target.as_str())) {
+            let n = &project.nodes[node];
+            let list = actions.entry(node.to_string()).or_default();
+            let frames_over = |over: f64| (frame(a.beat + over).saturating_sub(at)).max(1);
+            let action = match &a.verb {
+                Verb::Bend { to, over, shape } => {
+                    Action::NoteValue { id, index: 0, from: None, to: *to, frames: over.map_or(0, frames_over), shape: *shape }
+                }
+                Verb::Set { knob, value } => {
+                    Action::NoteValue { id, index: 1 + n.expr(knob).unwrap(), from: None, to: *value, frames: 0, shape: Shape::Linear }
+                }
+                Verb::Ramp { knob, from, to, over, shape } => Action::NoteValue {
+                    id,
+                    index: 1 + n.expr(knob).unwrap(),
+                    from: *from,
+                    to: *to,
+                    frames: frames_over(*over),
+                    shape: *shape,
+                },
+                _ => continue,
+            };
+            list.push((at, a.seq, action));
             continue;
         }
         let node = &project.nodes[&a.target];
         let list = actions.entry(a.target.clone()).or_default();
-        let at = frame(a.beat);
-        let mut note = |pitch: f64, vel: f64, from: f64, len: Option<f64>, list: &mut Vec<(u64, u64, Action)>| {
-            let id = next_id;
-            next_id += 1;
+        let id = ids[k];
+        let note = |pitch: f64, vel: f64, from: f64, len: Option<f64>, list: &mut Vec<(u64, u64, Action)>| {
             list.push((at, a.seq, Action::NoteOn { id, pitch, vel, from }));
             if let Some(len) = len {
                 let off = frame(a.beat + len).max(at + 1);
@@ -217,7 +301,7 @@ pub fn build(project: &Project, start: &Start, rate: f64) -> Result<Timeline, Di
                 let frames = (frame(a.beat + over).saturating_sub(at)).max(1);
                 list.push((at, a.seq, Action::Ramp { knob: node.knob(knob).unwrap(), from: *from, to: *to, frames, shape: *shape }));
             }
-            Verb::Tempo { .. } => {}
+            Verb::Tempo { .. } | Verb::Bend { .. } => {}
         }
     }
     let actions = actions

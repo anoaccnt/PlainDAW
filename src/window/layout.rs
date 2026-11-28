@@ -186,6 +186,7 @@ pub fn pattern(p: &Project, name: &str) -> Drawn {
                 lanes.entry((ev.target.clone(), knob.clone())).or_default().push((ev.time, *over, *from, *to, *shape))
             }
             Verb::Tempo { bpm } => d.tempos.push((ev.time, *bpm)),
+            Verb::Bend { .. } => {} // (a named note's: shown in the code)
         }
     }
     for ((node, knob), changes) in lanes {

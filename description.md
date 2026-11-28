@@ -98,6 +98,12 @@ a file with a mistake is reported while the last good version goes on playing.
   that closes a circle brings what was made a sample before. So a circle delays by exactly one
   sample, and the sound is the same to the bit whatever the size of the blocks. A node's cost is
   timed on one sample in 16.
+- **Per-note expression:** a note named with `as NAME` takes commands of its own, in the same
+  pattern (each time the pattern plays, its own notes): `bend` (its pitch moved, at once or over
+  beats; `pitch` and `freq` follow) and `set`/`ramp` of its node's `expression`s (values of each
+  note's own, read by the voice). Note ids are given before anything else, so a command to a note
+  can sit on any line; at one sample, commands to a note come after notes start. A jump into the
+  middle of a note starts it with its own values as the commands before left them.
 - **More functions:** `blsaw` and `blsquare` (PolyBLEP: no aliasing), `fold` (a wavefolder),
   `smoothstep`, `asin`, `acos`, `atan`, `trunc`. The compiler and the VM share one implementation
   of every operator and function, so a value worked out when the code is read is the one the VM

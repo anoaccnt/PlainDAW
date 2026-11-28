@@ -505,3 +505,65 @@ fn sound_that_goes_round_in_a_circle_comes_back_a_sample_later() {
         assert_eq!(&got[..1000], &a.left[..1000], "blocks of {size}");
     }
 }
+
+#[test]
+fn commands_to_one_note_move_only_that_note() {
+    // 120 bpm: a beat is 24000 samples. The voice gives its pitch on the left, its `press` on the right.
+    const TONE: &str =
+        "in notes\nout audio\nexpression press 0 .. 1 = 0.25\nvoice {\n outl = pitch\n outr = press\n if gate == 0 {\n end\n }\n}\n";
+    let p = project(
+        "per-note",
+        &[
+            ("graph", "tone -> out\n"),
+            ("nodes/tone.node", TONE),
+            (
+                "score/song.pat",
+                "0 tone note C4 len 4 as a\n0 tone note E4 len 4 as b\n1 a bend 2 over 1\n2 b set press 1\n3 a ramp press -> 0.75 over 1\n",
+            ),
+        ],
+    );
+    let a = song(&p);
+    let at = |beat: f64| {
+        let i = (beat * 24000.0) as usize;
+        (a.left[i] as f64, a.right[i] as f64)
+    };
+    assert_eq!(at(0.5), (124.0, 0.5)); // C4 + E4; both presses at their start
+    assert!((at(1.5).0 - 125.0).abs() < 1e-3); // a half way up its bend, b where it was
+    assert_eq!(at(2.5), (126.0, 1.25)); // a bent 2; b's press set
+    assert!((at(3.5).1 - 1.5).abs() < 1e-3); // a's press half way to 0.75, b's at 1
+                                             // A jump into the middle: the notes started there as they would be.
+    let mut s = Song::new(&p, &Start::default(), None, 48000).unwrap();
+    s.seek(60000); // beat 2.5
+    let (mut l, mut r) = ([0f32; 1], [0f32; 1]);
+    s.render_block(&mut l, &mut r);
+    assert_eq!((l[0], r[0]), (126.0, 1.25));
+    // A pattern played twice: two notes named `a`, each moved by its own commands.
+    let p = project(
+        "per-note-twice",
+        &[
+            ("graph", "tone -> out\n"),
+            ("nodes/tone.node", TONE),
+            ("score/song.pat", "0 p play times 2\n"),
+            ("score/p.pat", "length 2\n0 tone note C4 len 2 as a\n1 a bend 1\n"),
+        ],
+    );
+    let a = song(&p);
+    let pitch = |beat: f64| a.left[(beat * 24000.0) as usize];
+    assert_eq!([pitch(0.5), pitch(1.5), pitch(2.5), pitch(3.5)], [60.0, 61.0, 60.0, 61.0]);
+}
+
+#[test]
+fn commands_to_one_note_are_checked() {
+    const TONE: &str = "in notes\nout audio\nexpression press 0 .. 1 = 0\nknob gain 0 .. 1 = 1\nvoice {\n out = press\n}\n";
+    let m = |name: &str, pat: &str| {
+        mistakes(name, &[("graph", "tone -> out\n"), ("nodes/tone.node", TONE), ("score/song.pat", pat)]).join("\n")
+    };
+    assert!(m("pn1", "0 tone note C4\n0 tone bend 2\n").contains("name it with `as`"));
+    assert!(m("pn2", "1 tone note C4 as a\n0 a bend 2\n").contains("starts at beat 1"));
+    assert!(m("pn3", "0 tone note C4 as a\n1 a set pres 1\n").contains("no per-note value `pres`: it has press"));
+    assert!(m("pn4", "0 tone note C4 as a\n1 a set gain 1\n").contains("is a knob of the node"));
+    assert!(m("pn5", "0 tone note C4 as a\n1 a set press 3\n").contains("goes from 0 to 1, not to 3"));
+    assert!(m("pn6", "0 tone note C4 as tone\n").contains("name of something else"));
+    assert!(m("pn7", "0 tone note C4 as a\n0 tone note E4 as a\n").contains("names two notes"));
+    assert!(m("pn8", "0 tone note C4 as a\n1 a note D4\n").contains("takes `bend`, `set` and `ramp`"));
+}

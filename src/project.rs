@@ -294,6 +294,10 @@ impl Project {
     fn check_patterns(&self) -> Vec<Diag> {
         let mut errors = Vec::new();
         for p in self.patterns.values() {
+            if let Err(d) = self.check_labels(p) {
+                errors.push(d);
+                continue;
+            }
             for ev in &p.events {
                 if let Err(d) = self.check_event(p, ev) {
                     errors.push(d);
@@ -319,9 +323,75 @@ impl Project {
         errors
     }
 
+    /// The names notes are given in a pattern (`as NAME`): each a name, once, on what a node
+    /// plays, and not the name of anything else.
+    fn check_labels(&self, p: &Pattern) -> Result<(), Diag> {
+        let mut seen: Vec<&str> = Vec::new();
+        for ev in &p.events {
+            let Some((label, col)) = &ev.label else { continue };
+            let err = |msg: String| Diag::at(&p.file, ev.line, *col, msg);
+            if !valid_name(label) {
+                return Err(err(format!("`{label}` cannot be a name: use letters, digits and `_`, starting with a letter")));
+            }
+            if self.nodes.contains_key(label) || self.patterns.contains_key(label) || label == CLOCK || label == OUT {
+                return Err(err(format!("`{label}` is the name of something else already: commands to it could not tell them apart")));
+            }
+            if seen.contains(&label.as_str()) {
+                return Err(err(format!("`{label}` names two notes in this pattern")));
+            }
+            if self.patterns.contains_key(&ev.target) {
+                return Err(err("`as` names a note, or a voice that `play` starts: a pattern played is not one".into()));
+            }
+            seen.push(label);
+        }
+        Ok(())
+    }
+
     fn check_event(&self, p: &Pattern, ev: &crate::score::PatEvent) -> Result<(), Diag> {
         let err = |msg: String| Diag::at(&p.file, ev.line, ev.target_col, msg);
         let t = ev.target.as_str();
+        // A command to a note named in this pattern.
+        if let Some(named) = p.events.iter().find(|e| e.label.as_ref().is_some_and(|l| l.0 == t)) {
+            let node = &self.nodes[&named.target];
+            if ev.time < named.time {
+                return Err(err(format!("`{t}` starts at beat {}: a command to it comes then or after", named.time)));
+            }
+            return match &ev.verb {
+                Verb::Bend { .. } => Ok(()),
+                Verb::Set { knob: name, value } | Verb::Ramp { knob: name, to: value, .. } => {
+                    let Some(k) = node.expr(name) else {
+                        let names: Vec<&str> = node.exprs.iter().map(|k| k.name.as_str()).collect();
+                        let list = if names.is_empty() {
+                            format!("it has none (a node declares them as `expression {name} 0 .. 1 = 0`)")
+                        } else {
+                            format!("it has {}", names.join(", "))
+                        };
+                        let knob = if node.knob(name).is_some() {
+                            format!(" (`{name}` is a knob of the node: `{} set {name} …` sets it for every note)", named.target)
+                        } else {
+                            String::new()
+                        };
+                        return Err(err(format!(
+                            "`{t}` is a note of `{}`, which has no per-note value `{name}`: {list}.{knob}{}",
+                            named.target,
+                            did_you_mean(name, names.iter().copied())
+                        )));
+                    };
+                    let k = &node.exprs[k];
+                    let from = if let Verb::Ramp { from, .. } = &ev.verb { *from } else { None };
+                    for v in std::iter::once(*value).chain(from) {
+                        if v < k.min || v > k.max {
+                            return Err(err(format!("`{t}.{name}` goes from {} to {}, not to {v}", k.min, k.max)));
+                        }
+                    }
+                    Ok(())
+                }
+                _ => Err(err(format!("`{t}` is a note (line {}): it takes `bend`, `set` and `ramp`", named.line))),
+            };
+        }
+        if let Verb::Bend { .. } = ev.verb {
+            return Err(err(format!("`bend` moves one note: name it with `as`, as in `0 {t} note C4 as a`, then `1 a bend 2 over 0.5`")));
+        }
         if t == CLOCK {
             return match ev.verb {
                 Verb::Tempo { .. } => Ok(()),
@@ -380,6 +450,7 @@ impl Project {
             let dur = match &ev.verb {
                 Verb::Note { len, .. } => *len,
                 Verb::Ramp { over, .. } => *over,
+                Verb::Bend { over, .. } => over.unwrap_or(0.0),
                 Verb::Play { len, times, .. } => {
                     let one = match (len, self.patterns.contains_key(&ev.target)) {
                         (Some(l), _) => *l,

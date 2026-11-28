@@ -101,6 +101,11 @@ pub fn knob_base(kind: Kind) -> u32 {
     }
 }
 
+/// Where a voice's per-note values (`expression`) are, after its knobs.
+pub fn expr_base(knobs: usize) -> u32 {
+    slot::VOICE_KNOBS + knobs as u32
+}
+
 /// Where the side inputs are in the sound code, after the knobs: three registers each (this side,
 /// left, right).
 pub fn side_base(knobs: usize) -> u32 {
@@ -546,6 +551,8 @@ pub struct Program {
 #[derive(Debug, Clone, Copy)]
 pub struct Decls<'a> {
     pub knobs: &'a [KnobDecl],
+    /// Each note's own values, read by a voice after its knobs.
+    pub exprs: &'a [KnobDecl],
     pub takes: &'a [TakeDecl],
     pub sides: &'a [SideDecl],
     pub fns: &'a [FnDecl],
@@ -561,6 +568,8 @@ pub const MOST_OBJECTS: usize = 256;
 enum Sym {
     Builtin(u32, bool),
     Knob(u32),
+    /// A note's own value (`expression`), read by a voice.
+    Expr(u32),
     Var(u32),
     Let(u32),
     /// A number known when the code is read: a loop's counter, a `let` of constants never set.
@@ -608,7 +617,7 @@ struct Comp<'a> {
 
 pub fn compile_block(kind: Kind, block: &Block, decls: Decls, file: &str) -> Result<Program, Diag> {
     let base = match kind {
-        Kind::Voice => slot::VOICE_KNOBS + decls.knobs.len() as u32,
+        Kind::Voice => expr_base(decls.knobs.len()) + decls.exprs.len() as u32,
         Kind::Process => side_base(decls.knobs.len()) + 3 * decls.sides.len() as u32,
     };
     let mut c = Comp {
@@ -808,6 +817,8 @@ impl<'a> Comp<'a> {
             Some("a built-in value")
         } else if self.decls.knobs.iter().any(|k| k.name == name) {
             Some("a knob")
+        } else if self.decls.exprs.iter().any(|k| k.name == name) {
+            Some("a note's own value (`expression`)")
         } else if self.decls.takes.iter().any(|t| t.name == name) {
             Some("a take")
         } else if self.decls.sides.iter().any(|s| s.name == name) {
@@ -840,6 +851,11 @@ impl<'a> Comp<'a> {
         }
         if let Some(i) = self.decls.knobs.iter().position(|k| k.name == name) {
             return Some(Sym::Knob(knob_base(self.kind) + i as u32));
+        }
+        if self.kind == Kind::Voice {
+            if let Some(i) = self.decls.exprs.iter().position(|k| k.name == name) {
+                return Some(Sym::Expr(expr_base(self.decls.knobs.len()) + i as u32));
+            }
         }
         if self.kind == Kind::Process {
             if let Some(i) = self.decls.sides.iter().position(|s| s.name == name) {
@@ -874,6 +890,9 @@ impl<'a> Comp<'a> {
                     "`{name}` is the block's state: a function sees only its own values, the knobs and the built-in values (give it `{name}` as a value)"
                 ),
             );
+        }
+        if self.kind == Kind::Process && self.decls.exprs.iter().any(|k| k.name == name) {
+            return self.err(pos, format!("`{name}` is a value of each note's own (`expression`): a voice reads it, not the sound code"));
         }
         if self.kind == Kind::Voice && self.decls.sides.iter().any(|s| s.name == name) {
             return self.err(pos, format!("`{name}` is a side input: the sound code (`process`) hears it, not a voice"));
@@ -1106,6 +1125,9 @@ impl<'a> Comp<'a> {
             Some(Sym::Knob(_)) => {
                 return Err(self.err(pos, format!("`{name}` is a knob: commands set it (`set`, `ramp`), the code only reads it")))
             }
+            Some(Sym::Expr(_)) => {
+                return Err(self.err(pos, format!("`{name}` is a note's own value: commands to the note set it, the code only reads it")))
+            }
             Some(Sym::Side(_)) => return Err(self.err(pos, format!("`{name}` is a side input: it can be read, not set"))),
             Some(Sym::Builtin(_, false)) => return Err(self.err(pos, format!("`{name}` is a built-in value: it can be read, not set"))),
             None => return Err(self.unknown(name, pos)),
@@ -1128,7 +1150,12 @@ impl<'a> Comp<'a> {
         match e {
             Expr::Num(v, _) => Ok(self.constant(*v)),
             Expr::Name(name, pos) => match self.lookup(name) {
-                Some(Sym::Var(r)) | Some(Sym::Let(r)) | Some(Sym::Knob(r)) | Some(Sym::Builtin(r, _)) | Some(Sym::Side(r)) => Ok(r),
+                Some(Sym::Var(r))
+                | Some(Sym::Let(r))
+                | Some(Sym::Knob(r))
+                | Some(Sym::Expr(r))
+                | Some(Sym::Builtin(r, _))
+                | Some(Sym::Side(r)) => Ok(r),
                 Some(Sym::Const(v)) => Ok(self.constant(v)),
                 Some(Sym::Array { len, .. }) => {
                     Err(self.err(*pos, format!("`{name}` is an array of {len}: read one place, as `{name}[i]`")))
@@ -1426,7 +1453,7 @@ pub fn check_fns(decls: Decls, file: &str) -> Result<(), Diag> {
             Some("a built-in function")
         } else if builtin(&f.name) {
             Some("a built-in value")
-        } else if decls.knobs.iter().any(|k| k.name == f.name) {
+        } else if decls.knobs.iter().chain(decls.exprs).any(|k| k.name == f.name) {
             Some("a knob")
         } else if decls.takes.iter().any(|t| t.name == f.name) {
             Some("a take")
@@ -1478,7 +1505,7 @@ pub fn check_fns(decls: Decls, file: &str) -> Result<(), Diag> {
                 f.params.iter().any(|p| p == name)
                     || f.lets[..lets_before.get()].iter().any(|l| l.0 == name)
                     || builtin(name)
-                    || decls.knobs.iter().any(|k| k.name == name)
+                    || decls.knobs.iter().chain(decls.exprs).any(|k| k.name == name)
                     || decls.takes.iter().any(|t| t.name == name)
                     || decls.sides.iter().any(|s| s.name == name)
             };
@@ -1521,7 +1548,7 @@ mod tests {
             (None, Some(p)) => (Kind::Process, p),
             _ => panic!(),
         };
-        let decls = Decls { knobs: &n.knobs, takes: &n.takes, sides: &n.sides, fns: &n.fns };
+        let decls = Decls { knobs: &n.knobs, exprs: &n.exprs, takes: &n.takes, sides: &n.sides, fns: &n.fns };
         check_fns(decls, "test.node")?;
         compile_block(kind, block, decls, "test.node")
     }
@@ -1589,5 +1616,7 @@ mod tests {
         assert!(msg("side key\nin notes\nvoice {\n out = key\n}").contains("side input"));
         assert!(msg("side key\nprocess {\n key = 1\n}").contains("read, not set"));
         assert!(msg("side key\nprocess {\n out = key.x\n}").contains("`key.l`"));
+        assert!(msg("expression press 0 .. 1 = 0\nprocess {\n out = press\n}").contains("a voice reads it"));
+        assert!(msg("expression press 0 .. 1 = 0\nin notes\nvoice {\n press = 1\n}").contains("commands to the note set it"));
     }
 }

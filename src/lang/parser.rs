@@ -153,6 +153,8 @@ pub struct NodeAst {
     pub input: Option<(InKind, Pos)>,
     pub output: Option<Pos>,
     pub knobs: Vec<KnobDecl>,
+    /// Values of each note's own (`expression press 0 .. 1 = 0`): commands to one note set them.
+    pub exprs: Vec<KnobDecl>,
     pub voices: Option<(usize, Pos)>,
     pub takes: Vec<TakeDecl>,
     pub sides: Vec<SideDecl>,
@@ -275,7 +277,7 @@ impl Parser {
                 Tok::Ident(w) => w,
                 other => {
                     return self.fail(format!(
-                        "expected a declaration (`in`, `out`, `knob`, `voices`, `take`, `side`, `legato`, `fn`) or a block \
+                        "expected a declaration (`in`, `out`, `knob`, `expression`, `voices`, `take`, `side`, `legato`, `fn`) or a block \
                          (`voice {{ }}`, `process {{ }}`), found {}",
                         describe(&other)
                     ))
@@ -312,8 +314,8 @@ impl Parser {
                     }
                     node.output = Some(pos);
                 }
-                "knob" => {
-                    let name = self.ident("the knob's name")?;
+                "knob" | "expression" => {
+                    let name = self.ident(&format!("the {word}'s name"))?;
                     let min = self.number("its lowest value")?;
                     self.expect_sym("..", "between the lowest and the highest value, as in `knob cutoff 20 .. 20000 = 1000`")?;
                     let max = self.number("its highest value")?;
@@ -327,15 +329,26 @@ impl Parser {
                         _ => None,
                     };
                     if !(min < max) {
-                        return Err(Diag::at("", pos.line, pos.col, format!("knob `{name}`: its lowest value must be below its highest")));
+                        return Err(Diag::at(
+                            "",
+                            pos.line,
+                            pos.col,
+                            format!("{word} `{name}`: its lowest value must be below its highest"),
+                        ));
                     }
                     if default < min || default > max {
-                        return Err(Diag::at("", pos.line, pos.col, format!("knob `{name}` starts at {default}, outside {min} .. {max}")));
+                        return Err(Diag::at(
+                            "",
+                            pos.line,
+                            pos.col,
+                            format!("{word} `{name}` starts at {default}, outside {min} .. {max}"),
+                        ));
                     }
-                    if node.knobs.iter().any(|k| k.name == name) {
-                        return Err(Diag::at("", pos.line, pos.col, format!("knob `{name}` is declared twice")));
+                    if node.knobs.iter().chain(&node.exprs).any(|k| k.name == name) {
+                        return Err(Diag::at("", pos.line, pos.col, format!("`{name}` is declared twice")));
                     }
-                    node.knobs.push(KnobDecl { name, min, max, default, unit, pos });
+                    let list = if word == "knob" { &mut node.knobs } else { &mut node.exprs };
+                    list.push(KnobDecl { name, min, max, default, unit, pos });
                 }
                 "voices" => {
                     if node.voices.is_some() {
@@ -441,7 +454,7 @@ impl Parser {
                         pos.line,
                         pos.col,
                         format!(
-                            "`{other}` is not a declaration: a node is made of `in`, `out`, `knob`, `voices`, `take`, \
+                            "`{other}` is not a declaration: a node is made of `in`, `out`, `knob`, `expression`, `voices`, `take`, \
                              `side`, `legato`, `fn`, `voice {{ }}` and `process {{ }}`"
                         ),
                     ))

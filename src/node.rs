@@ -16,6 +16,8 @@ pub struct NodeDef {
     pub file: String,
     pub input: Option<InKind>,
     pub knobs: Vec<KnobDecl>,
+    /// Each note's own values (`expression`).
+    pub exprs: Vec<KnobDecl>,
     pub voices: usize,
     /// One note at a time: a note that comes while one is held takes its voice over.
     pub legato: bool,
@@ -38,6 +40,11 @@ impl NodeDef {
 
     pub fn knob(&self, name: &str) -> Option<usize> {
         self.knobs.iter().position(|k| k.name == name)
+    }
+
+    /// A note's own value, by name.
+    pub fn expr(&self, name: &str) -> Option<usize> {
+        self.exprs.iter().position(|k| k.name == name)
     }
 }
 
@@ -79,7 +86,10 @@ pub fn compile_node(name: &str, file: &str, src: &str, root: Option<&Path>) -> R
     if let (Some(side), None) = (ast.sides.first(), &ast.process) {
         return Err(at(side.pos, format!("the sound code (`process {{ }}`) hears a side input: `{}` is heard by no one", side.name)));
     }
-    let decls = Decls { knobs: &ast.knobs, takes: &ast.takes, sides: &ast.sides, fns: &ast.fns };
+    if let (Some(e), None) = (ast.exprs.first(), &ast.voice) {
+        return Err(at(e.pos, format!("a note's own value is read by a `voice`: `{}` is read by no one", e.name)));
+    }
+    let decls = Decls { knobs: &ast.knobs, exprs: &ast.exprs, takes: &ast.takes, sides: &ast.sides, fns: &ast.fns };
     check_fns(decls, file)?;
     let voice = ast.voice.as_ref().map(|b| compile_block(Kind::Voice, b, decls, file)).transpose()?;
     let process = ast.process.as_ref().map(|b| compile_block(Kind::Process, b, decls, file)).transpose()?;
@@ -94,6 +104,7 @@ pub fn compile_node(name: &str, file: &str, src: &str, root: Option<&Path>) -> R
         file: file.to_string(),
         input,
         knobs: ast.knobs,
+        exprs: ast.exprs,
         voices: if ast.legato.is_some() { 1 } else { ast.voices.map(|v| v.0).unwrap_or(DEFAULT_VOICES) },
         legato: ast.legato.is_some(),
         sides: ast.sides.iter().map(|s| s.name.clone()).collect(),

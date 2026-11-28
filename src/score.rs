@@ -40,6 +40,12 @@ pub enum Verb {
     Tempo {
         bpm: f64,
     },
+    /// A named note's pitch moved `to` semitones from its own, at once or over `over` beats.
+    Bend {
+        to: f64,
+        over: Option<f64>,
+        shape: Shape,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -50,6 +56,8 @@ pub struct PatEvent {
     pub target: String,
     pub target_col: usize,
     pub verb: Verb,
+    /// The name a note (or a voice that `play` starts) is given with `as NAME`, for commands to it.
+    pub label: Option<(String, usize)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -131,9 +139,16 @@ pub fn parse_pattern(name: &str, file: &str, src: &str) -> Result<Pattern, Diag>
     let mut pattern = Pattern { name: name.to_string(), file: file.to_string(), length: None, events: Vec::new() };
     for (i, line) in src.lines().enumerate() {
         let n = i + 1;
-        let w = words(line);
+        let mut w = words(line);
         if w.is_empty() {
             continue;
+        }
+        // `… as NAME` at the end of a line names what it starts.
+        let mut label = None;
+        if w.len() >= 5 && w[w.len() - 2].1 == "as" {
+            let (col, name) = w[w.len() - 1];
+            label = Some((name.to_string(), col));
+            w.truncate(w.len() - 2);
         }
         let err = |col: usize, msg: String| Diag::at(file, n, col, msg);
         let num = |k: usize, what: &str| -> Result<f64, Diag> {
@@ -165,7 +180,7 @@ pub fn parse_pattern(name: &str, file: &str, src: &str) -> Result<Pattern, Diag>
             return Err(err(w[0].0, "a command is `TIME TARGET VERB …`, as in `0 bass note C2`: the target is missing".into()));
         };
         let Some(&(verb_col, verb)) = w.get(2) else {
-            return Err(err(target_col, format!("what should `{target}` do? A verb is missing: note, play, set, ramp or tempo")));
+            return Err(err(target_col, format!("what should `{target}` do? A verb is missing: note, play, set, ramp, bend or tempo")));
         };
         // Options are `key value` pairs after the verb's own words.
         let options = |from: usize, allowed: &[&str]| -> Result<Vec<(String, f64, usize)>, Diag> {
@@ -278,6 +293,32 @@ pub fn parse_pattern(name: &str, file: &str, src: &str) -> Result<Pattern, Diag>
                 }
                 Verb::Ramp { knob: knob.to_string(), from, to, over, shape }
             }
+            "bend" => {
+                // bend SEMITONES [over BEATS] [shape]
+                let to = num(3, "how many semitones from the note's own pitch")?;
+                let (over, k) = if w.get(4).map(|x| x.1) == Some("over") {
+                    let over = num(5, "how many beats the bend takes")?;
+                    if over <= 0.0 {
+                        return Err(err(w[5].0, "a bend takes more than 0 beats (without `over`, it is at once)".into()));
+                    }
+                    (Some(over), 6)
+                } else {
+                    (None, 4)
+                };
+                let shape = match w.get(k) {
+                    None => Shape::Linear,
+                    Some((_, "linear")) if over.is_some() => Shape::Linear,
+                    Some((_, "smooth")) if over.is_some() => Shape::Smooth,
+                    Some((c, other)) if over.is_some() => {
+                        return Err(err(*c, format!("a bend's shape is `linear` or `smooth`, not `{other}`")))
+                    }
+                    Some((c, other)) => return Err(err(*c, format!("`bend` takes semitones and `over BEATS`, not `{other}`"))),
+                };
+                if let Some(&(c, extra)) = w.get(k + 1) {
+                    return Err(err(c, format!("`{extra}` is one word too many")));
+                }
+                Verb::Bend { to, over, shape }
+            }
             "tempo" => {
                 let bpm = num(3, "the tempo in beats per minute")?;
                 if !(1.0..=1000.0).contains(&bpm) {
@@ -289,11 +330,16 @@ pub fn parse_pattern(name: &str, file: &str, src: &str) -> Result<Pattern, Diag>
                 Verb::Tempo { bpm }
             }
             other => {
-                let hint = did_you_mean(other, ["note", "play", "set", "ramp", "tempo"]);
-                return Err(err(verb_col, format!("`{other}` is not a verb: note, play, set, ramp or tempo.{hint}")));
+                let hint = did_you_mean(other, ["note", "play", "set", "ramp", "bend", "tempo"]);
+                return Err(err(verb_col, format!("`{other}` is not a verb: note, play, set, ramp, bend or tempo.{hint}")));
             }
         };
-        pattern.events.push(PatEvent { line: n, col: w[0].0, time, target: target.to_string(), target_col, verb });
+        if let Some((_, col)) = &label {
+            if !matches!(verb, Verb::Note { .. } | Verb::Play { .. }) {
+                return Err(err(*col - 3, "`as NAME` names a note (or what `play` starts), for commands to it".into()));
+            }
+        }
+        pattern.events.push(PatEvent { line: n, col: w[0].0, time, target: target.to_string(), target_col, verb, label });
     }
     Ok(pattern)
 }
@@ -331,12 +377,28 @@ mod tests {
         assert!(matches!(p.events[3].verb, Verb::Ramp { from: None, .. }));
         assert_eq!(p.events[4].verb, Verb::Play { from: Some(1.5), len: Some(4.0), vel: None, times: 1 });
         assert_eq!(p.events[7].verb, Verb::Play { from: None, len: None, vel: None, times: 4 });
+        let p = parse_pattern(
+            "p",
+            "score/p.pat",
+            "0 lead note C4 len 4 as a\n1 a bend 2 over 0.5 smooth\n2 a bend 0\n3 a ramp press -> 1 over 1\n",
+        )
+        .unwrap();
+        assert_eq!(p.events[0].label.as_ref().map(|l| l.0.as_str()), Some("a"));
+        assert_eq!(p.events[0].verb, Verb::Note { pitch: 60.0, vel: NOTE_VEL, len: 4.0 });
+        assert_eq!(p.events[1].verb, Verb::Bend { to: 2.0, over: Some(0.5), shape: Shape::Smooth });
+        assert_eq!(p.events[2].verb, Verb::Bend { to: 0.0, over: None, shape: Shape::Linear });
     }
 
     #[test]
     fn mistakes_say_where() {
         let e = |src: &str| parse_pattern("p", "score/p.pat", src).unwrap_err().to_string();
-        assert_eq!(e("0 bass nite C4"), "score/p.pat:1:8: `nite` is not a verb: note, play, set, ramp or tempo. Did you mean `note`?");
+        assert_eq!(
+            e("0 bass nite C4"),
+            "score/p.pat:1:8: `nite` is not a verb: note, play, set, ramp, bend or tempo. Did you mean `note`?"
+        );
+        assert!(e("0 a bend 2 over 0").contains("more than 0 beats"));
+        assert!(e("0 a bend 2 smooth").contains("not `smooth`"));
+        assert!(e("0 bass set cutoff 3 as x").contains("names a note"));
         assert!(e("0 bass note C4 velocity 1").contains("Did you mean `vel`"));
         assert!(e("0 bass note X4").contains("not a pitch"));
         assert!(e("0 bass note C4 vel 2").contains("from 0 to 1"));
