@@ -14,7 +14,7 @@ use super::sounds::Sounds;
 use super::start::StartPage;
 use super::{theme, Ask, Cx, Mode, Options, View};
 use crate::engine::Song;
-use crate::link::{self, Follower};
+use crate::link::Follower;
 use crate::player::{self, Event, Output, OutputKind, Player, Range, SoundPlayer};
 use crate::project::{self, Project, SONG};
 use crate::timeline::Start;
@@ -43,8 +43,12 @@ pub struct App {
     shot: Arc<Mutex<Option<Result<(), String>>>>,
     shot_asked: bool,
     start: StartPage,
-    /// The song's linked file, while it is linked: an AI runs the program through it.
+    /// The linked file, while there is one: a terminal in the song's folder for an AI.
     link: Option<Follower>,
+    /// The path being typed for a file to link (while the window asking for it is open), and the
+    /// last one linked.
+    link_typed: Option<String>,
+    link_last: String,
 }
 
 impl App {
@@ -94,12 +98,14 @@ impl App {
             shot_asked: false,
             start: StartPage::new(),
             link: None,
+            link_typed: None,
+            link_last: String::new(),
             options,
         };
         if app.has_song() {
             app.reload();
-            if app.options.link {
-                app.set_link(true);
+            if let Some(file) = app.options.link.clone() {
+                app.set_link(Some(file));
             }
             app.from = app.options.from;
             if app.options.play {
@@ -144,19 +150,52 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Title("openDAW".into()));
     }
 
-    /// Links the song (its `opendaw.md` is made if it is not there), or ends the link.
-    fn set_link(&mut self, on: bool) {
+    /// Links a file to the song (made if it is not there), or ends the link.
+    fn set_link(&mut self, file: Option<PathBuf>) {
         self.link = None;
-        if on {
-            match Follower::start(&self.options.folder, &crate::platform::program()) {
-                Ok(f) => {
-                    self.status = format!("linked: an AI runs the program through {}", link::FILE);
-                    self.link = Some(f);
-                }
-                Err(e) => self.status = e,
+        let Some(file) = file else {
+            self.status = "not linked: the file is left as it is".into();
+            return;
+        };
+        let file = std::path::absolute(&file).unwrap_or(file);
+        self.link_last = file.display().to_string();
+        match Follower::start(&file, &self.options.folder, &crate::platform::program()) {
+            Ok(f) => {
+                self.status = format!("linked: {}", file.display());
+                self.link = Some(f);
             }
-        } else {
-            self.status = format!("not linked: {} is left as it is", link::FILE);
+            Err(e) => self.status = e,
+        }
+    }
+
+    /// The small window that asks which file to link.
+    fn ask_link(&mut self, ctx: &egui::Context) {
+        let Some(mut typed) = self.link_typed.take() else { return };
+        let (mut link, mut cancel) = (false, false);
+        let window = egui::Window::new("Link a file").collapsible(false).resizable(false).fade_in(false).fade_out(false);
+        window.anchor(egui::Align2::CENTER_TOP, [0.0, 60.0]).show(ctx, |ui| {
+            ui.set_width(560.0);
+            ui.label(
+                "A file an AI writes commands into, as into a terminal in this song's folder: the window runs them and writes \
+                 the answers into it. Put it where the AI can reach it (a folder its container shares). It is made if it is \
+                 not there, saying at its top how it works.",
+            );
+            ui.add_space(4.0);
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut typed)
+                    .desired_width(560.0)
+                    .hint_text("the file's whole path, as /home/me/shared/opendaw.md"),
+            );
+            link |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.horizontal(|ui| {
+                link |= ui.button("Link").clicked();
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if link && !typed.trim().is_empty() {
+            self.set_link(Some(PathBuf::from(typed.trim())));
+        } else if !cancel {
+            self.link_typed = Some(typed);
         }
     }
 
@@ -280,18 +319,25 @@ impl App {
                 ui.ctx().copy_text(crate::reference::for_ai(Some(&self.options.folder)));
                 self.status = "the reference is copied: paste it to your AI".into();
             }
-            let mut linked = self.link.is_some();
-            let busy = self.link.as_ref().is_some_and(|f| f.busy());
-            let label = if busy { format!("linked ({} running)", link::FILE) } else { "linked for an AI".to_string() };
-            if ui
-                .checkbox(&mut linked, label)
-                .on_hover_text(format!(
-                    "an AI that cannot run the program (in a container that shares only this folder, say) runs it through {} in the song's folder: it adds a command, the window runs it and adds the answer",
-                    link::FILE
-                ))
-                .changed()
-            {
-                self.set_link(linked);
+            match &self.link {
+                Some(f) => {
+                    let name = f.file.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    let mut linked = true;
+                    let label = if f.busy() { format!("linked: {name} (running)") } else { format!("linked: {name}") };
+                    let hover = format!("{}: an AI's terminal in this song's folder; untick to end the link", f.file.display());
+                    if ui.checkbox(&mut linked, label).on_hover_text(hover).changed() {
+                        self.set_link(None);
+                    }
+                }
+                None => {
+                    if ui
+                        .small_button("Link a file…")
+                        .on_hover_text("a file an AI writes commands into, as into a terminal in this song's folder")
+                        .clicked()
+                    {
+                        self.link_typed = Some(self.link_last.clone());
+                    }
+                }
             }
             ui.separator();
             ui.label(&self.output_note);
@@ -360,6 +406,7 @@ impl eframe::App for App {
         }
         let playhead = self.player.as_ref().map(|p| p.beat());
         let back = egui::Panel::top("bar").show(ui, |ui| self.bar(ui, &mut asks)).inner;
+        self.ask_link(&ui.ctx().clone());
         let project = self.project.clone();
         let mut cx = Cx {
             project: project.as_deref(),

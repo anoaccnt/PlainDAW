@@ -131,9 +131,9 @@ With an AI:
   can run commands (Claude Code and the like) works in the song's folder itself: it writes the
   files, "check" says what is wrong, "measure --notes" and "compare" let it hear what it made.
   An AI in a chat writes the files for you to save in the song's folder ("Show the folder" opens
-  it). An AI that can write files but not run the program (in a container that shares only the
-  song's folder, say) runs it through the window: tick "linked for an AI" inside the song, and
-  the song's folder gets a file, opendaw.md, that tells it how. The window plays every change and says what is wrong, if anything is.
+  it). An AI that has only a folder of its own (in a container, say) gets a terminal in the
+  song's folder through one file: "Link a file..." inside the song, and put the file in the
+  folder the AI shares. The file tells it how it works. The window plays every change and says what is wrong, if anything is.
   ("$1 reference FOLDER" prints the same, for a song.)
 
 THIRD-PARTY-LICENSES.txt: the libraries built into it, with their licences. openDAW's own licence

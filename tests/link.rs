@@ -1,21 +1,30 @@
-//! The linked file, end to end: commands added to `opendaw.md` are run by the program and
-//! answered in the file, in order; a path outside the song is refused.
+//! The linked file, end to end: a file outside the song is a terminal in the song's folder.
+//! Commands added to it are done in the song and answered in the file, in order; nothing leaves
+//! the song.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use opendaw::link::{pending, Follower, FILE};
+use opendaw::link::{pending, Follower};
 
 #[test]
-fn commands_in_the_file_are_run_and_answered() {
-    let song = Path::new(env!("CARGO_TARGET_TMPDIR")).join("link-song");
-    let _ = std::fs::remove_dir_all(&song);
+fn a_linked_file_is_a_terminal_in_the_songs_folder() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("link");
+    let _ = std::fs::remove_dir_all(&root);
+    let (song, file) = (root.join("song"), root.join("shared/opendaw.md"));
     opendaw::starter::write(&song).unwrap();
-    let mut follower = Follower::start(&song, Path::new(env!("CARGO_BIN_EXE_opendaw"))).unwrap();
-    let file = song.join(FILE);
+    let program = Path::new(env!("CARGO_BIN_EXE_opendaw"));
+    let mut follower = Follower::start(&file, &song, program).unwrap();
     let mut text = std::fs::read_to_string(&file).unwrap();
-    assert!(text.starts_with("# openDAW, linked") && pending(&text).is_empty());
-    text.push_str("opendaw check .\nopendaw measure . --node nonesuch\nopendaw render . -o /tmp/x.wav\nopendaw play .\n");
+    assert!(text.starts_with("# openDAW: a terminal") && pending(&text).is_empty());
+    text.push_str(concat!(
+        "ls -R\n",
+        "cat > score/hook.pat <<'EOF'\nlength 2\n0 keys note C4 len 1\nEOF\n",
+        "cat score/hook.pat\n",
+        "opendaw check .\n",
+        "cat /etc/hostname\n",
+        "opendaw play .\n",
+    ));
     std::fs::write(&file, &text).unwrap();
     let started = Instant::now();
     loop {
@@ -29,17 +38,16 @@ fn commands_in_the_file_are_run_and_answered() {
     }
     let done = std::fs::read_to_string(&file).unwrap();
     let answers: Vec<&str> = done.split("~~~answer\n").skip(1).collect();
-    assert_eq!(answers.len(), 4, "{done}");
-    assert!(answers[0].starts_with("> opendaw check .\nno mistakes"), "{}", answers[0]);
-    assert!(answers[1].contains("nonesuch"), "{}", answers[1]);
-    assert!(answers[2].contains("not run") && answers[2].contains("/tmp/x.wav"), "{}", answers[2]);
-    assert!(answers[3].contains("not run") && answers[3].contains("`play`"), "{}", answers[3]);
-    assert!(
-        !Path::new("/tmp/x.wav").exists()
-            || std::fs::metadata("/tmp/x.wav").unwrap().modified().unwrap().elapsed().unwrap() > started.elapsed()
-    );
-    // Nothing is run twice: a new follower (the window opened again) finds everything answered.
-    let mut again = Follower::start(&song, Path::new(env!("CARGO_BIN_EXE_opendaw"))).unwrap();
+    assert_eq!(answers.len(), 6, "{done}");
+    assert!(answers[0].contains("nodes/\n") && answers[0].contains("score/song.pat"), "{}", answers[0]);
+    assert!(answers[1].contains("wrote score/hook.pat (2 lines)"), "{}", answers[1]);
+    assert_eq!(std::fs::read_to_string(song.join("score/hook.pat")).unwrap(), "length 2\n0 keys note C4 len 1\n");
+    assert!(answers[2].contains("0 keys note C4 len 1"), "{}", answers[2]);
+    assert!(answers[3].contains("no mistakes: 5 nodes, 5 patterns"), "{}", answers[3]);
+    assert!(answers[4].contains("not run") && answers[4].contains("outside the song"), "{}", answers[4]);
+    assert!(answers[5].contains("not run") && answers[5].contains("`opendaw play`"), "{}", answers[5]);
+    // Nothing runs twice: linked again (the window opened again), everything is answered.
+    let mut again = Follower::start(&file, &song, program).unwrap();
     assert_eq!(again.step().unwrap(), None);
-    let _ = std::fs::remove_dir_all(&song);
+    let _ = std::fs::remove_dir_all(&root);
 }

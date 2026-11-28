@@ -153,9 +153,9 @@ impl StartPage {
                     ui.label(
                         "Give your AI the reference: how the files are written, and where the program and your songs are. \
                          Then ask it for a song, or a sound. An AI that can run commands (Claude Code and the like) works in \
-                         the song's folder itself; one in a chat writes the files for you to save there. One that can write \
-                         files but not run the program (in a container that shares only the song's folder, say) runs it \
-                         through the window: tick \"linked for an AI\" inside the song. The window plays every change, and \
+                         the song's folder itself; one in a chat writes the files for you to save there. One that has only a \
+                         folder of its own (in a container, say) gets a terminal in the song's folder through one file: \
+                         \"Link a file…\" inside the song. The window plays every change, and \
                          says what is wrong if something is.",
                     );
                     if ui.button("Copy the reference").on_hover_text("inside a song, the reference names that song too").clicked() {

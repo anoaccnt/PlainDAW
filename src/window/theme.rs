@@ -86,6 +86,7 @@ fn apply(style: &mut egui::Style, p: Palette, dark: bool) {
     style.spacing.item_spacing = egui::vec2(8.0, 5.0);
     style.spacing.button_padding = egui::vec2(8.0, 3.0);
     style.spacing.scroll = ScrollStyle { foreground_color: true, ..ScrollStyle::thin() };
+    style.animation_time = 0.0; // (a terminal does not fade: things are there, or not)
     let v = &mut style.visuals;
     v.dark_mode = dark;
     v.override_text_color = None;

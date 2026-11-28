@@ -120,15 +120,16 @@ a file with a mistake is reported while the last good version goes on playing.
 - **The reference is generated from the code.** Its tables of built-in values and functions come
   from the compiler, its examples are the starter project's files, and tests check that every
   example compiles and that every built-in is explained.
-- **A linked file for an AI that cannot run the program** (in a container that shares only the
-  song's folder, say), as svGUI's followed file: "linked for an AI" (or `open --link`) makes
-  `opendaw.md` in the song, which says how it works at its top. The AI adds a line, `opendaw` and
-  a command as in a terminal (paths inside the song, the song itself `.`); the window runs the
-  program a second time to do it (no window, in the background, one at a time) and adds what it
-  printed below, fenced as `~~~answer`. The file is the whole state: the n-th answer answers the
-  n-th command, so nothing runs twice, even after the window is opened again. Only the program's
-  own commands that read and write files run (`check`, `render`, `measure`, `compare`, `tool`,
-  `reference`, `help`), and a path that leaves the song is refused.
+- **A linked file: a terminal in the song's folder for an AI that has only that file** (in a
+  container that shares one folder, say), as svGUI's followed file. "Link a file…" (or
+  `open --link FILE`) links any file, made if it is not there, saying at its top how it works; the
+  song stays where it is. The AI adds a command, as in a terminal in the song's folder: `ls`,
+  `cat`, `cat > FILE <<'EOF'` (a file written whole), `rm`, `mv`, `cp`, `mkdir`, and `opendaw`
+  with `check`, `render`, `measure`, `compare`, `tool`, `reference`, `help`. The window does it
+  (the program's commands by running the program a second time, without a window), one at a time
+  in the background, and adds what it printed below, fenced as `~~~answer`. The file is the whole
+  state: the n-th answer answers the n-th command, so nothing runs twice, even after the window is
+  opened again. It is not a shell: only those commands, and no path leaves the song.
 - **The reference says where things are.** Handed to an AI (`opendaw reference [song]`, either
   "Copy the reference"), it starts with the program's whole path (it is installed nowhere, so it
   must be run by its path) and the song's folder, or the songs folder, quoted as a terminal takes
@@ -167,7 +168,7 @@ The verbs are `note`, `play` (a voice of a node, or another pattern, repeated or
 | `src/window/` | the window: `app.rs` (reading the files again, playing, previews, the screenshot), `start.rs` (the start page), `layout.rs` (what the views draw), and a file per view: `sounds.rs`, `graph.rs`, `commands.rs`, `song.rs`; `theme.rs` (the look) |
 | `src/platform.rs` | what differs between systems: the program's folder, showing a folder, a display, the console a double-click brings on Windows |
 | `src/reference.rs`, `src/starter.rs` | the reference text; the starter project |
-| `src/link.rs` | the linked file: an AI runs the program through `opendaw.md` |
+| `src/link.rs` | the linked file: a terminal in the song's folder, for an AI |
 | `src/main.rs` | the command line |
 
 Tests (`cargo test`): the parts on their own (in each file), whole projects written to disk
