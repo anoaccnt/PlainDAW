@@ -76,7 +76,11 @@ impl View for Graph {
                 if !p.wired {
                     painter.rect_stroke(r, 6.0, Stroke::new(1.0, Color32::from_gray(140)), StrokeKind::Inside);
                 }
-                painter.text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(12.0), Color32::WHITE);
+                // (dark text on a bright box, light on a dark one)
+                let [cr, cg, cb, _] = fill.to_array();
+                let light = 0.299 * cr as f32 + 0.587 * cg as f32 + 0.114 * cb as f32 > 150.0;
+                let ink = if light { Color32::from_gray(20) } else { Color32::WHITE };
+                painter.text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(12.0), ink);
                 if response.clicked() && response.interact_pointer_pos().is_some_and(|q| r.contains(q)) && p.name != OUT {
                     clicked = Some(p.name.clone());
                 }

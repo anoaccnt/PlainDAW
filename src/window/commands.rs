@@ -14,11 +14,13 @@ const PLAYS: f32 = 22.0; // a row of what the pattern plays
 
 pub struct Commands {
     beat_width: f32,
+    /// The pattern the zoom was fitted to: a pattern newly shown is fitted to the view's width.
+    fitted: Option<String>,
 }
 
 impl Commands {
     pub fn new() -> Self {
-        Commands { beat_width: 48.0 }
+        Commands { beat_width: 48.0, fitted: None }
     }
 }
 
@@ -49,6 +51,11 @@ impl View for Commands {
             d.lanes.len(),
             if d.lanes.len() == 1 { "" } else { "s" }
         ));
+        if self.fitted.as_deref() != Some(cx.pattern.as_str()) {
+            self.fitted = Some(cx.pattern.clone());
+            let room = ui.available_width() - KEYS - 40.0;
+            self.beat_width = (room / d.length.max(1.0) as f32).clamp(6.0, 120.0);
+        }
         if ui.ui_contains_pointer() {
             let (zoom, ctrl) = ui.input(|i| (i.smooth_scroll_delta.y, i.modifiers.ctrl || i.modifiers.command));
             if ctrl && zoom != 0.0 {
