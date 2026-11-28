@@ -55,6 +55,8 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, options: Options) -> Self {
         // Two colours, as the system prefers them: white on black, or black on white.
         theme::install(&cc.egui_ctx);
+        // Ctrl+wheel zooms by about a fifth a notch (egui's own is half again faster).
+        cc.egui_ctx.options_mut(|o| o.input_options.scroll_zoom_speed = 1.0 / 400.0);
         cc.egui_ctx.set_theme(match options.theme {
             Some(t) => t.into(),
             None => egui::ThemePreference::System,

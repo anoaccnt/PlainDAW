@@ -38,8 +38,10 @@ The window, as the vision draws it:
   `out`, nodes in no path apart, dotted. Below it the picked node: its knobs, and its file.
 - **Commands**: the pattern picked in the song below (the first it plays, at first). Drawn: what
   it plays (patterns, takes) at the top, its notes as a piano roll, a lane for each knob it moves
-  (ramps drawn in their shape), its tempo. Ctrl+wheel zooms. The playhead follows the song into
-  the pattern.
+  (ramps drawn in their shape), its tempo. The playhead follows the song into the pattern.
+- **Zoom**, in the commands and the song alike: Ctrl+wheel or a trackpad's pinch, about a fifth a
+  wheel notch, the beat under the pointer staying where it is; the names at the left stay there
+  when the view is scrolled along.
 - **The song** along the bottom: `song.pat`, and only there. Drawn: a row for each pattern, every
   time the song plays it a block (patterns it does not play get a row with no blocks). Click a
   block or a name to see that pattern in the commands, the ruler to play from there. Its tempo

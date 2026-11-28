@@ -81,6 +81,43 @@ pub(crate) fn header(ui: &mut egui::Ui, title: &str, file: &str, mode: &mut Mode
     });
 }
 
+/// Zoom along time, the same in every view that has a timeline: Ctrl+wheel, or a pinch on a
+/// trackpad (egui gives both as one zoom factor, not as a scroll), while the pointer is over the
+/// view. The beat under the pointer stays where it is.
+#[derive(Debug)]
+pub(crate) struct TimeZoom {
+    pub beat_width: f32,
+    range: (f32, f32),
+    /// Where the view's scroll area was scrolled to, and where its inside was on screen, last
+    /// frame.
+    last: Option<(f32, egui::Rect)>,
+}
+
+impl TimeZoom {
+    pub fn new(beat_width: f32, range: (f32, f32)) -> Self {
+        TimeZoom { beat_width, range, last: None }
+    }
+
+    /// Zooms when asked; the scroll area to show this frame (scrolled to keep the beat under the
+    /// pointer in place, when it zoomed). `before` is the room before beat 0 (the names).
+    pub fn area(&mut self, ui: &egui::Ui, before: f32, area: egui::ScrollArea) -> egui::ScrollArea {
+        let (zoom, pointer) = ui.input(|i| (i.zoom_delta(), i.pointer.hover_pos()));
+        let (Some(pointer), Some((offset, inside))) = (pointer, self.last) else { return area };
+        if zoom == 1.0 || !inside.contains(pointer) {
+            return area;
+        }
+        let old = self.beat_width;
+        self.beat_width = (old * zoom).clamp(self.range.0, self.range.1);
+        let beat = ((offset + pointer.x - inside.left() - before) / old).max(0.0);
+        area.horizontal_scroll_offset((offset + beat * (self.beat_width - old)).max(0.0))
+    }
+
+    /// After the scroll area is shown: where it is, for the next frame.
+    pub fn shown<R>(&mut self, output: &egui::scroll_area::ScrollAreaOutput<R>) {
+        self.last = Some((output.state.clamped_offset().x, output.inner_rect));
+    }
+}
+
 /// A file's text as it is on disk (mistakes and all), read again a few times a second.
 #[derive(Debug, Default)]
 pub(crate) struct FileText {

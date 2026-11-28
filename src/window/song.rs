@@ -4,7 +4,7 @@
 
 use egui::{pos2, vec2, Align2, Rect, Sense, Stroke, StrokeKind};
 
-use super::{header, show_code, theme, Ask, Cx, FileText, Mode, View};
+use super::{header, show_code, theme, Ask, Cx, FileText, Mode, TimeZoom, View};
 use crate::project::SONG;
 
 const NAMES: f32 = 84.0;
@@ -13,13 +13,13 @@ const ROW: f32 = 20.0;
 
 pub struct Song {
     mode: Mode,
-    beat_width: f32,
+    zoom: TimeZoom,
     text: FileText,
 }
 
 impl Song {
     pub fn new() -> Self {
-        Song { mode: Mode::View, beat_width: 14.0, text: FileText::default() }
+        Song { mode: Mode::View, zoom: TimeZoom::new(14.0, (2.0, 120.0)), text: FileText::default() }
     }
 
     pub fn showing(mut self, mode: Mode) -> Self {
@@ -52,18 +52,14 @@ impl View for Song {
             }
         }
         let length = project.patterns.get(SONG).map(|_| project.pattern_length(SONG, &mut Vec::new()).unwrap_or(0.0)).unwrap_or(0.0);
-        if ui.ui_contains_pointer() {
-            let (zoom, ctrl) = ui.input(|i| (i.smooth_scroll_delta.y, i.modifiers.ctrl || i.modifiers.command));
-            if ctrl && zoom != 0.0 {
-                self.beat_width = (self.beat_width * (1.0 + zoom * 0.004)).clamp(2.0, 120.0);
-            }
-        }
-        let width = NAMES + length.max(1.0) as f32 * self.beat_width + 40.0;
+        let area = self.zoom.area(ui, NAMES, egui::ScrollArea::both().id_salt("song").auto_shrink([false, true]));
+        let beat_width = self.zoom.beat_width;
+        let width = NAMES + length.max(1.0) as f32 * beat_width + 40.0;
         let height = RULER + rows.len().max(1) as f32 * ROW + 6.0;
-        egui::ScrollArea::both().id_salt("song").auto_shrink([false, true]).show(ui, |ui| {
+        let shown = area.show(ui, |ui| {
             let (response, painter) = ui.allocate_painter(vec2(width.max(ui.available_width()), height), Sense::click());
             let o = response.rect.min;
-            let x = |beat: f64| o.x + NAMES + beat as f32 * self.beat_width;
+            let x = |beat: f64| o.x + NAMES + beat as f32 * beat_width;
             let t = theme::palette(ui);
             let small = theme::mono(theme::SMALL);
             // A name in the column at the left: the one shown above, inverted.
@@ -82,7 +78,7 @@ impl View for Song {
             // The ruler (click it to play from there): ticks every 4 beats, or 16 when far out.
             let ruler = Rect::from_min_size(pos2(o.x + NAMES, o.y), vec2(width - NAMES, RULER));
             painter.line_segment([pos2(x(0.0), o.y + RULER - 1.0), pos2(x(length), o.y + RULER - 1.0)], Stroke::new(1.0, t.fg));
-            let step = if self.beat_width < 6.0 { 16 } else { 4 };
+            let step = if beat_width < 6.0 { 16 } else { 4 };
             for b in (0..=length.ceil() as usize).step_by(step) {
                 let at = x(b as f64);
                 painter.line_segment([pos2(at, o.y + RULER - 5.0), pos2(at, o.y + RULER - 1.0)], Stroke::new(1.0, t.fg));
@@ -90,11 +86,10 @@ impl View for Song {
             }
             painter.line_segment([pos2(x(length), o.y), pos2(x(length), o.y + height)], Stroke::new(2.0, t.fg));
             // Each row: the pattern's name, and a box for each time the song plays it; the pattern
-            // shown above, inverted.
-            let row_rect = |row: usize| Rect::from_min_size(pos2(o.x, o.y + RULER + row as f32 * ROW + 2.0), vec2(NAMES - 6.0, ROW - 4.0));
-            for (row, name) in rows.iter().enumerate() {
-                name_at(row_rect(row), name, name == cx.pattern.as_str());
-            }
+            // shown above, inverted. The names are drawn last, in a column that stays at the left
+            // when the song is scrolled along.
+            let left = o.x.max(ui.clip_rect().left());
+            let row_rect = |row: usize| Rect::from_min_size(pos2(left, o.y + RULER + row as f32 * ROW + 2.0), vec2(NAMES - 6.0, ROW - 4.0));
             let mut clicked = None;
             for b in cx.blocks {
                 let y = o.y + RULER + b.row as f32 * ROW;
@@ -118,10 +113,18 @@ impl View for Song {
             if let Some(b) = cx.playhead {
                 painter.line_segment([pos2(x(b), o.y), pos2(x(b), o.y + height)], Stroke::new(2.0, t.accent));
             }
+            if left > o.x {
+                let (top, end) = (response.rect.top(), response.rect.bottom());
+                painter.rect_filled(Rect::from_min_max(pos2(left, top), pos2(left + NAMES - 2.0, end)), 0.0, t.bg);
+                painter.line_segment([pos2(left + NAMES - 2.0, top), pos2(left + NAMES - 2.0, end)], Stroke::new(1.0, t.fg));
+            }
+            for (row, name) in rows.iter().enumerate() {
+                name_at(row_rect(row), name, name == cx.pattern.as_str());
+            }
             if response.clicked() {
                 if let Some(q) = response.interact_pointer_pos() {
                     if ruler.contains(q) {
-                        let beat = ((q.x - x(0.0)) / self.beat_width).max(0.0) as f64;
+                        let beat = ((q.x - x(0.0)) / beat_width).max(0.0) as f64;
                         cx.asks.push(Ask::Play { from: beat.floor() });
                     } else if let Some(row) = (0..rows.len()).find(|r| row_rect(*r).contains(q)) {
                         *cx.pattern = rows[row].clone();
@@ -131,5 +134,6 @@ impl View for Song {
                 }
             }
         });
+        self.zoom.shown(&shown);
     }
 }

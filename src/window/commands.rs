@@ -5,7 +5,7 @@
 use egui::{pos2, vec2, Align2, Rect, Sense, Stroke};
 
 use super::layout::{local_beat, pattern, Drawn};
-use super::{header, show_code, theme, Cx, FileText, Mode, View};
+use super::{header, show_code, theme, Cx, FileText, Mode, TimeZoom, View};
 use crate::project::SONG;
 use crate::score::note_name;
 
@@ -16,7 +16,7 @@ const PLAYS: f32 = 22.0; // a row of what the pattern plays
 
 pub struct Commands {
     mode: Mode,
-    beat_width: f32,
+    zoom: TimeZoom,
     /// The pattern the zoom was fitted to: a pattern newly shown is fitted to the view's width.
     fitted: Option<String>,
     text: FileText,
@@ -24,7 +24,7 @@ pub struct Commands {
 
 impl Commands {
     pub fn new() -> Self {
-        Commands { mode: Mode::Code, beat_width: 48.0, fitted: None, text: FileText::default() }
+        Commands { mode: Mode::Code, zoom: TimeZoom::new(48.0, (6.0, 400.0)), fitted: None, text: FileText::default() }
     }
 
     pub fn showing(mut self, mode: Mode) -> Self {
@@ -62,14 +62,10 @@ impl View for Commands {
         if self.fitted.as_deref() != Some(cx.pattern.as_str()) {
             self.fitted = Some(cx.pattern.clone());
             let room = ui.available_width() - KEYS - 40.0;
-            self.beat_width = (room / d.length.max(1.0) as f32).clamp(6.0, 120.0);
+            self.zoom.beat_width = (room / d.length.max(1.0) as f32).clamp(6.0, 120.0);
         }
-        if ui.ui_contains_pointer() {
-            let (zoom, ctrl) = ui.input(|i| (i.smooth_scroll_delta.y, i.modifiers.ctrl || i.modifiers.command));
-            if ctrl && zoom != 0.0 {
-                self.beat_width = (self.beat_width * (1.0 + zoom * 0.004)).clamp(6.0, 400.0);
-            }
-        }
+        let area = self.zoom.area(ui, KEYS, egui::ScrollArea::both().id_salt("commands").auto_shrink([false, false]));
+        let beat_width = self.zoom.beat_width;
         let play_rows: Vec<String> = {
             let mut rows: Vec<String> = Vec::new();
             for p in &d.plays {
@@ -85,16 +81,19 @@ impl View for Commands {
         let lanes_top = roll_top + roll_h + 6.0;
         let tempo_h = if d.tempos.is_empty() { 0.0 } else { 24.0 };
         let height = lanes_top + d.lanes.len() as f32 * LANE + tempo_h + 20.0;
-        let width = KEYS + (d.length.max(1.0) as f32) * self.beat_width + 40.0;
+        let width = KEYS + (d.length.max(1.0) as f32) * beat_width + 40.0;
         let playhead = cx.playhead.and_then(|b| local_beat(cx.blocks, cx.pattern, b));
         let mut pick = None;
-        egui::ScrollArea::both().id_salt("commands").auto_shrink([false, false]).show(ui, |ui| {
+        let shown = area.show(ui, |ui| {
             let (response, painter) =
                 ui.allocate_painter(vec2(width.max(ui.available_width()), height.max(ui.available_height())), Sense::click());
             let t = theme::palette(ui);
             let o = response.rect.min + vec2(0.0, 18.0);
-            let x = |beat: f64| o.x + KEYS + beat as f32 * self.beat_width;
+            let x = |beat: f64| o.x + KEYS + beat as f32 * beat_width;
             let small = theme::mono(theme::SMALL);
+            // The names at the left (what is played, the notes, the knobs): drawn last, in a column
+            // that stays at the left when the view is scrolled along.
+            let mut labels: Vec<(f32, f32, Align2, String)> = Vec::new();
             // The ruler: a tick for each beat, a longer one and its number for each bar; the bars
             // dotted down through the rest. The end of the pattern: a solid line.
             let total = d.length.max(1.0).ceil() as usize;
@@ -104,7 +103,7 @@ impl View for Commands {
                 let bar = b % 4 == 0;
                 let at = x(b as f64);
                 painter.line_segment([pos2(at, o.y - if bar { 8.0 } else { 4.0 }), pos2(at, o.y - 1.0)], Stroke::new(1.0, t.fg));
-                if bar || self.beat_width > 30.0 {
+                if bar || beat_width > 30.0 {
                     painter.text(pos2(at + 3.0, o.y - 17.0), Align2::LEFT_TOP, b.to_string(), small.clone(), t.fg);
                 }
                 if bar && b > 0 && (b as f64) < d.length {
@@ -115,7 +114,7 @@ impl View for Commands {
             // What it plays: a box for each time, with what it is.
             for (row, target) in play_rows.iter().enumerate() {
                 let y = o.y + row as f32 * PLAYS;
-                painter.text(pos2(o.x + 4.0, y + PLAYS / 2.0), Align2::LEFT_CENTER, target, small.clone(), t.fg);
+                labels.push((4.0, y + PLAYS / 2.0, Align2::LEFT_CENTER, target.clone()));
                 for p in d.plays.iter().filter(|p| &p.target == target) {
                     let end = p.beats.map(|b| p.beat + b).unwrap_or(p.beat + 0.5);
                     let r = Rect::from_min_max(pos2(x(p.beat) + 1.0, y + 3.0), pos2(x(end).max(x(p.beat) + 4.0) - 1.0, y + PLAYS - 3.0));
@@ -147,7 +146,7 @@ impl View for Commands {
                         theme::dotted(&painter, &[pos2(o.x + KEYS, y + ROW), pos2(x(d.length), y + ROW)], t.fg);
                     }
                     if c || pitches <= 16 {
-                        painter.text(pos2(o.x + KEYS - 6.0, y + ROW / 2.0), Align2::RIGHT_CENTER, note_name(pitch), small.clone(), t.fg);
+                        labels.push((KEYS - 6.0, y + ROW / 2.0, Align2::RIGHT_CENTER, note_name(pitch)));
                     }
                 }
                 for n in &d.notes {
@@ -168,14 +167,14 @@ impl View for Commands {
                 let top = o.y + lanes_top + i as f32 * LANE;
                 let r = Rect::from_min_max(pos2(x(0.0), top), pos2(x(d.length), top + LANE - 8.0));
                 painter.rect_stroke(r, 0.0, Stroke::new(1.0, t.fg), egui::StrokeKind::Inside);
-                painter.text(pos2(o.x + 4.0, top + 2.0), Align2::LEFT_TOP, format!("{}\n{}", lane.node, lane.knob), small.clone(), t.fg);
+                labels.push((4.0, top + 2.0, Align2::LEFT_TOP, format!("{}\n{}", lane.node, lane.knob)));
                 let y = |v: f64| r.bottom() - 2.0 - ((v - lane.min) / (lane.max - lane.min)) as f32 * (r.height() - 4.0);
                 let points: Vec<egui::Pos2> = lane.points.iter().map(|(b, v)| pos2(x(*b), y(*v))).collect();
                 painter.add(egui::Shape::line(points, Stroke::new(1.5, t.fg)));
             }
             if !d.tempos.is_empty() {
                 let top = o.y + lanes_top + d.lanes.len() as f32 * LANE;
-                painter.text(pos2(o.x + 4.0, top + 4.0), Align2::LEFT_TOP, "tempo", small.clone(), t.fg);
+                labels.push((4.0, top + 4.0, Align2::LEFT_TOP, "tempo".into()));
                 for (beat, bpm) in &d.tempos {
                     painter.text(pos2(x(*beat) + 3.0, top + 4.0), Align2::LEFT_TOP, format!("{bpm} bpm"), small.clone(), t.fg);
                 }
@@ -183,7 +182,17 @@ impl View for Commands {
             if let Some(b) = playhead {
                 painter.line_segment([pos2(x(b), o.y - 17.0), pos2(x(b), o.y + height)], Stroke::new(2.0, t.accent));
             }
+            let left = o.x.max(ui.clip_rect().left());
+            if left > o.x {
+                let (top, end) = (response.rect.top(), response.rect.bottom());
+                painter.rect_filled(Rect::from_min_max(pos2(left, top), pos2(left + KEYS, end)), 0.0, t.bg);
+                painter.line_segment([pos2(left + KEYS, top), pos2(left + KEYS, end)], Stroke::new(1.0, t.fg));
+            }
+            for (dx, y, align, text) in labels {
+                painter.text(pos2(left + dx, y), align, text, small.clone(), t.fg);
+            }
         });
+        self.zoom.shown(&shown);
         if let Some(name) = pick {
             *cx.pattern = name;
         }
