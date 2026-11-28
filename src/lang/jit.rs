@@ -68,7 +68,7 @@ mod imp {
     use cranelift_jit::{JITBuilder, JITModule};
     use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 
-    use crate::lang::compile::{bin, f1, f2, f3, slot, Channel, FilterMode, Instr, NoteWhat, Program, F1, F2, F3};
+    use crate::lang::compile::{bin, f1, f2, f3, slot, Channel, FilterMode, Instr, NoteWhat, Obj, Program, F1, F2, F3};
     use crate::lang::parser::BinOp;
     use crate::lang::vm::{self, Ctx, Take, MOST_LOOP_PASSES};
 
@@ -258,16 +258,21 @@ mod imp {
             Instr::Fft { re, im, len, .. } => (vec![], vec![], vec![(re, len), (im, len)]),
             Instr::Back { .. } | Instr::Jmp { .. } | Instr::End => (vec![], vec![], vec![]),
             Instr::Jz { c, .. } => (vec![c], vec![], vec![]),
-            Instr::DelayRead { d, t, .. } => (vec![t], vec![d], vec![]),
-            Instr::DelayWrite { x, .. } => (vec![x], vec![], vec![]),
-            Instr::Filter { d, x, f, q, g, .. } => (vec![x, f, q, g], vec![d], vec![]),
-            Instr::Adsr { d, a, dc, s, r, .. } => (vec![slot::GATE, a, dc, s, r], vec![d], vec![]),
-            Instr::EnvDone { d, .. } | Instr::TakeLen { d, .. } | Instr::TakeFrames { d, .. } | Instr::TakeRate { d, .. } => {
-                (vec![], vec![d], vec![])
-            }
+            Instr::DelayRead { d, t, o } => (picked(o, vec![t]), vec![d], vec![]),
+            Instr::DelayWrite { x, o } => (picked(o, vec![x]), vec![], vec![]),
+            Instr::Filter { d, x, f, q, g, o, .. } => (picked(o, vec![x, f, q, g]), vec![d], vec![]),
+            Instr::Adsr { d, a, dc, s, r, o } => (picked(o, vec![slot::GATE, a, dc, s, r]), vec![d], vec![]),
+            Instr::EnvDone { d, o } => (picked(o, vec![]), vec![d], vec![]),
+            Instr::TakeLen { d, .. } | Instr::TakeFrames { d, .. } | Instr::TakeRate { d, .. } => (vec![], vec![d], vec![]),
             Instr::Take { d, at, .. } => (vec![at], vec![d], vec![]),
             Instr::TakeAt { d, i, .. } => (vec![i], vec![d], vec![]),
         }
+    }
+
+    /// The registers read, with the one that picks the object when it is picked as the sound plays.
+    fn picked(o: Obj, mut reads: Vec<u32>) -> Vec<u32> {
+        reads.extend(o.i);
+        reads
     }
 
     fn index_of<T: PartialEq>(all: &[T], x: &T) -> Result<i64, String> {
@@ -428,7 +433,7 @@ mod imp {
         let int = |b: &mut FunctionBuilder, x: i64| b.ins().iconst(types::I32, x);
         // The address of place `i` of the array at `base`, `len` long, as `vm::place` finds it: the
         // whole number below `i`, round past the end; the first place when `i` is not a number.
-        let place = |b: &mut FunctionBuilder, base: u32, len: u32, i: Value| -> Value {
+        let index = |b: &mut FunctionBuilder, len: u32, i: Value| -> Value {
             let a = b.ins().fabs(i);
             let inf = b.ins().f64const(f64::INFINITY);
             let finite = b.ins().fcmp(FloatCC::LessThan, a, inf);
@@ -439,11 +444,26 @@ mod imp {
             let up = b.ins().iadd_imm_s(r, len as i64);
             let r = b.ins().select(neg, up, r);
             let zero = b.ins().iconst(types::I64, 0);
-            let k = b.ins().select(finite, r, zero);
+            b.ins().select(finite, r, zero)
+        };
+        let place = |b: &mut FunctionBuilder, base: u32, len: u32, i: Value| -> Value {
+            let k = index(b, len, i);
             let k = b.ins().iadd_imm_s(k, base as i64);
             let off = b.ins().imul_imm_s(k, 8);
             let off = if ptr == types::I64 { off } else { b.ins().ireduce(ptr, off) };
             b.ins().iadd(regs_ptr, off)
+        };
+        // Which state object: a number, or picked as the sound plays (as `vm::which` does).
+        let object = |b: &mut FunctionBuilder, o: Obj| -> Value {
+            match o.i {
+                None => b.ins().iconst(types::I32, o.first as i64),
+                Some(r) => {
+                    let iv = read(b, r);
+                    let k = index(b, o.count as u32, iv);
+                    let k = b.ins().iadd_imm_s(k, o.first as i64);
+                    b.ins().ireduce(types::I32, k)
+                }
+            }
         };
         let truth = |b: &mut FunctionBuilder, c: Value| {
             let (one, zero) = (b.ins().f64const(1.0), b.ins().f64const(0.0));
@@ -648,32 +668,32 @@ mod imp {
                     open = false;
                 }
                 Instr::DelayRead { d, o, t } => {
-                    let ov = int(&mut b, o as i64);
+                    let ov = object(&mut b, o);
                     let tv = read(&mut b, t);
                     let v = call(&mut b, H::DelayRead, &[ctx_ptr, ov, tv, rate]).unwrap();
                     write(&mut b, d, v);
                 }
                 Instr::DelayWrite { o, x } => {
-                    let ov = int(&mut b, o as i64);
+                    let ov = object(&mut b, o);
                     let xv = read(&mut b, x);
                     call(&mut b, H::DelayWrite, &[ctx_ptr, ov, xv]);
                 }
                 Instr::Filter { mode, d, o, x, f, q, g } => {
                     let m = int(&mut b, index_of(&FilterMode::ALL, &mode)?);
-                    let ov = int(&mut b, o as i64);
+                    let ov = object(&mut b, o);
                     let (xv, fv, qv, gv) = (read(&mut b, x), read(&mut b, f), read(&mut b, q), read(&mut b, g));
                     let v = call(&mut b, H::Filter, &[ctx_ptr, m, ov, xv, fv, qv, gv, rate]).unwrap();
                     write(&mut b, d, v);
                 }
                 Instr::Adsr { d, o, a, dc, s, r } => {
-                    let ov = int(&mut b, o as i64);
+                    let ov = object(&mut b, o);
                     let gate = read(&mut b, slot::GATE);
                     let (av, dv, sv, rv) = (read(&mut b, a), read(&mut b, dc), read(&mut b, s), read(&mut b, r));
                     let v = call(&mut b, H::Adsr, &[ctx_ptr, ov, gate, av, dv, sv, rv, rate]).unwrap();
                     write(&mut b, d, v);
                 }
                 Instr::EnvDone { d, o } => {
-                    let ov = int(&mut b, o as i64);
+                    let ov = object(&mut b, o);
                     let v = call(&mut b, H::EnvDone, &[ctx_ptr, ov]).unwrap();
                     write(&mut b, d, v);
                 }

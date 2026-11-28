@@ -644,6 +644,8 @@ pub struct Song {
     tempo: TempoMap,
     /// Time spent rendering each node.
     cpu: Vec<Duration>,
+    /// Every sample timed (to measure), or one in 16 (playing).
+    time_all: bool,
 }
 
 impl Song {
@@ -689,6 +691,7 @@ impl Song {
             end_beat: timeline.end_beat,
             tempo: timeline.tempo,
             cpu: vec![Duration::ZERO; n],
+            time_all: false,
         })
     }
 
@@ -768,12 +771,15 @@ impl Song {
                     }
                     self.side_in[s] = sum;
                 }
-                // (the cost is timed on one sample in 16: timing every one would cost more than some nodes)
-                let timed = (self.clock + j as u64).is_multiple_of(16);
+                // To measure, every sample is timed. Playing, one in 16 is (timing every one would
+                // cost more than some nodes), at a place in each 16 picked at random, so work done
+                // every so many samples is timed as often as the rest.
+                let now = self.clock + j as u64;
+                let timed = self.time_all || (now & 15) == spread(now >> 4) & 15;
                 let started = timed.then(Instant::now);
-                let s = self.runs[i].sample(self.pos + j as u64, self.clock + j as u64, input, &self.side_in[..sides], rate);
+                let s = self.runs[i].sample(self.pos + j as u64, now, input, &self.side_in[..sides], rate);
                 if let Some(t) = started {
-                    self.cpu[i] += t.elapsed() * 16;
+                    self.cpu[i] += if self.time_all { t.elapsed() } else { t.elapsed() * 16 };
                 }
                 self.outs[i][0][j] = s[0];
                 self.outs[i][1][j] = s[1];
@@ -847,9 +853,16 @@ impl Song {
     }
 }
 
+/// A number that looks random, the same for the same `x` (SplitMix64's mixing).
+fn spread(x: u64) -> u64 {
+    let x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
 /// Plays a project from its start into a buffer, until the music and its tail are over.
 pub fn render(project: &Project, req: &Request) -> Result<Rendered, Diag> {
-    render_with_cost(project, req).map(|(r, _)| r)
+    rendered(project, req, false).map(|(r, _)| r)
 }
 
 /// What rendering took, as a share of the time the sound lasts: in all, and for each node (the
@@ -860,9 +873,15 @@ pub struct Cost {
     pub nodes: Vec<(String, f64)>,
 }
 
+/// Renders, and says what each node cost, every sample timed.
 pub fn render_with_cost(project: &Project, req: &Request) -> Result<(Rendered, Cost), Diag> {
+    rendered(project, req, true)
+}
+
+fn rendered(project: &Project, req: &Request, time_all: bool) -> Result<(Rendered, Cost), Diag> {
     let started = Instant::now();
     let mut song = Song::new(project, &req.start, req.tap.as_deref(), req.rate)?;
+    song.time_all = time_all;
     if req.interpret {
         song.interpret();
     }

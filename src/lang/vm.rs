@@ -1,6 +1,6 @@
 //! Runs compiled instrument code: one context (registers and state objects) a sample at a time.
 
-use super::compile::{bin, f1, f2, f3, slot, Channel, FilterMode, Instr, Program};
+use super::compile::{bin, f1, f2, f3, slot, Channel, FilterMode, Instr, Obj, Program};
 use super::dsp::{Fft, C};
 
 /// The most passes back to a loop's start one run of a block makes: past it, the loop is taken not
@@ -88,23 +88,32 @@ impl DelayLine {
 pub struct Svf {
     ic1: f64,
     ic2: f64,
+    /// The coefficients last worked out, and what they were worked out from (a filter whose
+    /// cutoff, q and gain stay put does not work them out again).
+    made: Option<(FilterMode, [u64; 4])>,
+    coef: [f64; 5],
 }
 
 impl Svf {
     fn run(&mut self, mode: FilterMode, x: f64, cutoff: f64, q: f64, db: f64, rate: f64) -> f64 {
-        let cutoff = if cutoff.is_finite() { cutoff.clamp(1.0, 0.49 * rate) } else { 1000.0 };
-        let q = if q.is_finite() { q.max(0.05) } else { 0.7 };
-        let a = 10f64.powf(if db.is_finite() { db.clamp(-60.0, 60.0) } else { 0.0 } / 40.0);
-        let tan = (std::f64::consts::PI * cutoff / rate).tan();
-        let (g, k) = match mode {
-            FilterMode::Peak => (tan, 1.0 / (q * a)),
-            FilterMode::Lowshelf => (tan / a.sqrt(), 1.0 / q),
-            FilterMode::Highshelf => (tan * a.sqrt(), 1.0 / q),
-            _ => (tan, 1.0 / q),
-        };
-        let a1 = 1.0 / (1.0 + g * (g + k));
-        let a2 = g * a1;
-        let a3 = g * a2;
+        let key = (mode, [cutoff.to_bits(), q.to_bits(), db.to_bits(), rate.to_bits()]);
+        if self.made != Some(key) {
+            let cutoff = if cutoff.is_finite() { cutoff.clamp(1.0, 0.49 * rate) } else { 1000.0 };
+            let q = if q.is_finite() { q.max(0.05) } else { 0.7 };
+            let a = 10f64.powf(if db.is_finite() { db.clamp(-60.0, 60.0) } else { 0.0 } / 40.0);
+            let tan = (std::f64::consts::PI * cutoff / rate).tan();
+            let (g, k) = match mode {
+                FilterMode::Peak => (tan, 1.0 / (q * a)),
+                FilterMode::Lowshelf => (tan / a.sqrt(), 1.0 / q),
+                FilterMode::Highshelf => (tan * a.sqrt(), 1.0 / q),
+                _ => (tan, 1.0 / q),
+            };
+            let a1 = 1.0 / (1.0 + g * (g + k));
+            let a2 = g * a1;
+            self.coef = [a1, a2, g * a2, k, a];
+            self.made = Some(key);
+        }
+        let [a1, a2, a3, k, a] = self.coef;
         let v3 = x - self.ic2;
         let v1 = a1 * self.ic1 + a2 * v3;
         let v2 = self.ic2 + a2 * self.ic1 + a3 * v3;
@@ -326,6 +335,15 @@ pub(crate) fn op_env_done(ctx: &Ctx, o: u16) -> f64 {
     }
 }
 
+/// Which state object an instruction works on, its index read from the registers when it is
+/// picked as the sound plays.
+pub(crate) fn which(o: Obj, regs: &[f64]) -> u16 {
+    match o.i {
+        Some(i) => o.first + place(regs[i as usize], o.count as u32) as u16,
+        None => o.first,
+    }
+}
+
 /// The place an index names in an array `len` long: past the end it comes round again (-1 is the
 /// last); a value that is not a number is the first.
 #[inline]
@@ -410,23 +428,27 @@ pub fn run(code: &[Instr], ctx: &mut Ctx, takes: &[Take], rate: f64) {
                 continue;
             }
             Instr::DelayRead { d, o, t } => {
-                let tv = r[t as usize];
+                let (o, tv) = (which(o, r), r[t as usize]);
                 ctx.regs[d as usize] = op_delay_read(ctx, o, tv, rate);
             }
             Instr::DelayWrite { o, x } => {
-                let v = r[x as usize];
+                let (o, v) = (which(o, r), r[x as usize]);
                 op_delay_write(ctx, o, v);
             }
             Instr::Filter { mode, d, o, x, f, q, g } => {
+                let o = which(o, r);
                 let (xv, fv, qv, gv) = (r[x as usize], r[f as usize], r[q as usize], r[g as usize]);
                 ctx.regs[d as usize] = op_filter(ctx, mode, o, xv, fv, qv, gv, rate);
             }
             Instr::Adsr { d, o, a, dc, s, r: rr } => {
-                let gate = r[slot::GATE as usize];
+                let (o, gate) = (which(o, r), r[slot::GATE as usize]);
                 let (av, dv, sv, rv) = (r[a as usize], r[dc as usize], r[s as usize], r[rr as usize]);
                 ctx.regs[d as usize] = op_adsr(ctx, o, gate, av, dv, sv, rv, rate);
             }
-            Instr::EnvDone { d, o } => ctx.regs[d as usize] = op_env_done(ctx, o),
+            Instr::EnvDone { d, o } => {
+                let o = which(o, r);
+                ctx.regs[d as usize] = op_env_done(ctx, o)
+            }
             Instr::Take { ch, d, t, at } => r[d as usize] = takes[t as usize].read(ch, r[at as usize]),
             Instr::TakeLen { d, t } => r[d as usize] = takes[t as usize].seconds(),
             Instr::End => {

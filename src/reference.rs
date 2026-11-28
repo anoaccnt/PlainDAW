@@ -214,23 +214,30 @@ Built-in values in `process`:
   starts (at a note's start in a voice; when the song starts in `process`).
 - `delay NAME SECONDS`: a delay line holding up to SECONDS. `NAME.write(x)` adds a sample;
   `NAME.read(seconds)` gives what was written that long ago (read before you write: 1 sample is the
-  least).
-- `filter NAME`: a filter. `NAME.lp(x, cutoff, q)` low-pass, `.hp` high-pass, `.bp` band-pass,
-  `.notch`, `.allpass` (the phase turned, the level kept: for phasers and diffusion); cutoff in Hz,
-  q from 0.05 (0.7 is flat). For EQ, with a gain in dB: `NAME.peak(x, freq, q, db)` (a bell),
-  `.lowshelf(x, freq, q, db)`, `.highshelf(x, freq, q, db)`. Call it once per sample.
+  least). It moves on with each write, not with time: a sample not written is not there.
+- `filter NAME`: a filter. `NAME.lp(x, cutoff, q)` low-pass, `.hp` high-pass, `.bp` band-pass (at
+  its centre it gives q times what comes in: divide by q for the same level), `.notch`, `.allpass`
+  (the phase turned, the level kept: for phasers and diffusion); cutoff in Hz, q from 0.05 (0.7 is
+  flat). For EQ, with a gain in dB: `NAME.peak(x, freq, q, db)` (a bell),
+  `.lowshelf(x, freq, q, db)`, `.highshelf(x, freq, q, db)`. Each call moves it on one sample: call
+  it once a sample.
 - `env NAME` (in a voice): `NAME.adsr(attack, decay, sustain, release)` gives an envelope 0 to 1
   that follows `gate` (times in seconds, sustain 0 to 1); `NAME.done` is 1 once its release is over.
+  Each call moves it on one sample.
+- A call that does not happen (in an `if`, or a side of `? :`, not taken) leaves the filter,
+  envelope or delay as it was: it goes on from there at its next call, as if the samples between
+  had not been. `&&` and `||` work out both their sides, so a call in one always happens.
 - `let NAME = VALUE`: a name for a value, this sample only.
 - `NAME = VALUE`: sets a `var`, a `let`, or a value marked "set it". `NAME += VALUE` adds to it;
   `-=`, `*=` and `/=` likewise.
 - `if CONDITION {{ … }} else if … {{ … }} else {{ … }}`
 - `for i in A .. B {{ … }}`: the block for i = A, A + 1, … B, both ends included (none when B < A).
-  When A and B are known when the code is read (numbers, lengths, `let`s of numbers) and the
-  block's loops of that kind make 4096 passes at most in all, the loop is written out then: i is a
-  number in each pass, so `f[i].lp(…)` and an index checked against the array's end work, and it
-  costs no more than its passes one after another. Any other `for` runs as the sound plays, i a
-  value then.
+  It runs as the sound plays, i a value then. A short loop is written out when the code is read
+  instead: one whose A and B are known then (numbers, lengths, `let`s of numbers), while the
+  loops written out in its block make 64 passes at most in all (taken in the order they come). In
+  one written out, i is a number in each pass: an index of i is checked against the array's end
+  before anything plays, and the loop costs nothing of its own. Either way, the sound is the
+  same.
 - `while CONDITION {{ … }}`: the block again and again while CONDITION is not 0. `break` leaves
   the loop; `continue` goes on to its next pass. A run of a block that makes more than 4000000
   passes back to a loop's start is stopped there (a loop that does not end), and that code runs
@@ -247,7 +254,8 @@ Arrays: state of many places (oscillators, partials, grains, bands, buffers, fra
   must be inside the array, or it is a mistake; one worked out as the sound plays comes round past
   the end (-1 is the last), as for a wavetable: `table[floor(phase * table.length)]`.
 - `filter NAME[N]`, `delay NAME[N] SECONDS`, `env NAME[N]`: N of them. Use one as
-  `NAME[i].lp(…)`, with i known when the code is read (a number or a loop's counter).
+  `NAME[i].lp(…)`: i known when the code is read must be one of them (0 to N - 1); one worked out
+  as the sound plays comes round past the end, as for arrays (a grain picks its filter so).
 
 Whatever is known when the code is read is worked out then (a `let` of numbers never set again,
 `2 * pi`, `ratios.length - 1`), and only what changes with the sound is left to run.
@@ -287,6 +295,35 @@ A note that takes over the one before, sliding to it:
 A side input:
 
 {duck}
+### Cost
+
+What a node costs is the time its code takes, every time it runs: `opendaw measure` gives it for
+each node, as a share of the time the sound lasts (100% is all of it: live, keep the whole song
+well below). Code runs this often each second, at 48000 samples a second:
+
+- a `voice`: 48000 times for each note sounding;
+- `process` without `outl`/`outr`: 96000 times (once for each side, each with its own state);
+  with them, 48000.
+
+So a run that takes 10 µs costs 48% as a stereo `process` (`outl`/`outr`), 96% as a `process` run
+for each side, and 48% for each note in a voice. What things take, roughly (compiled, on one core
+of a recent laptop; an older or slower machine takes longer, and `--interpret` about ten times
+longer):
+
+- a pass of a loop run as the sound plays: about 1 ns of its own, plus its body;
+- `+ - * / < == && ? :` and the like: under 1 ns; `%`: about 1.5 ns;
+- reading or setting an array's place: about 1 ns;
+- `sin`, `cos`, `sine`, `exp`, `pow` and the like: 10 to 15 ns; `noise()`: about 2 ns;
+- a filter call: about 10 ns (about 25 when its cutoff, q or gain changed since its last call);
+- a delay's read: about 12 ns;
+- `fft` or `ifft`: about 3 µs at 256 points, 11 µs at 1024, 57 µs at 4096, 290 µs at 16384,
+  each time it is called.
+
+A direct convolution with a response N samples long is N passes a sample: 4096 passes of a
+multiply and add cost about 90% as a `process` for each side (150% with a `%` in the index). The
+same with `fft` (overlap-add in frames, or a long response in partitions) costs a few %. What is
+too slow to play live still renders.
+
 ## Patterns
 
 A pattern is a file `score/NAME.pat`: one command a line, `TIME TARGET VERB …`, the time in beats

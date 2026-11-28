@@ -664,6 +664,31 @@ process {
 }
 
 #[test]
+fn state_objects_can_be_picked_as_the_sound_plays() {
+    // Filters and delays named by a number, and the same picked by a loop's counter as the sound
+    // plays (one of them round past the end): the same sound.
+    let known = "in audio\nout audio\nprocess {\n filter f[3]\n delay d[2] 0.01\n d[0].write(in)\n d[1].write(in)\n \
+                 let s = f[0].lp(in, 300, 1) + f[1].hp(in, 2000, 1) + f[2].bp(in, 800, 2)\n out = s + d[0].read(0.001) + d[1].read(0.002)\n}\n";
+    let picked = "in audio\nout audio\nknob n 1 .. 3 = 3\nprocess {\n filter f[3]\n delay d[2] 0.01\n for k in 0 .. n - 2 {\n d[k].write(in)\n }\n \
+                  let s = 0\n for i in 0 .. n - 1 {\n if i == 0 {\n s += f[i].lp(in, 300, 1)\n }\n if i == 1 {\n s += f[i + 3].hp(in, 2000, 1)\n }\n \
+                  if i == 2 {\n s += f[i].bp(in, 800, 2)\n }\n }\n let e = 0\n for k in 0 .. n - 2 {\n e += d[k].read(0.001 * (k + 1))\n }\n out = s + e\n}\n";
+    let render_with = |name: &str, fx: &str| {
+        song(&project(
+            name,
+            &[
+                ("graph", "src -> fx -> out\n"),
+                ("nodes/src.node", "out audio\nprocess {\n out = noise()\n}\n"),
+                ("nodes/fx.node", fx),
+                ("score/song.pat", "length 1\n"),
+            ],
+        ))
+    };
+    let (a, b) = (render_with("objects-known", known), render_with("objects-picked", picked));
+    assert!(a.left.iter().any(|&x| x != 0.0));
+    assert!(a == b, "{}", first_difference(&a, &b));
+}
+
+#[test]
 fn sound_code_can_hold_its_notes_itself() {
     // No `voice`: the sound code reads the notes held, and plays them its own way (here, it gives
     // how many there are, and their pitches' sum, and the newest's id and age).

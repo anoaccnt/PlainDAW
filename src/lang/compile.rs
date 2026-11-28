@@ -6,9 +6,9 @@
 //! the beginning of the context: at a note's start for a voice, when the song starts for the sound
 //! code.
 //!
-//! Loops are written out when the code is read: their bounds are numbers known then, and in each
-//! pass the counter is a number too, so `phase[i]` is one register and an index past an array's end
-//! is a mistake before anything plays. Whatever can be worked out when the code is read is (a
+//! Short loops are written out when the code is read: their bounds are numbers known then, and in
+//! each pass the counter is a number too, so `phase[i]` is one register and an index past an array's
+//! end is a mistake before anything plays. Longer ones (and any other) run as the sound plays. Whatever can be worked out when the code is read is (a
 //! constant `let`, `ratios.length - 1`, `2 * pi`): only what changes with the sound is left to run.
 //! A node's own functions (`fn`) are written out where they are used, the same way.
 
@@ -511,6 +511,21 @@ pub enum Channel {
     Right,
 }
 
+/// Which of a block's state objects an instruction works on: `first`, or one of the `count` from
+/// it, picked as the sound plays by the register `i` (round past the end, as an array's place is).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Obj {
+    pub first: u16,
+    pub count: u16,
+    pub i: Option<u32>,
+}
+
+impl Obj {
+    pub fn one(first: u16) -> Self {
+        Obj { first, count: 1, i: None }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Instr {
     Copy {
@@ -601,17 +616,17 @@ pub enum Instr {
     },
     DelayRead {
         d: u32,
-        o: u16,
+        o: Obj,
         t: u32,
     },
     DelayWrite {
-        o: u16,
+        o: Obj,
         x: u32,
     },
     Filter {
         mode: FilterMode,
         d: u32,
-        o: u16,
+        o: Obj,
         x: u32,
         f: u32,
         q: u32,
@@ -620,7 +635,7 @@ pub enum Instr {
     },
     Adsr {
         d: u32,
-        o: u16,
+        o: Obj,
         a: u32,
         dc: u32,
         s: u32,
@@ -628,7 +643,7 @@ pub enum Instr {
     },
     EnvDone {
         d: u32,
-        o: u16,
+        o: Obj,
     },
     Take {
         ch: Channel,
@@ -696,7 +711,7 @@ pub struct Decls<'a> {
 /// The most places an array has; the most passes the loops of a block written out when the code
 /// is read make in all (any other loop runs as the sound plays).
 pub const MOST_PLACES: usize = 1 << 20;
-pub const MOST_PASSES: usize = 4096;
+pub const MOST_PASSES: usize = 64;
 /// The most state objects of a kind in one array.
 pub const MOST_OBJECTS: usize = 256;
 
@@ -720,7 +735,7 @@ enum Sym {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Obj {
+struct ObjDecl {
     kind: ObjKind,
     first: u16,
     count: u16,
@@ -735,7 +750,7 @@ struct Comp<'a> {
     block: &'a [Stmt],
     scopes: Vec<HashMap<String, Sym>>,
     vars: HashMap<String, Sym>,
-    objects: HashMap<String, Obj>,
+    objects: HashMap<String, ObjDecl>,
     consts: HashMap<u64, u32>,
     presets: Vec<(u32, f64)>,
     nregs: u32,
@@ -843,7 +858,7 @@ pub fn compile_block(kind: Kind, block: &Block, decls: Decls, file: &str) -> Res
                         c.envs as usize - n
                     }
                 };
-                c.objects.insert(name.clone(), Obj { kind: *obj, first: first as u16, count: n as u16, array: count.is_some() });
+                c.objects.insert(name.clone(), ObjDecl { kind: *obj, first: first as u16, count: n as u16, array: count.is_some() });
             }
             _ => {}
         }
@@ -1652,19 +1667,16 @@ impl<'a> Comp<'a> {
             return Err(self.unknown(obj, pos));
         };
         let o_id = match (o.array, index) {
-            (false, None) => o.first,
+            (false, None) => Obj::one(o.first),
             (false, Some(i)) => return Err(self.err(i.pos(), format!("`{obj}` is one, not an array"))),
             (true, None) => {
                 return Err(self.err(pos, format!("`{obj}` is {} of them: say which, as `{obj}[i].{method}…`", o.count)));
             }
             (true, Some(i)) => match self.konst(i) {
-                Some(k) if k.fract() == 0.0 && k >= 0.0 && k < o.count as f64 => o.first + k as u16,
+                Some(k) if k.fract() == 0.0 && k >= 0.0 && k < o.count as f64 => Obj::one(o.first + k as u16),
                 Some(k) => return Err(self.err(i.pos(), format!("`{obj}` has {} of them, 0 .. {}: there is no {k}", o.count, o.count - 1))),
-                None => {
-                    return Err(
-                        self.err(i.pos(), format!("which of `{obj}` must be known when the code is read: a number or a loop's counter"))
-                    )
-                }
+                // Worked out as the sound plays: round past the end, as an array's place is.
+                None => Obj { first: o.first, count: o.count, i: Some(self.expr(i)?) },
             },
         };
         let o_kind = o.kind;
@@ -1958,8 +1970,9 @@ mod tests {
         assert!(msg("process {\n var a[in] = 0\n}").contains("known when the code is read"));
         assert!(msg("process {\n for i in 0 .. 3 {\n i = 1\n }\n}").contains("cannot be set"));
         assert!(msg("knob n 1 .. 8 = 4\nprocess {\n for i in 0 .. n {\n i = 1\n }\n}").contains("counts the loop"));
-        assert!(msg("knob n 1 .. 8 = 4\nprocess {\n filter f[8]\n for i in 0 .. n {\n out = f[i].lp(in, 100, 1)\n }\n}")
-            .contains("must be known"));
+        // One of several picked as the sound plays is fine; one known to be past the end is not.
+        assert!(compile("knob n 1 .. 8 = 4\nprocess {\n filter f[8]\n for i in 0 .. n {\n out = f[i].lp(in, 100, 1)\n }\n}").is_ok());
+        assert!(msg("process {\n filter f[8]\n out = f[8].lp(in, 100, 1)\n}").contains("there is no 8"));
         assert!(msg("process {\n break\n}").contains("belong in a loop"));
         assert!(msg("process {\n var a[4] = 0\n var b[8] = 0\n fft(a, b)\n}").contains("one length"));
         assert!(msg("process {\n var a[4] = 0\n fft(a, in)\n}").contains("`in` is not one"));
@@ -1969,7 +1982,7 @@ mod tests {
         assert!(msg("process {\n out = [1, 2]\n}").contains("gives an array its values"));
         assert!(msg("process {\n filter f[3]\n out = f.lp(in, 100, 1)\n}").contains("say which"));
         assert!(msg("process {\n filter f[3]\n out = f[3].lp(in, 100, 1)\n}").contains("there is no 3"));
-        assert!(msg("process {\n filter f[3]\n out = f[floor(in)].lp(in, 100, 1)\n}").contains("must be known"));
+        assert!(compile("process {\n filter f[3]\n out = f[floor(in)].lp(in, 100, 1)\n}").is_ok());
         // functions
         assert!(msg("fn f(x) = x + y\nprocess {\n out = 0\n}").contains("`y` is not one of the function's values"));
         assert!(msg("fn f(x) = g(x)\nprocess {\n out = 0\n}").contains("no function `g`"));

@@ -67,16 +67,18 @@ a file with a mistake is reported while the last good version goes on playing.
 
 - **Rust.** The engine runs code an AI writes, and nothing around it can corrupt memory. It
   builds for every platform from one source.
-- **Instruments are written in a language of our own**, made for this one job and interpreted for
-  now. There is no memory to manage. State is declared at the top of a block and starts fresh with
+- **Instruments are written in a language of our own**, made for this one job and compiled to native
+  code. There is no memory to manage. State is declared at the top of a block and starts fresh with
   each note. Every mistake is caught when the file is read, with its line and column.
-- **Loops are written out when the code is read.** Their bounds are numbers known then (numbers,
-  lengths, `let`s of numbers), so in each pass the counter is a number: `phase[i]` is one register,
-  and an index past an array's end is a mistake before anything plays. Whatever is known when the
-  code is read is worked out then (constants are folded, a branch known then is the only one
-  kept), so a loop costs what its passes would written out. A block may make 4096 passes in all.
-  An index worked out as the sound plays (a wavetable) is read and written at run time, coming
-  round past the end. Arrays of state (`var x[8]`, `filter f[16]`, `delay d[4] 0.5`) and lists
+- **Short loops are written out when the code is read.** Their bounds are numbers known then
+  (numbers, lengths, `let`s of numbers), so in each pass the counter is a number: `phase[i]` is one
+  register, and an index past an array's end is a mistake before anything plays. Whatever is known
+  when the code is read is worked out then (constants are folded, a branch known then is the only
+  one kept). A block writes out 64 passes in all; longer loops run as the sound plays, which is
+  faster for them (written out, 4096 passes were five times slower than run, and took 43 s to
+  compile). An index worked out as the sound plays (a wavetable, a filter of several picked by a
+  grain) is read and written at run time, coming round past the end. Arrays of state (`var x[8]`,
+  `filter f[16]`, `delay d[4] 0.5`) and lists
   (`let ratios = [1, 2.76, 5.4]`, kept as presets when they are numbers never set) give many
   oscillators, partials, grains or bands. `+=` and the like. A node's own functions (`fn`, one
   expression or `let`s then a value) are written out where they are used, seeing only their values,
@@ -96,8 +98,14 @@ a file with a mistake is reported while the last good version goes on playing.
   the next (the song renders sample by sample across the nodes, not node by node across a
   block); a node hears what the nodes before it in the order made at this sample, and the wire
   that closes a circle brings what was made a sample before. So a circle delays by exactly one
-  sample, and the sound is the same to the bit whatever the size of the blocks. A node's cost is
-  timed on one sample in 16.
+  sample, and the sound is the same to the bit whatever the size of the blocks. To measure, a
+  node's cost is timed on every sample; playing, on one in 16, at a place in each 16 picked at
+  random (on a fixed one, work done every 512 samples was timed every time or never).
+- **The reference has a cost guide:** how often each block runs, and what things take, measured
+  (a pass of a loop about 1 ns, a function 10 to 15 ns, a filter about 10 ns, `fft` 11 µs at
+  1024 points). A filter works its coefficients out again only when its cutoff, q or gain change
+  (27 ns a call before, 11.5 after). The reference also says what a band-pass gives at its centre
+  (q times), and that a filter, envelope or delay whose call does not happen stays as it was.
 - **Per-note expression:** a note named with `as NAME` takes commands of its own, in the same
   pattern (each time the pattern plays, its own notes): `bend` (its pitch moved, at once or over
   beats; `pitch` and `freq` follow) and `set`/`ramp` of its node's `expression`s (values of each
