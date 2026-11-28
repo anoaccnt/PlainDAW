@@ -31,7 +31,7 @@ const USAGE: &str = "opendaw: a minimal, AI-friendly DAW
   opendaw play FOLDER       the song through the sound card (Ctrl+C stops)
   opendaw devices           the sound card outputs there are
   opendaw tool NAME FILE    an edit done once: normalize, reverse or cut a take; quantize a pattern
-  opendaw reference         how the files are written
+  opendaw reference [FOLDER] how the files are written, and where this program and the song are
 
 render and measure also take:
   --pattern NAME   a pattern instead of the song
@@ -226,7 +226,11 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "reference" => {
-            print!("{}", reference::reference());
+            let song = rest.first().map(Path::new);
+            if song.is_some_and(|s| !s.is_dir()) {
+                return usage(format!("{} is not a project folder", rest[0]));
+            }
+            print!("{}", reference::for_ai(song));
             ExitCode::SUCCESS
         }
         "new" => {

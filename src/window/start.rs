@@ -151,15 +151,15 @@ impl StartPage {
                     ui.add_space(18.0);
                     ui.heading("With an AI");
                     ui.label(
-                        "Give your AI the reference: how the files are written. Then ask it for a song, or a sound: it writes \
-                         the files in the song's folder, and the window plays every change, and says what is wrong if \
-                         something is.",
+                        "Give your AI the reference: how the files are written, and where the program and your songs are. \
+                         Then ask it for a song, or a sound. An AI that can run commands (Claude Code and the like) works in \
+                         the song's folder itself; one in a chat writes the files for you to save there. The window plays \
+                         every change, and says what is wrong if something is.",
                     );
-                    if ui.button("Copy the reference").clicked() {
-                        ui.ctx().copy_text(crate::reference::reference());
+                    if ui.button("Copy the reference").on_hover_text("inside a song, the reference names that song too").clicked() {
+                        ui.ctx().copy_text(crate::reference::for_ai(None));
                         self.said = "The reference is copied: paste it to your AI.".into();
                     }
-                    ui.label("An AI that can run commands (Claude Code and the like) can work in the folder itself: tell it to run `opendaw help`.");
                     if !self.said.is_empty() {
                         ui.add_space(8.0);
                         ui.label(&self.said);

@@ -126,12 +126,13 @@ From a terminal:
   $1 help                         every command
 
 With an AI:
-  In the window, "Copy the reference" puts how the files are written on the clipboard: paste it
-  to your AI, ask it for a song or a sound, and put the files it writes in the song's folder
-  ("Show the folder" opens it). The window plays every change and says what is wrong, if
-  anything is. An AI that can run commands (Claude Code and the like) can work in the folder
-  itself: tell it to run "$1 help". It writes the files, "check" says what is wrong,
-  "measure --notes" and "compare" let it hear what it made.
+  In the window, "Copy the reference" puts on the clipboard how the files are written, and where
+  the program and the song are: paste it to your AI and ask it for a song or a sound. An AI that
+  can run commands (Claude Code and the like) works in the song's folder itself: it writes the
+  files, "check" says what is wrong, "measure --notes" and "compare" let it hear what it made.
+  An AI in a chat writes the files for you to save in the song's folder ("Show the folder" opens
+  it). The window plays every change and says what is wrong, if anything is.
+  ("$1 reference FOLDER" prints the same, for a song.)
 
 THIRD-PARTY-LICENSES.txt: the libraries built into it, with their licences. openDAW's own licence
 is not decided yet.

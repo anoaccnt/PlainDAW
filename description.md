@@ -19,12 +19,12 @@ opendaw play song --watch   through the sound card; a changed file takes over wh
 opendaw tool …              normalize, reverse or cut a take; quantize a pattern
 opendaw                     the window, on its start page (also a double-click)
 opendaw open song           the window, on a song
-opendaw reference           how the files are written, for a person or an AI
+opendaw reference [song]    how the files are written, and where the program and the song are
 ```
 
 The window opens on a start page when no song is given: the songs in the `songs` folder next to
 the program, "New song" (a starter song, opened at once), any other folder, and "Copy the
-reference" for an AI in a chat. The program writes nothing anywhere else on the system: its
+reference" for an AI. The program writes nothing anywhere else on the system: its
 folder carries the songs with it. Inside a song, "Songs" goes back, "Show the folder" opens the
 song's folder in the file manager, "Copy the reference" is there too.
 
@@ -120,6 +120,11 @@ a file with a mistake is reported while the last good version goes on playing.
 - **The reference is generated from the code.** Its tables of built-in values and functions come
   from the compiler, its examples are the starter project's files, and tests check that every
   example compiles and that every built-in is explained.
+- **The reference says where things are.** Handed to an AI (`opendaw reference [song]`, either
+  "Copy the reference"), it starts with the program's whole path (it is installed nowhere, so it
+  must be run by its path) and the song's folder, or the songs folder, quoted as a terminal takes
+  them; then how to work: by running commands in the song's folder, or, in a chat, by answering
+  with whole files for the person to save. One text for every AI.
 
 ## The project format
 

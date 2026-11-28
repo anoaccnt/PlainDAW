@@ -247,8 +247,12 @@ impl App {
                     self.status = e;
                 }
             }
-            if ui.small_button("Copy the reference").on_hover_text("how the files are written: paste it to your AI").clicked() {
-                ui.ctx().copy_text(crate::reference::reference());
+            if ui
+                .small_button("Copy the reference")
+                .on_hover_text("how the files are written, and where this song and the program are: paste it to your AI")
+                .clicked()
+            {
+                ui.ctx().copy_text(crate::reference::for_ai(Some(&self.options.folder)));
                 self.status = "the reference is copied: paste it to your AI".into();
             }
             ui.separator();

@@ -1,9 +1,52 @@
 //! `opendaw reference`: everything a person or an AI needs to write a project. The tables of
 //! built-in values and functions come from the language itself, and every example in it is
 //! checked by the tests, so it says what the program does.
+//!
+//! Handed to an AI (`opendaw reference`, the window's "Copy the reference"), it starts with where
+//! things are: the program is installed nowhere, so an AI must call it by its path, and must know
+//! which folder is the song.
+
+use std::path::Path;
 
 use crate::lang::compile::{builtins, Kind, FUNCTIONS};
-use crate::starter;
+use crate::{platform, starter};
+
+/// The reference for an AI: where this program and the song are, how to work on it (by running
+/// commands, or by writing the files for the person to save), then the reference.
+pub fn for_ai(song: Option<&Path>) -> String {
+    let song = song.map(|s| std::path::absolute(s).unwrap_or_else(|_| s.to_path_buf()));
+    format!("{}\n{}", whereabouts(&platform::program(), song.as_deref(), &platform::songs_folder()), reference())
+}
+
+/// A path as a terminal takes it: in quotes, so spaces and backslashes stay as they are.
+fn quoted(path: &Path) -> String {
+    format!("\"{}\"", path.display())
+}
+
+fn whereabouts(program: &Path, song: Option<&Path>, songs: &Path) -> String {
+    let run = quoted(program);
+    let powershell = if cfg!(windows) { format!(" (in PowerShell, put `&` before it: `& {run} help`)") } else { String::new() };
+    let (the_song, check) = match song {
+        Some(song) => (format!("The song is the folder `{}`: its files are the song.", song.display()), quoted(song)),
+        None => {
+            let new = quoted(&songs.join("NAME"));
+            (format!("Songs are folders in `{}`; `{run} new {new}` starts one.", songs.display()), new)
+        }
+    };
+    format!(
+        // (one line a paragraph: the paths make lines of any length)
+        r#"# Working on a song with openDAW
+
+`opendaw`, wherever this reference says it, is this program: `{program}`. It is installed nowhere, so run it by that path: `{run} help`{powershell}.
+
+{the_song}
+
+- **If you can run commands**, work in the song's folder: write its files, then `{run} check {check}` says what is wrong, if anything, and `{run} help` lists every command (to render the song, to measure it, to hear which notes come out). The person may have the window open on the song: it plays each file as soon as it is saved.
+- **If you cannot** (in a chat), answer with each file you write or change, whole, under its path in the song (`nodes/pad.node`, `score/verse.pat`), for the person to save in the song's folder.
+"#,
+        program = program.display()
+    )
+}
 
 fn table(kind: Kind) -> String {
     builtins(kind)
@@ -234,6 +277,17 @@ mod tests {
             rest = &after[body_end + 3..];
         }
         assert_eq!(count, 5);
+    }
+
+    /// An AI is told the program and the song by their whole paths, quoted, spaces and all.
+    #[test]
+    fn says_where_things_are() {
+        let program = Path::new("/home/a b/opendaw/opendaw");
+        let text = whereabouts(program, Some(Path::new("/home/a b/opendaw/songs/song-1")), Path::new("/x"));
+        assert!(text.contains(r#"`"/home/a b/opendaw/opendaw" check "/home/a b/opendaw/songs/song-1"`"#), "{text}");
+        assert!(text.contains("The song is the folder `/home/a b/opendaw/songs/song-1`"));
+        let text = whereabouts(program, None, Path::new("/home/a b/opendaw/songs"));
+        assert!(text.contains(r#"new "/home/a b/opendaw/songs/NAME""#), "{text}");
     }
 
     #[test]

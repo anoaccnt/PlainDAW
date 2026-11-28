@@ -2,6 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
+/// The program itself: its whole path.
+pub fn program() -> PathBuf {
+    std::env::current_exe().unwrap_or_else(|_| PathBuf::from(if cfg!(windows) { "opendaw.exe" } else { "opendaw" }))
+}
+
 /// The folder the program itself is in.
 pub fn program_folder() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."))
