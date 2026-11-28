@@ -403,6 +403,11 @@ pub enum FilterMode {
     Hp,
     Bp,
     Notch,
+    Allpass,
+    /// A bell: `g` dB at the frequency, nothing far from it.
+    Peak,
+    Lowshelf,
+    Highshelf,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -491,6 +496,8 @@ pub enum Instr {
         x: u32,
         f: u32,
         q: u32,
+        /// The gain in dB, for the shapes that take one.
+        g: u32,
     },
     Adsr {
         d: u32,
@@ -852,7 +859,9 @@ impl<'a> Comp<'a> {
             }
             let how = match o.kind {
                 ObjKind::Delay => "`.read(seconds)` and `.write(x)`",
-                ObjKind::Filter => "`.lp(x, cutoff, q)`, `.hp`, `.bp` or `.notch`",
+                ObjKind::Filter => {
+                    "`.lp(x, cutoff, q)`, `.hp`, `.bp`, `.notch`, `.allpass`, or `.peak(x, freq, q, db)`, `.lowshelf`, `.highshelf`"
+                }
                 ObjKind::Env => "`.adsr(attack, decay, sustain, release)` and `.done`",
             };
             let which = if o.array { format!(" (one of them: `{name}[i]…`)") } else { String::new() };
@@ -1362,15 +1371,26 @@ impl<'a> Comp<'a> {
                 let a = self.args(args, 1, &name, pos)?;
                 self.emit(Instr::DelayWrite { o, x: a[0] });
             }
-            (ObjKind::Filter, "lp" | "hp" | "bp" | "notch", Some(args)) => {
+            (ObjKind::Filter, "lp" | "hp" | "bp" | "notch" | "allpass", Some(args)) => {
                 let a = self.args(args, 3, &name, pos)?;
                 let mode = match method {
                     "lp" => FilterMode::Lp,
                     "hp" => FilterMode::Hp,
                     "bp" => FilterMode::Bp,
-                    _ => FilterMode::Notch,
+                    "notch" => FilterMode::Notch,
+                    _ => FilterMode::Allpass,
                 };
-                self.emit(Instr::Filter { mode, d, o, x: a[0], f: a[1], q: a[2] });
+                let g = self.constant(0.0);
+                self.emit(Instr::Filter { mode, d, o, x: a[0], f: a[1], q: a[2], g });
+            }
+            (ObjKind::Filter, "peak" | "lowshelf" | "highshelf", Some(args)) => {
+                let a = self.args(args, 4, &name, pos)?;
+                let mode = match method {
+                    "peak" => FilterMode::Peak,
+                    "lowshelf" => FilterMode::Lowshelf,
+                    _ => FilterMode::Highshelf,
+                };
+                self.emit(Instr::Filter { mode, d, o, x: a[0], f: a[1], q: a[2], g: a[3] });
             }
             (ObjKind::Env, "adsr", Some(args)) => {
                 let a = self.args(args, 4, &name, pos)?;
@@ -1380,7 +1400,10 @@ impl<'a> Comp<'a> {
             _ => {
                 let (has, names): (&str, &[&str]) = match o_kind {
                     ObjKind::Delay => ("`.read(seconds)` and `.write(x)`", &["read", "write"]),
-                    ObjKind::Filter => ("`.lp(x, cutoff, q)`, `.hp(…)`, `.bp(…)` and `.notch(…)`", &["lp", "hp", "bp", "notch"]),
+                    ObjKind::Filter => (
+                        "`.lp(x, cutoff, q)`, `.hp(…)`, `.bp(…)`, `.notch(…)`, `.allpass(…)`, and `.peak(x, freq, q, db)`, `.lowshelf(…)`, `.highshelf(…)`",
+                        &["lp", "hp", "bp", "notch", "allpass", "peak", "lowshelf", "highshelf"],
+                    ),
                     ObjKind::Env => ("`.adsr(attack, decay, sustain, release)` and `.done`", &["adsr", "done"]),
                 };
                 let called = if args.is_none() { "" } else { "(…)" };

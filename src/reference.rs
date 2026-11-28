@@ -205,7 +205,9 @@ Built-in values in `process`:
   `NAME.read(seconds)` gives what was written that long ago (read before you write: 1 sample is the
   least).
 - `filter NAME`: a filter. `NAME.lp(x, cutoff, q)` low-pass, `.hp` high-pass, `.bp` band-pass,
-  `.notch`; cutoff in Hz, q from 0.05 (0.7 is flat). Call it once per sample.
+  `.notch`, `.allpass` (the phase turned, the level kept: for phasers and diffusion); cutoff in Hz,
+  q from 0.05 (0.7 is flat). For EQ, with a gain in dB: `NAME.peak(x, freq, q, db)` (a bell),
+  `.lowshelf(x, freq, q, db)`, `.highshelf(x, freq, q, db)`. Call it once per sample.
 - `env NAME` (in a voice): `NAME.adsr(attack, decay, sustain, release)` gives an envelope 0 to 1
   that follows `gate` (times in seconds, sustain 0 to 1); `NAME.done` is 1 once its release is over.
 - `let NAME = VALUE`: a name for a value, this sample only.

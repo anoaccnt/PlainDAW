@@ -64,7 +64,8 @@ impl DelayLine {
     }
 }
 
-/// A state-variable filter (the trapezoidal form): stable at every setting.
+/// A state-variable filter (the trapezoidal form, after Andrew Simper): stable at every setting,
+/// and every shape from the same two states.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Svf {
     ic1: f64,
@@ -72,11 +73,17 @@ pub struct Svf {
 }
 
 impl Svf {
-    fn run(&mut self, mode: FilterMode, x: f64, cutoff: f64, q: f64, rate: f64) -> f64 {
+    fn run(&mut self, mode: FilterMode, x: f64, cutoff: f64, q: f64, db: f64, rate: f64) -> f64 {
         let cutoff = if cutoff.is_finite() { cutoff.clamp(1.0, 0.49 * rate) } else { 1000.0 };
         let q = if q.is_finite() { q.max(0.05) } else { 0.7 };
-        let g = (std::f64::consts::PI * cutoff / rate).tan();
-        let k = 1.0 / q;
+        let a = 10f64.powf(if db.is_finite() { db.clamp(-60.0, 60.0) } else { 0.0 } / 40.0);
+        let tan = (std::f64::consts::PI * cutoff / rate).tan();
+        let (g, k) = match mode {
+            FilterMode::Peak => (tan, 1.0 / (q * a)),
+            FilterMode::Lowshelf => (tan / a.sqrt(), 1.0 / q),
+            FilterMode::Highshelf => (tan * a.sqrt(), 1.0 / q),
+            _ => (tan, 1.0 / q),
+        };
         let a1 = 1.0 / (1.0 + g * (g + k));
         let a2 = g * a1;
         let a3 = g * a2;
@@ -90,6 +97,10 @@ impl Svf {
             FilterMode::Bp => v1,
             FilterMode::Hp => x - k * v1 - v2,
             FilterMode::Notch => x - k * v1,
+            FilterMode::Allpass => x - 2.0 * k * v1,
+            FilterMode::Peak => x + k * (a * a - 1.0) * v1,
+            FilterMode::Lowshelf => x + k * (a - 1.0) * v1 + (a * a - 1.0) * v2,
+            FilterMode::Highshelf => a * a * x + k * (1.0 - a) * a * v1 + (1.0 - a * a) * v2,
         }
     }
 }
@@ -257,9 +268,9 @@ pub fn run(code: &[Instr], ctx: &mut Ctx, takes: &[Take], rate: f64) {
                 let v = r[x as usize];
                 ctx.delays[o as usize].push(v);
             }
-            Instr::Filter { mode, d, o, x, f, q } => {
-                let (xv, fv, qv) = (r[x as usize], r[f as usize], r[q as usize]);
-                let v = ctx.filters[o as usize].run(mode, xv, fv, qv, rate);
+            Instr::Filter { mode, d, o, x, f, q, g } => {
+                let (xv, fv, qv, gv) = (r[x as usize], r[f as usize], r[q as usize], r[g as usize]);
+                let v = ctx.filters[o as usize].run(mode, xv, fv, qv, gv, rate);
                 ctx.regs[d as usize] = v;
             }
             Instr::Adsr { d, o, a, dc, s, r: rr } => {
@@ -353,6 +364,32 @@ mod tests {
         };
         assert!(level(50.0) > 0.95);
         assert!(level(8000.0) < 0.01);
+    }
+
+    #[test]
+    fn the_eq_shapes_do_what_they_say() {
+        // The level a sine comes out at, through `out = <shape>` once it has settled.
+        let level = |shape: &str, hz: f64| {
+            let n = parse_node(&format!("process {{\n filter f\n out = f.{shape}\n}}")).unwrap();
+            let decls = Decls { knobs: &[], takes: &[], sides: &[], fns: &[] };
+            let p = compile_block(Kind::Process, n.process.as_ref().unwrap(), decls, "t").unwrap();
+            let mut ctx = Ctx::new(&p, 48000.0, 1);
+            let mut peak: f64 = 0.0;
+            for i in 0..48000 {
+                ctx.regs[slot::IN as usize] = (std::f64::consts::TAU * hz * i as f64 / 48000.0).sin();
+                run(&p.code, &mut ctx, &[], 48000.0);
+                if i > 24000 {
+                    peak = peak.max(ctx.regs[slot::POUT as usize].abs());
+                }
+            }
+            20.0 * peak.log10()
+        };
+        let near = |a: f64, b: f64| (a - b).abs() < 0.3;
+        assert!(near(level("peak(in, 1000, 1, 6)", 1000.0), 6.0));
+        assert!(near(level("peak(in, 1000, 1, 6)", 100.0), 0.0) && near(level("peak(in, 1000, 1, 6)", 10000.0), 0.0));
+        assert!(near(level("lowshelf(in, 1000, 0.7, -9)", 50.0), -9.0) && near(level("lowshelf(in, 1000, 0.7, -9)", 15000.0), 0.0));
+        assert!(near(level("highshelf(in, 1000, 0.7, 4)", 15000.0), 4.0) && near(level("highshelf(in, 1000, 0.7, 4)", 50.0), 0.0));
+        assert!(near(level("allpass(in, 1000, 0.7)", 300.0), 0.0) && near(level("allpass(in, 1000, 0.7)", 3000.0), 0.0));
     }
 
     #[test]

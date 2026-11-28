@@ -89,6 +89,9 @@ a file with a mistake is reported while the last good version goes on playing.
   as `key`, `key.l`, `key.r`, apart from its main input. The order of rendering counts every input,
   so what feeds a side input sounds first. In the window, a wire into a side input is dotted, with
   the input's name where it arrives.
+- **The filter has every shape of the same two states** (Simper's trapezoidal SVF): low-, high-,
+  band-pass, notch, all-pass, and for EQ a bell (`peak`) and shelves (`lowshelf`, `highshelf`),
+  with a gain in dB.
 - **More functions:** `blsaw` and `blsquare` (PolyBLEP: no aliasing), `fold` (a wavefolder),
   `smoothstep`, `asin`, `acos`, `atan`, `trunc`. The compiler and the VM share one implementation
   of every operator and function, so a value worked out when the code is read is the one the VM
