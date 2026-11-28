@@ -1,8 +1,11 @@
 //! The linked file: a terminal in the song's folder, for an AI that has only that file (in a
 //! container that shares one folder, say). The AI adds a command at the end of the file, as it
-//! would type it in a terminal in the song's folder; the window runs it there and adds what it
-//! printed below. The file is the whole state: the n-th answer answers the n-th command, so nothing
-//! runs twice, even after the window is opened again.
+//! would type it in a terminal in the song's folder; the window runs it there and puts what it
+//! printed right under it. The file is the whole state: a command with an answer under it is done,
+//! so nothing runs twice, even after the window is opened again.
+//!
+//! It stays short: when the AI adds commands, those answered before are cleared away (it has read
+//! them: it wrote after them), and the file is the explanation at its top and the commands at hand.
 //!
 //! It is not a shell: only the commands an AI needs to read and write a song's files, and the
 //! program's own, and only inside the song's folder (no path leaves it).
@@ -11,7 +14,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 /// An answer is fenced with tildes: files and the reference have fences of backticks.
 const ANSWER: &str = "~~~answer";
@@ -28,7 +31,7 @@ pub fn header() -> String {
     format!(
         r#"# openDAW: a terminal in a song's folder
 
-This file is linked to the openDAW window that has a song open. Add a command at the end of this file, on a line of its own, as you would type it in a terminal in the song's folder, and save: the window runs it there and adds what it printed below, in a block that starts with `{ANSWER}`. Wait for that before you add the next one. No answer after a few seconds (a render takes longer): the window is closed or the file is not linked; ask the person.
+This file is linked to the openDAW window that has a song open. Add a command at the end of this file, on a line of its own, as you would type it in a terminal in the song's folder, and save: the window runs it there and puts what it printed right under it, in a block that starts with `{ANSWER}`. Several commands added together run one after another. Wait for the answers before you add more: when you do, the commands answered before are cleared away, so the file stays short. No answer after a few seconds (a render takes longer): the window is closed or the file is not linked; ask the person.
 
 The commands:
 
@@ -67,47 +70,75 @@ fn heredoc(line: &str) -> Option<String> {
     (!word.is_empty()).then_some(word)
 }
 
-/// The commands in the file not yet answered, in order. A command still being written (its file's
-/// text not ended yet) waits.
-pub fn pending(text: &str) -> Vec<Asked> {
-    let (mut asked, mut answers) = (Vec::new(), 0);
-    let (mut in_answer, mut in_code) = (false, false);
-    let mut lines = text.lines();
-    while let Some(line) = lines.next() {
-        let line = line.trim_end();
-        if in_answer {
-            in_answer = line != END;
+/// A command in the file: what it asks, its lines as written, its last line, and whether an
+/// answer is under it.
+struct Item {
+    asked: Asked,
+    raw: String,
+    last: usize,
+    answered: bool,
+}
+
+/// The commands in the file, in order. A command still being written (its file's text not ended
+/// yet) and what follows it are left for later.
+fn items(text: &str) -> Vec<Item> {
+    let lines: Vec<&str> = text.lines().collect();
+    let (mut out, mut i, mut in_code) = (Vec::new(), 0, false);
+    while i < lines.len() {
+        let line = lines[i].trim_end();
+        if line == ANSWER {
+            while i < lines.len() && lines[i].trim_end() != END {
+                i += 1;
+            }
         } else if line.starts_with("```") {
             in_code = !in_code;
-        } else if in_code {
-            continue;
-        } else if line == ANSWER {
-            in_answer = true;
-            answers += 1;
-        } else if is_command(line) {
+        } else if !in_code && is_command(line) {
+            let start = i;
             let text = match heredoc(line) {
                 Some(end) => {
-                    let mut body = String::new();
-                    let mut ended = false;
-                    for l in lines.by_ref() {
-                        if l.trim_end() == end {
-                            ended = true;
-                            break;
-                        }
-                        body.push_str(l);
-                        body.push('\n');
+                    let mut j = i + 1;
+                    while j < lines.len() && lines[j].trim_end() != end {
+                        j += 1;
                     }
-                    if !ended {
+                    if j == lines.len() {
                         break;
                     }
+                    let body: String = lines[i + 1..j].iter().map(|l| format!("{l}\n")).collect();
+                    i = j; // (its end line)
                     Some(body)
                 }
                 None => None,
             };
-            asked.push(Asked { line: line.to_string(), text });
+            let answered = lines[i + 1..].iter().find(|l| !l.trim().is_empty()).is_some_and(|l| l.trim_end() == ANSWER);
+            let raw: String = lines[start..=i].iter().map(|l| format!("{l}\n")).collect();
+            out.push(Item { asked: Asked { line: line.to_string(), text }, raw, last: i, answered });
         }
+        i += 1;
     }
-    asked.into_iter().skip(answers).collect()
+    out
+}
+
+/// The commands in the file not yet answered, in order.
+pub fn pending(text: &str) -> Vec<Asked> {
+    items(text).into_iter().filter(|x| !x.answered).map(|x| x.asked).collect()
+}
+
+/// The file with the answer put right under its command (the first one not answered that asks
+/// it); none when the command is no longer there.
+pub fn with_answer(text: &str, asked: &Asked, said: &str) -> Option<String> {
+    let item = items(text).into_iter().find(|x| !x.answered && x.asked == *asked)?;
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out: String = lines[..=item.last].iter().map(|l| format!("{l}\n")).collect();
+    out.push_str(&answer(said));
+    out.extend(lines[item.last + 1..].iter().map(|l| format!("{l}\n")));
+    Some(out)
+}
+
+/// The file cleared: the explanation at its top, and the commands not yet answered.
+pub fn cleared(text: &str) -> String {
+    let mut out = header();
+    out.extend(items(text).into_iter().filter(|x| !x.answered).map(|x| x.raw));
+    out
 }
 
 /// A command line in words, as a terminal splits it: on spaces, but not inside quotes.
@@ -332,19 +363,21 @@ fn program_says(program: &Path, song: &Path, args: &[String]) -> Result<String, 
     Ok(said)
 }
 
-/// The block that answers a command, as it goes into the file.
-pub fn answer(asked: &Asked, said: &str) -> String {
+/// The block that answers a command, as it goes into the file, under it.
+fn answer(said: &str) -> String {
     let said = said.trim_end();
-    format!("{ANSWER}\n> {}\n{said}{}{END}\n", asked.line, if said.is_empty() { "" } else { "\n" })
+    format!("{ANSWER}\n{}\n{END}\n", if said.is_empty() { "(done)" } else { said })
 }
 
-/// The window's side of the link: looks at the file now and then, runs what it asks, one command
-/// at a time, and adds each answer.
+/// The window's side of the link: looks at the file now and then, clears away what was answered
+/// when new commands come, runs them one at a time, and puts each answer under its command.
 pub struct Follower {
     pub file: PathBuf,
     song: PathBuf,
     program: PathBuf,
-    seen: Option<(u64, SystemTime)>,
+    /// The file as last looked at, and as the window last wrote it.
+    seen: Option<String>,
+    wrote: Option<String>,
     running: Option<(Asked, mpsc::Receiver<String>)>,
 }
 
@@ -357,11 +390,40 @@ impl Follower {
             }
             std::fs::write(file, header()).map_err(|e| format!("{} could not be written: {e}", file.display()))?;
         }
-        Ok(Follower { file: file.to_path_buf(), song: song.to_path_buf(), program: program.to_path_buf(), seen: None, running: None })
+        let f = Follower {
+            file: file.to_path_buf(),
+            song: song.to_path_buf(),
+            program: program.to_path_buf(),
+            seen: None,
+            wrote: None,
+            running: None,
+        };
+        Ok(f)
     }
 
     pub fn busy(&self) -> bool {
         self.running.is_some()
+    }
+
+    fn name(&self) -> String {
+        self.file.file_name().unwrap_or_default().to_string_lossy().to_string()
+    }
+
+    fn read(&self) -> Result<String, String> {
+        std::fs::read_to_string(&self.file).map_err(|_| format!("{} is gone: the link ends", self.name()))
+    }
+
+    /// Writes the file, unless it changed since it was read as `was` (then the next look does it
+    /// again, from what is there now).
+    fn write(&mut self, was: &str, new: String) -> Result<(), String> {
+        if self.read()? != was {
+            self.seen = None;
+            return Ok(());
+        }
+        std::fs::write(&self.file, &new).map_err(|e| format!("{} could not be written: {e}", self.file.display()))?;
+        self.seen = Some(new.clone());
+        self.wrote = Some(new);
+        Ok(())
     }
 
     /// A look at the file: a command that finished is answered, the next one asked is started.
@@ -375,19 +437,26 @@ impl Follower {
             };
             let asked = asked.clone();
             self.running = None;
-            self.seen = None;
-            self.add(&answer(&asked, &said))?;
+            let text = self.read()?;
+            if let Some(new) = with_answer(&text, &asked, &said) {
+                self.write(&text, new)?;
+            }
+            self.seen = None; // (the next command, if any, at once)
             return Ok(Some(format!("the AI ran `{}`", asked.line)));
         }
-        let name = self.file.file_name().unwrap_or_default().to_string_lossy().to_string();
-        let meta = std::fs::metadata(&self.file).map_err(|_| format!("{name} is gone: the link ends"))?;
-        let now = (meta.len(), meta.modified().unwrap_or(SystemTime::UNIX_EPOCH));
-        if self.seen == Some(now) {
+        let text = self.read()?;
+        if self.seen.as_ref() == Some(&text) {
             return Ok(None);
         }
-        self.seen = Some(now);
-        let text = std::fs::read_to_string(&self.file).unwrap_or_default();
+        self.seen = Some(text.clone());
         let Some(asked) = pending(&text).into_iter().next() else { return Ok(None) };
+        // New commands from the AI: what was answered before goes.
+        if self.wrote.as_ref() != Some(&text) {
+            let new = cleared(&text);
+            if new != text {
+                self.write(&text, new)?;
+            }
+        }
         let (tell, done) = mpsc::channel();
         let (program, song, job) = (self.program.clone(), self.song.clone(), asked.clone());
         std::thread::spawn(move || {
@@ -396,18 +465,6 @@ impl Follower {
         let line = asked.line.clone();
         self.running = Some((asked, done));
         Ok(Some(format!("the AI asks `{line}`")))
-    }
-
-    /// Adds to the end of the file, on a line of its own.
-    fn add(&self, text: &str) -> Result<(), String> {
-        use std::io::Write;
-        let old = std::fs::read(&self.file).unwrap_or_default();
-        let gap = if old.is_empty() || old.ends_with(b"\n") { "" } else { "\n" };
-        std::fs::OpenOptions::new()
-            .append(true)
-            .open(&self.file)
-            .and_then(|mut f| f.write_all(format!("{gap}{text}").as_bytes()))
-            .map_err(|e| format!("{} could not be written: {e}", self.file.display()))
     }
 }
 
@@ -420,13 +477,24 @@ mod tests {
     }
 
     #[test]
-    fn the_nth_answer_answers_the_nth_command() {
-        let text = format!("{}ls\n{ANSWER}\n> ls\ngraph\n{END}\ncat graph\nopendaw check .\n", header());
-        assert_eq!(pending(&text), [asked("cat graph"), asked("opendaw check .")]);
+    fn an_answer_goes_under_its_command() {
+        let text = format!("{}ls\ncat graph\nopendaw check .\n", header());
+        assert_eq!(pending(&text), [asked("ls"), asked("cat graph"), asked("opendaw check .")]);
         assert!(pending(&header()).is_empty()); // (its examples are indented)
-                                                // An answer holding the reference, fences and all, is one answer.
-        let reference = answer(&asked("opendaw reference"), &format!("```\nls\n```\n{}", crate::reference::reference()));
-        assert_eq!(pending(&format!("opendaw reference\n{reference}ls\n")), [asked("ls")]);
+        let one = with_answer(&text, &asked("ls"), "graph\nnodes/\n").unwrap();
+        assert!(one.ends_with(&format!("ls\n{ANSWER}\ngraph\nnodes/\n{END}\ncat graph\nopendaw check .\n")), "{one}");
+        assert_eq!(pending(&one), [asked("cat graph"), asked("opendaw check .")]);
+        // An answer holding the reference, fences, commands and all, is one answer.
+        let two = with_answer(&one, &asked("cat graph"), &format!("```\nls\n```\n{}", crate::reference::reference())).unwrap();
+        assert_eq!(pending(&two), [asked("opendaw check .")]);
+        assert_eq!(with_answer(&two, &asked("rm x"), ""), None);
+    }
+
+    #[test]
+    fn what_was_answered_is_cleared_away() {
+        let text = format!("{}ls\n{ANSWER}\ngraph\n{END}\nnotes the AI kept\ncat graph\n", header());
+        assert_eq!(cleared(&text), format!("{}cat graph\n", header()));
+        assert_eq!(cleared(&header()), header());
     }
 
     #[test]
@@ -434,10 +502,13 @@ mod tests {
         let start = "cat > nodes/a.node <<'EOF'\nout audio\nls\n";
         assert!(pending(start).is_empty());
         let whole = format!("{start}EOF\nls\n");
-        assert_eq!(
-            pending(&whole),
-            [Asked { line: "cat > nodes/a.node <<'EOF'".into(), text: Some("out audio\nls\n".into()) }, asked("ls")]
-        );
+        let write = Asked { line: "cat > nodes/a.node <<'EOF'".into(), text: Some("out audio\nls\n".into()) };
+        assert_eq!(pending(&whole), [write.clone(), asked("ls")]);
+        let answered = with_answer(&whole, &write, "wrote nodes/a.node (2 lines)").unwrap();
+        assert!(answered.contains(&format!("EOF\n{ANSWER}\nwrote")), "{answered}");
+        assert_eq!(cleared(&answered), format!("{}ls\n", header()));
+        let empty = "cat > a <<EOF\nEOF\n";
+        assert_eq!(pending(empty), [Asked { line: "cat > a <<EOF".into(), text: Some(String::new()) }]);
     }
 
     #[test]

@@ -127,9 +127,11 @@ a file with a mistake is reported while the last good version goes on playing.
   `cat`, `cat > FILE <<'EOF'` (a file written whole), `rm`, `mv`, `cp`, `mkdir`, and `opendaw`
   with `check`, `render`, `measure`, `compare`, `tool`, `reference`, `help`. The window does it
   (the program's commands by running the program a second time, without a window), one at a time
-  in the background, and adds what it printed below, fenced as `~~~answer`. The file is the whole
-  state: the n-th answer answers the n-th command, so nothing runs twice, even after the window is
-  opened again. It is not a shell: only those commands, and no path leaves the song.
+  in the background, and puts what it printed right under it, fenced as `~~~answer`. The file is
+  the whole state: a command with an answer under it is done, so nothing runs twice, even after
+  the window is opened again. It stays short: when the AI adds commands, those answered before are
+  cleared away (it wrote after them, so it has read them). It is not a shell: only those commands,
+  and no path leaves the song.
 - **The reference says where things are.** Handed to an AI (`opendaw reference [song]`, either
   "Copy the reference"), it starts with the program's whole path (it is installed nowhere, so it
   must be run by its path) and the song's folder, or the songs folder, quoted as a terminal takes
