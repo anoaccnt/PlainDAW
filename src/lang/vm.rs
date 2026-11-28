@@ -1,7 +1,6 @@
 //! Runs compiled instrument code: one context (registers and state objects) a sample at a time.
 
-use super::compile::{slot, Channel, FilterMode, Instr, Program, F1, F2, F3};
-use super::parser::BinOp;
+use super::compile::{bin, f1, f2, f3, slot, Channel, FilterMode, Instr, Program};
 
 /// Recorded sound, as an instrument reads it.
 #[derive(Debug, Clone, PartialEq)]
@@ -207,8 +206,15 @@ impl Ctx {
     }
 }
 
-fn wrap(x: f64) -> f64 {
-    x - x.floor()
+/// The place an index names in an array `len` long: past the end it comes round again (-1 is the
+/// last); a value that is not a number is the first.
+#[inline]
+fn place(i: f64, len: u32) -> usize {
+    if i.is_finite() {
+        (i.floor() as i64).rem_euclid(len as i64) as usize
+    } else {
+        0
+    }
 }
 
 pub fn run(code: &[Instr], ctx: &mut Ctx, takes: &[Take], rate: f64) {
@@ -219,95 +225,14 @@ pub fn run(code: &[Instr], ctx: &mut Ctx, takes: &[Take], rate: f64) {
             Instr::Copy { d, s } => r[d as usize] = r[s as usize],
             Instr::Neg { d, a } => r[d as usize] = -r[a as usize],
             Instr::Not { d, a } => r[d as usize] = if r[a as usize] == 0.0 { 1.0 } else { 0.0 },
-            Instr::Bin { op, d, a, b } => {
-                let (x, y) = (r[a as usize], r[b as usize]);
-                let truth = |c: bool| if c { 1.0 } else { 0.0 };
-                r[d as usize] = match op {
-                    BinOp::Add => x + y,
-                    BinOp::Sub => x - y,
-                    BinOp::Mul => x * y,
-                    BinOp::Div => x / y,
-                    BinOp::Mod => {
-                        if y == 0.0 {
-                            0.0
-                        } else {
-                            x - y * (x / y).floor()
-                        }
-                    }
-                    BinOp::Lt => truth(x < y),
-                    BinOp::Le => truth(x <= y),
-                    BinOp::Gt => truth(x > y),
-                    BinOp::Ge => truth(x >= y),
-                    BinOp::Eq => truth(x == y),
-                    BinOp::Ne => truth(x != y),
-                    BinOp::And => truth(x != 0.0 && y != 0.0),
-                    BinOp::Or => truth(x != 0.0 || y != 0.0),
-                };
-            }
-            Instr::F1 { f, d, a } => {
-                let x = r[a as usize];
-                r[d as usize] = match f {
-                    F1::Sin => x.sin(),
-                    F1::Cos => x.cos(),
-                    F1::Tan => x.tan(),
-                    F1::Tanh => x.tanh(),
-                    F1::Exp => x.exp(),
-                    F1::Log => x.ln(),
-                    F1::Log2 => x.log2(),
-                    F1::Log10 => x.log10(),
-                    F1::Sqrt => x.sqrt(),
-                    F1::Abs => x.abs(),
-                    F1::Floor => x.floor(),
-                    F1::Ceil => x.ceil(),
-                    F1::Round => x.round(),
-                    F1::Sign => {
-                        if x > 0.0 {
-                            1.0
-                        } else if x < 0.0 {
-                            -1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                    F1::Wrap => wrap(x),
-                    F1::Sine => (std::f64::consts::TAU * x).sin(),
-                    F1::Saw => 2.0 * wrap(x) - 1.0,
-                    F1::Square => {
-                        if wrap(x) < 0.5 {
-                            1.0
-                        } else {
-                            -1.0
-                        }
-                    }
-                    F1::Tri => 1.0 - 4.0 * (wrap(x) - 0.5).abs(),
-                    F1::Mtof => 440.0 * ((x - 69.0) / 12.0).exp2(),
-                    F1::Ftom => 69.0 + 12.0 * (x / 440.0).log2(),
-                    F1::Dbtoa => 10f64.powf(x / 20.0),
-                    F1::Atodb => 20.0 * x.abs().max(1e-12).log10(),
-                };
-            }
-            Instr::F2 { f, d, a, b } => {
-                let (x, y) = (r[a as usize], r[b as usize]);
-                r[d as usize] = match f {
-                    F2::Min => x.min(y),
-                    F2::Max => x.max(y),
-                    F2::Pow => x.powf(y),
-                    F2::Atan2 => x.atan2(y),
-                    F2::Mod => {
-                        if y == 0.0 {
-                            0.0
-                        } else {
-                            x - y * (x / y).floor()
-                        }
-                    }
-                };
-            }
-            Instr::F3 { f, d, a, b, c } => {
-                let (x, y, z) = (r[a as usize], r[b as usize], r[c as usize]);
-                r[d as usize] = match f {
-                    F3::Clamp => x.max(y).min(z),
-                    F3::Mix => x + (y - x) * z,
-                };
+            Instr::Bin { op, d, a, b } => r[d as usize] = bin(op, r[a as usize], r[b as usize]),
+            Instr::F1 { f, d, a } => r[d as usize] = f1(f, r[a as usize]),
+            Instr::F2 { f, d, a, b } => r[d as usize] = f2(f, r[a as usize], r[b as usize]),
+            Instr::F3 { f, d, a, b, c } => r[d as usize] = f3(f, r[a as usize], r[b as usize], r[c as usize]),
+            Instr::Load { d, base, len, i } => r[d as usize] = r[base as usize + place(r[i as usize], len)],
+            Instr::Store { base, len, i, s } => {
+                let at = base as usize + place(r[i as usize], len);
+                r[at] = r[s as usize];
             }
             Instr::Noise { d } => {
                 let v = ctx.noise();
@@ -361,12 +286,13 @@ pub fn run(code: &[Instr], ctx: &mut Ctx, takes: &[Take], rate: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lang::compile::{compile_block, Kind};
+    use crate::lang::compile::{compile_block, Decls, Kind};
     use crate::lang::parser::parse_node;
 
     fn process(src: &str, samples: usize) -> Vec<f64> {
         let n = parse_node(src).unwrap();
-        let p = compile_block(Kind::Process, n.process.as_ref().unwrap(), &n.knobs, &[], "t").unwrap();
+        let decls = Decls { knobs: &n.knobs, takes: &[], sides: &n.sides, fns: &n.fns };
+        let p = compile_block(Kind::Process, n.process.as_ref().unwrap(), decls, "t").unwrap();
         let mut ctx = Ctx::new(&p, 48000.0, 7);
         run(&p.init, &mut ctx, &[], 48000.0);
         (0..samples)
@@ -411,7 +337,8 @@ mod tests {
     #[test]
     fn a_filter_passes_what_it_should() {
         let n = parse_node("process {\n filter f\n out = f.lp(in, 500, 0.7)\n}").unwrap();
-        let p = compile_block(Kind::Process, n.process.as_ref().unwrap(), &[], &[], "t").unwrap();
+        let decls = Decls { knobs: &[], takes: &[], sides: &[], fns: &[] };
+        let p = compile_block(Kind::Process, n.process.as_ref().unwrap(), decls, "t").unwrap();
         let level = |hz: f64| {
             let mut ctx = Ctx::new(&p, 48000.0, 1);
             let mut peak: f64 = 0.0;
@@ -435,6 +362,40 @@ mod tests {
         assert_eq!(a, b);
         assert!(a.iter().all(|v| (-1.0..1.0).contains(v)));
         assert!(a.iter().any(|v| *v > 0.5) && a.iter().any(|v| *v < -0.5));
+    }
+
+    #[test]
+    fn arrays_loops_and_functions() {
+        // Three sines a fifth apart, summed in a loop, through a function of the node's own.
+        let out = process(
+            "fn half(x) = x * 0.5\nprocess {\n var n[3] = 0\n let s = 0\n for i in 0 .. 2 {\n n[i] += i + 1\n s += half(n[i])\n }\n out = s\n}",
+            2,
+        );
+        assert_eq!(out, vec![3.0, 6.0]);
+        // A place worked out as it plays comes round past the end; and it can be set.
+        let out = process("process {\n var t = [10, 20, 30]\n var k = -1\n k += 1\n t[k + 3] += 1\n out = t[k - 1]\n}", 4);
+        assert_eq!(out, vec![30.0, 11.0, 21.0, 31.0]);
+        // Each place of `var x[n] = noise()` gets its own.
+        let out = process("process {\n var x[2] = noise()\n out = x[0] - x[1]\n}", 1);
+        assert_ne!(out[0], 0.0);
+        // A function with a body: its `let`s, then what it gives.
+        let out = process("fn f(x) {\n let y = x * 2\n let z = y + 1\n z * z\n}\nprocess {\n var n = 0\n n += 1\n out = f(n)\n}", 2);
+        assert_eq!(out, vec![9.0, 25.0]);
+    }
+
+    #[test]
+    fn the_new_functions() {
+        let one = |e: &str| process(&format!("process {{\n out = {e}\n}}"), 1)[0];
+        assert_eq!(one("fold(0.5)"), 0.5);
+        assert!((one("fold(1.5)") - 0.5).abs() < 1e-12);
+        assert!((one("fold(-1.25)") + 0.75).abs() < 1e-12);
+        assert_eq!(one("smoothstep(0, 1, 0.5)"), 0.5);
+        assert_eq!(one("smoothstep(0, 1, 2)"), 1.0);
+        assert_eq!(one("trunc(-1.5)"), -1.0);
+        // Away from the jump the band-limited saw is the plain one; at it, softened.
+        assert_eq!(one("blsaw(0.5, 0.01)"), one("saw(0.5)"));
+        assert!(one("blsaw(0.001, 0.01)").abs() < 0.9);
+        assert_eq!(one("blsquare(0.25, 0.01)"), 1.0);
     }
 
     #[test]

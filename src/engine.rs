@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::error::{did_you_mean, Diag};
-use crate::lang::compile::{knob_base, slot, Instr, Kind};
+use crate::lang::compile::{knob_base, side_base, slot, Instr, Kind};
 use crate::lang::vm::{self, Ctx};
 use crate::node::NodeDef;
 use crate::project::{Project, OUT};
@@ -79,6 +79,10 @@ struct Voice {
     note: u64,
     /// When it started, on the song's own clock (which goes on through jumps).
     started: u64,
+    /// When its note began: when it started, or when a note took it over (`legato`).
+    since: u64,
+    /// When its note was let go (a note starting right then still takes it over, with `legato`).
+    released: Option<u64>,
     gate: bool,
     quiet: u32,
 }
@@ -108,6 +112,10 @@ struct NodeRun {
     actions: Vec<Timed>,
     next: usize,
     inputs: Vec<usize>,
+    /// For each side input, in the order the node declares them: the nodes that feed it.
+    sides: Vec<Vec<usize>>,
+    /// The pitch of the last note it was given (a voice's `prev`).
+    last_pitch: Option<f64>,
     seed: u64,
     serial: u64,
     invalid_from: Option<u64>,
@@ -148,7 +156,16 @@ impl NodeRun {
         };
         let voices = match &def.voice {
             Some(v) => (0..def.voices)
-                .map(|_| Voice { ctx: Ctx::new(v, rate, 1), active: false, note: 0, started: 0, gate: false, quiet: 0 })
+                .map(|_| Voice {
+                    ctx: Ctx::new(v, rate, 1),
+                    active: false,
+                    note: 0,
+                    started: 0,
+                    since: 0,
+                    released: None,
+                    gate: false,
+                    quiet: 0,
+                })
                 .collect(),
             None => Vec::new(),
         };
@@ -161,6 +178,8 @@ impl NodeRun {
             actions,
             next: 0,
             inputs: Vec::new(),
+            sides: Vec::new(),
+            last_pitch: None,
             seed,
             serial: 0,
             invalid_from: None,
@@ -194,6 +213,7 @@ impl NodeRun {
             self.ramps[k] = None;
         }
         let mut next = 0;
+        self.last_pitch = None;
         while next < self.actions.len() && self.actions[next].frame < frame {
             let at = self.actions[next].frame;
             match self.actions[next].action {
@@ -211,6 +231,7 @@ impl NodeRun {
                 Action::NoteOn { id, pitch, vel, from } => {
                     let into = (frame - at) as f64 / rate;
                     self.chased.push((id, pitch, vel, from + into));
+                    self.last_pitch = Some(pitch);
                 }
                 Action::NoteOff { id } => self.chased.retain(|c| c.0 != id),
             }
@@ -240,6 +261,27 @@ impl NodeRun {
     fn note_on(&mut self, now: u64, id: u64, pitch: f64, vel: f64, from: f64, rate: f64) {
         let def = self.def.clone();
         let Some(prog) = &def.voice else { return };
+        let prev = self.last_pitch.unwrap_or(pitch);
+        self.last_pitch = Some(pitch);
+        // Legato: a note that comes while one is held (or just as it ends) takes its voice over, its
+        // state going on.
+        if def.legato {
+            if let Some(voice) = self.voices.iter_mut().find(|v| v.active && (v.gate || v.released == Some(now))) {
+                let r = &mut voice.ctx.regs;
+                r[slot::PREV as usize] = r[slot::PITCH as usize];
+                r[slot::PITCH as usize] = pitch;
+                r[slot::FREQ as usize] = 440.0 * ((pitch - 69.0) / 12.0).exp2();
+                r[slot::VEL as usize] = vel;
+                r[slot::LEGATO as usize] = 1.0;
+                r[slot::SINCE as usize] = 0.0;
+                voice.note = id;
+                voice.since = now;
+                voice.gate = true;
+                voice.released = None;
+                voice.quiet = 0;
+                return;
+            }
+        }
         // A free voice, else the one that has sounded longest.
         let i = match self.voices.iter().position(|v| !v.active) {
             Some(i) => i,
@@ -257,11 +299,16 @@ impl NodeRun {
         r[slot::GATE as usize] = 1.0;
         r[slot::AGE as usize] = 0.0;
         r[slot::FROM as usize] = from;
+        r[slot::PREV as usize] = prev;
+        r[slot::SINCE as usize] = 0.0;
+        r[slot::LEGATO as usize] = 0.0;
         r[base..base + self.knobs.len()].copy_from_slice(&self.knobs);
         run_code(&prog.init, &mut voice.ctx, &def, rate);
         voice.active = true;
         voice.note = id;
         voice.started = now;
+        voice.since = now;
+        voice.released = None;
         voice.gate = true;
         voice.quiet = 0;
     }
@@ -278,6 +325,7 @@ impl NodeRun {
                 Action::NoteOff { id } => {
                     if let Some(v) = self.voices.iter_mut().find(|v| v.active && v.note == id) {
                         v.gate = false;
+                        v.released = Some(now);
                     }
                 }
                 Action::Set { knob, value } => {
@@ -302,8 +350,19 @@ impl NodeRun {
         }
     }
 
-    /// `n` samples from timeline `frame` (on the song's clock `now`), from `input`, into `out`.
-    fn block(&mut self, frame: u64, now: u64, n: usize, input: &[Vec<f64>; 2], out: &mut [Vec<f64>; 2], rate: f64) {
+    /// `n` samples from timeline `frame` (on the song's clock `now`), from `input` (and its side
+    /// inputs from `sides`), into `out`.
+    #[allow(clippy::too_many_arguments)]
+    fn block(
+        &mut self,
+        frame: u64,
+        now: u64,
+        n: usize,
+        input: &[Vec<f64>; 2],
+        sides: &[[Vec<f64>; 2]],
+        out: &mut [Vec<f64>; 2],
+        rate: f64,
+    ) {
         let def = self.def.clone();
         let quiet_limit = (0.05 * rate) as u32;
         for i in 0..n {
@@ -316,6 +375,7 @@ impl NodeRun {
                     let r = &mut v.ctx.regs;
                     r[slot::GATE as usize] = if v.gate { 1.0 } else { 0.0 };
                     r[slot::AGE as usize] = (now - v.started) as f64 / rate;
+                    r[slot::SINCE as usize] = (now - v.since) as f64 / rate;
                     r[slot::OUT as usize] = 0.0;
                     r[slot::PAN as usize] = 0.0;
                     r[slot::OUTL as usize] = 0.0;
@@ -359,6 +419,12 @@ impl NodeRun {
                         r[slot::INR as usize] = input[1][i];
                         r[slot::VOICES as usize] = voices[lane];
                         r[slot::POUT as usize] = 0.0;
+                        let base = side_base(def.knobs.len()) as usize;
+                        for (k, side) in sides.iter().enumerate() {
+                            r[base + 3 * k] = side[lane][i];
+                            r[base + 3 * k + 1] = side[0][i];
+                            r[base + 3 * k + 2] = side[1][i];
+                        }
                         run_code(&prog.code, &mut self.lanes[lane], &def, rate);
                         *out = self.lanes[lane].regs[slot::POUT as usize];
                     }
@@ -390,6 +456,8 @@ pub struct Song {
     heard: Vec<usize>,
     outs: Vec<[Vec<f64>; 2]>,
     input: [Vec<f64>; 2],
+    /// The side inputs of the node being rendered, summed.
+    side_in: Vec<[Vec<f64>; 2]>,
     /// Where it is on the timeline, in samples.
     pos: u64,
     /// Samples it has rendered: its own clock, which goes on through jumps.
@@ -420,9 +488,12 @@ impl Song {
         };
         let mut runs: Vec<NodeRun> =
             names.iter().map(|n| NodeRun::new(project.nodes[n].clone(), timeline.actions.remove(n).unwrap_or_default(), rate_f)).collect();
+        let at = |list: Vec<String>| -> Vec<usize> { list.iter().filter_map(|f| names.iter().position(|n| n == f)).collect() };
         for (i, run) in runs.iter_mut().enumerate() {
-            run.inputs = project.inputs(&names[i]).iter().filter_map(|f| names.iter().position(|n| n == f)).collect();
+            run.inputs = at(project.inputs(&names[i]));
+            run.sides = run.def.sides.iter().map(|side| at(project.side_inputs(&names[i], side))).collect();
         }
+        let most_sides = runs.iter().map(|r| r.sides.len()).max().unwrap_or(0);
         let heard: Vec<usize> = match (start, tap) {
             (Start::Note { .. }, _) => vec![0],
             (_, Some(tap)) => vec![names.iter().position(|n| n == tap).unwrap()],
@@ -435,6 +506,7 @@ impl Song {
             heard,
             outs: (0..n).map(|_| [vec![0.0; BLOCK], vec![0.0; BLOCK]]).collect(),
             input: [vec![0.0; BLOCK], vec![0.0; BLOCK]],
+            side_in: (0..most_sides).map(|_| [vec![0.0; BLOCK], vec![0.0; BLOCK]]).collect(),
             pos: 0,
             clock: 0,
             end: timeline.end_frame,
@@ -491,8 +563,19 @@ impl Song {
                     }
                 }
             }
+            let sides = self.runs[i].sides.len();
+            for (s, feeders) in self.runs[i].sides.iter().enumerate() {
+                for lane in 0..2 {
+                    self.side_in[s][lane][..n].fill(0.0);
+                    for &k in feeders {
+                        for (x, y) in self.side_in[s][lane][..n].iter_mut().zip(&self.outs[k][lane][..n]) {
+                            *x += y;
+                        }
+                    }
+                }
+            }
             let started = Instant::now();
-            self.runs[i].block(self.pos, self.clock, n, &self.input, &mut self.outs[i], self.rate);
+            self.runs[i].block(self.pos, self.clock, n, &self.input, &self.side_in[..sides], &mut self.outs[i], self.rate);
             self.cpu[i] += started.elapsed();
         }
         for j in 0..n {

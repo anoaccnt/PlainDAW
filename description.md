@@ -68,9 +68,34 @@ a file with a mistake is reported while the last good version goes on playing.
 - **Rust.** The engine runs code an AI writes, and nothing around it can corrupt memory. It
   builds for every platform from one source.
 - **Instruments are written in a language of our own**, made for this one job and interpreted for
-  now. There are no loops and no memory to manage. State is declared at the top of a block and
-  starts fresh with each note. Every mistake is caught when the file is read, with its line and
-  column.
+  now. There is no memory to manage. State is declared at the top of a block and starts fresh with
+  each note. Every mistake is caught when the file is read, with its line and column.
+- **Loops are written out when the code is read.** Their bounds are numbers known then (numbers,
+  lengths, `let`s of numbers), so in each pass the counter is a number: `phase[i]` is one register,
+  and an index past an array's end is a mistake before anything plays. Whatever is known when the
+  code is read is worked out then (constants are folded, a branch known then is the only one
+  kept), so a loop costs what its passes would written out. A block may make 4096 passes in all.
+  An index worked out as the sound plays (a wavetable) is read and written at run time, coming
+  round past the end. Arrays of state (`var x[8]`, `filter f[16]`, `delay d[4] 0.5`) and lists
+  (`let ratios = [1, 2.76, 5.4]`, kept as presets when they are numbers never set) give many
+  oscillators, partials, grains or bands. `+=` and the like. A node's own functions (`fn`, one
+  expression or `let`s then a value) are written out where they are used, seeing only their values,
+  the knobs and the built-in values; they are checked where they are written, used or not.
+- **Legato and glide:** `legato` makes a node play one note at a time, and a note that starts
+  while one is held, or just as it ends, takes its voice over: the voice's state goes on, `pitch`,
+  `freq` and `vel` change, `since` starts again, `legato` is 1. Every voice knows `prev`, the
+  pitch of the node's note before (kept through jumps), and `glide(seconds)` slides from it.
+- **Side inputs:** `side key` in a node, `kick -> comp.key` in the graph: the sound code hears it
+  as `key`, `key.l`, `key.r`, apart from its main input. The order of rendering counts every input,
+  so what feeds a side input sounds first. In the window, a wire into a side input is dotted, with
+  the input's name where it arrives.
+- **More functions:** `blsaw` and `blsquare` (PolyBLEP: no aliasing), `fold` (a wavefolder),
+  `smoothstep`, `asin`, `acos`, `atan`, `trunc`. The compiler and the VM share one implementation
+  of every operator and function, so a value worked out when the code is read is the one the VM
+  would give.
+- **`check` points out a node that patterns play but no path brings to `out`**: not a mistake (a
+  node can be listened to alone), but most likely one. Names suggested for a typo count two
+  letters swapped as one slip (`kye` → `key`).
 - **Time:** commands are in beats. The clock's `tempo` commands, in any pattern, make one tempo
   map that turns beats into seconds. Instruments see only seconds and samples.
 - **Every signal is stereo.** The sound code (`process`) runs once for each side, each side with
@@ -143,9 +168,9 @@ a file with a mistake is reported while the last good version goes on playing.
 ## The project format
 
 ```
-graph            a -> b -> out, one path a line
-nodes/NAME.node  an instrument: declarations (in, out, knob, voices, take) and code
-                 (voice { … } for one note, process { … } for the node's sound)
+graph            a -> b -> out, one path a line; a -> b.key into a side input
+nodes/NAME.node  an instrument: declarations (in, out, knob, voices, take, side, legato, fn)
+                 and code (voice { … } for one note, process { … } for the node's sound)
 score/NAME.pat   commands: TIME TARGET VERB …, times in beats; score/song.pat is the song
 ```
 
@@ -193,6 +218,10 @@ a new version takes over where the old one was; the guard keeps loud sound below
   every voice interpreted: 4.1% of real time (kick 1.9%, keys 1.2%, echo 0.6%, bass 0.3%).
 - The starter's bass playing A1 measures 54.99 Hz, its keys playing A3 220.00 Hz. The song peaks
   at -1.7 dB without clipping.
+- The reference's pad (seven band-limited saws a voice, in a loop, through a filter) costs 10% of
+  real time for three-note chords in six voices; the starter song with the pad, the gliding lead
+  and the kick-keyed ducker added, 15%. The lead, listened to alone, is heard note for note, each
+  about a tenth of a beat after it starts (it slides there).
 
 - The starter's bass, listened to in the song, is heard as its pattern says: A1, A1, C2, A1, F1,
   F1, G1, E1, each within 0.03 beats (the A1 and the E1 come straight after the note before: heard

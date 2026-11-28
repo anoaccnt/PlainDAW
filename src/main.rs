@@ -269,6 +269,11 @@ fn main() -> ExitCode {
                     return ExitCode::from(1);
                 }
             }
+            for (node, file) in p.played_but_not_heard() {
+                println!(
+                    "note: `{node}` is played ({file}) but not heard: no line of the graph brings its sound to `out` (as `{node} -> out`)"
+                );
+            }
             ExitCode::SUCCESS
         }
         "render" | "measure" => {

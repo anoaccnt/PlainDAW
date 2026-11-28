@@ -81,20 +81,28 @@ pub fn did_you_mean<'a>(wanted: &str, names: impl IntoIterator<Item = &'a str>) 
     }
 }
 
+/// Edits from one to the other: a letter added, left out or changed, or two side by side swapped
+/// (`kye` for `key` is one).
 fn distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for i in 1..=a.len() {
-        let mut prev = row[0];
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
         row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
         for j in 1..=b.len() {
-            let keep = row[j];
-            row[j] = if a[i - 1] == b[j - 1] { prev } else { 1 + prev.min(row[j]).min(row[j - 1]) };
-            prev = keep;
+            let change = if a[i - 1] == b[j - 1] { 0 } else { 1 };
+            d[i][j] = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + change);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                d[i][j] = d[i][j].min(d[i - 2][j - 2] + 1);
+            }
         }
     }
-    row[b.len()]
+    d[a.len()][b.len()]
 }
 
 #[cfg(test)]
@@ -113,5 +121,7 @@ mod tests {
         assert_eq!(did_you_mean("zzzz", ["cutoff"]), "");
         assert_eq!(did_you_mean("velocity", ["vel", "len"]), " Did you mean `vel`?");
         assert_eq!(closest("sinn", ["sign", "sine", "sin", "min"])[0], "sin");
+        assert_eq!(did_you_mean("kye", ["key", "kick"]), " Did you mean `key`?"); // (two letters swapped: one slip)
+        assert_eq!(closest("kye", ["keys", "key"])[0], "key");
     }
 }

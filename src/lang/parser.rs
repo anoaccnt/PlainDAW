@@ -36,11 +36,22 @@ pub enum BinOp {
 pub enum Expr {
     Num(f64, Pos),
     Name(String, Pos),
+    /// `name[index]`: a place in an array.
+    Index(String, Box<Expr>, Pos),
+    /// `[a, b, c]`: the values an array starts with.
+    List(Vec<Expr>, Pos),
     Unary(UnOp, Box<Expr>, Pos),
     Binary(BinOp, Box<Expr>, Box<Expr>, Pos),
     Call(String, Vec<Expr>, Pos),
-    /// `object.method(args)`; `object.property` has `None` for its arguments.
-    Method(String, String, Option<Vec<Expr>>, Pos),
+    /// `object.method(args)`, `object[i].method(args)`; `object.property` has `None` for its
+    /// arguments.
+    Method {
+        obj: String,
+        index: Option<Box<Expr>>,
+        name: String,
+        args: Option<Vec<Expr>>,
+        pos: Pos,
+    },
     Cond(Box<Expr>, Box<Expr>, Box<Expr>, Pos),
 }
 
@@ -49,10 +60,12 @@ impl Expr {
         match self {
             Expr::Num(_, p)
             | Expr::Name(_, p)
+            | Expr::Index(_, _, p)
+            | Expr::List(_, p)
             | Expr::Unary(_, _, p)
             | Expr::Binary(_, _, _, p)
             | Expr::Call(_, _, p)
-            | Expr::Method(_, _, _, p)
+            | Expr::Method { pos: p, .. }
             | Expr::Cond(_, _, _, p) => *p,
         }
     }
@@ -67,14 +80,24 @@ pub enum ObjKind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
-    Var(String, Expr, Pos),
+    /// `var x = 0`; `var x[8] = 0` (with its size); `var x = [1, 2, 3]`.
+    Var(String, Option<Expr>, Expr, Pos),
     Let(String, Expr, Pos),
-    Assign(String, Expr, Pos),
+    /// `x = v`, `x[i] = v`, and with an operator `x += v`, `x[i] *= v`, …
+    Assign {
+        name: String,
+        index: Option<Expr>,
+        op: Option<BinOp>,
+        value: Expr,
+        pos: Pos,
+    },
     If(Expr, Vec<Stmt>, Vec<Stmt>, Pos),
+    /// `for i in a .. b { }`: both ends included.
+    For(String, Expr, Expr, Vec<Stmt>, Pos),
     End(Pos),
     Expr(Expr, Pos),
-    /// `delay buf 2` (seconds), `filter f`, `env e`.
-    Object(ObjKind, String, f64, Pos),
+    /// `delay buf 2` (seconds), `filter f`, `env e`; several with a count: `filter f[4]`.
+    Object(ObjKind, String, Option<Expr>, f64, Pos),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -106,6 +129,25 @@ pub struct TakeDecl {
     pub pos: Pos,
 }
 
+/// `side key`: a second input, which the graph feeds as `kick -> comp.key`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SideDecl {
+    pub name: String,
+    pub pos: Pos,
+}
+
+/// `fn soft(x) = x / (1 + abs(x))`, or with a body, `fn f(x) {\n let y = x * 2\n y + 1\n}`: a
+/// function of the node's own, written out where it is used.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FnDecl {
+    pub name: String,
+    pub params: Vec<String>,
+    /// The `let`s of a body, in order.
+    pub lets: Vec<(String, Expr, Pos)>,
+    pub body: Expr,
+    pub pos: Pos,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct NodeAst {
     pub input: Option<(InKind, Pos)>,
@@ -113,6 +155,9 @@ pub struct NodeAst {
     pub knobs: Vec<KnobDecl>,
     pub voices: Option<(usize, Pos)>,
     pub takes: Vec<TakeDecl>,
+    pub sides: Vec<SideDecl>,
+    pub fns: Vec<FnDecl>,
+    pub legato: Option<Pos>,
     pub voice: Option<Block>,
     pub process: Option<Block>,
 }
@@ -230,8 +275,8 @@ impl Parser {
                 Tok::Ident(w) => w,
                 other => {
                     return self.fail(format!(
-                        "expected a declaration (`in`, `out`, `knob`, `voices`, `take`) or a block (`voice {{ }}`, \
-                         `process {{ }}`), found {}",
+                        "expected a declaration (`in`, `out`, `knob`, `voices`, `take`, `side`, `legato`, `fn`) or a block \
+                         (`voice {{ }}`, `process {{ }}`), found {}",
                         describe(&other)
                     ))
                 }
@@ -321,6 +366,67 @@ impl Parser {
                     }
                     node.takes.push(TakeDecl { name, path, pos });
                 }
+                "side" => {
+                    let name = self.ident("the side input's name, as in `side key`")?;
+                    if node.sides.iter().any(|s| s.name == name) {
+                        return Err(Diag::at("", pos.line, pos.col, format!("side input `{name}` is declared twice")));
+                    }
+                    node.sides.push(SideDecl { name, pos });
+                }
+                "legato" => {
+                    if node.legato.is_some() {
+                        return twice("legato");
+                    }
+                    node.legato = Some(pos);
+                }
+                "fn" => {
+                    let name = self.ident("the function's name, as in `fn soft(x) = x / (1 + abs(x))`")?;
+                    self.expect_sym("(", "after the function's name: its values come in parentheses")?;
+                    let mut params = Vec::new();
+                    if !self.eat_sym(")") {
+                        loop {
+                            let p = self.ident("a name for one of its values")?;
+                            if params.contains(&p) {
+                                return self.fail(format!("`{p}` is named twice"));
+                            }
+                            params.push(p);
+                            if self.eat_sym(")") {
+                                break;
+                            }
+                            self.expect_sym(",", "between its values")?;
+                        }
+                    }
+                    let mut lets = Vec::new();
+                    let body = if self.eat_sym("{") {
+                        // `let`s, one a line, then what it gives.
+                        loop {
+                            self.skip_newlines();
+                            if self.is_word("let") {
+                                let at = self.pos();
+                                self.next();
+                                let n = self.ident("a name")?;
+                                self.expect_sym("=", &format!("after `let {n}`"))?;
+                                lets.push((n, self.expr()?, at));
+                                self.end_of_line()?;
+                                continue;
+                            }
+                            if self.is_sym("}") {
+                                return self.fail("a function's body ends with what it gives: a value on its last line");
+                            }
+                            let value = self.expr()?;
+                            self.skip_newlines();
+                            self.expect_sym("}", "after what the function gives: a body is `let`s, then one value")?;
+                            break value;
+                        }
+                    } else {
+                        self.expect_sym("=", "before what the function gives, as in `fn soft(x) = x / (1 + abs(x))`, or a body in `{ }`")?;
+                        self.expr()?
+                    };
+                    if node.fns.iter().any(|f| f.name == name) {
+                        return Err(Diag::at("", pos.line, pos.col, format!("function `{name}` is declared twice")));
+                    }
+                    node.fns.push(FnDecl { name, params, lets, body, pos });
+                }
                 "voice" | "process" => {
                     let block = self.block()?;
                     let slot = if word == "voice" { &mut node.voice } else { &mut node.process };
@@ -336,7 +442,7 @@ impl Parser {
                         pos.col,
                         format!(
                             "`{other}` is not a declaration: a node is made of `in`, `out`, `knob`, `voices`, `take`, \
-                             `voice {{ }}` and `process {{ }}`"
+                             `side`, `legato`, `fn`, `voice {{ }}` and `process {{ }}`"
                         ),
                     ))
                 }
@@ -362,6 +468,16 @@ impl Parser {
         }
     }
 
+    /// `[expr]` after a name, when there is one.
+    fn index(&mut self) -> Result<Option<Expr>, Diag> {
+        if !self.eat_sym("[") {
+            return Ok(None);
+        }
+        let e = self.expr()?;
+        self.expect_sym("]", "to close the index")?;
+        Ok(Some(e))
+    }
+
     fn stmt(&mut self) -> Result<Stmt, Diag> {
         let pos = self.pos();
         let word = match self.peek().tok.clone() {
@@ -372,11 +488,32 @@ impl Parser {
             "var" | "let" => {
                 self.next();
                 let name = self.ident("a name")?;
+                let size = if word == "var" {
+                    self.index()?
+                } else {
+                    if self.is_sym("[") {
+                        return self.fail("a `let` array takes its size from its values: `let t = [1, 2, 3]`");
+                    }
+                    None
+                };
                 self.expect_sym("=", &format!("after `{word} {name}`: it needs a starting value"))?;
                 let e = self.expr()?;
-                Ok(if word == "var" { Stmt::Var(name, e, pos) } else { Stmt::Let(name, e, pos) })
+                Ok(if word == "var" { Stmt::Var(name, size, e, pos) } else { Stmt::Let(name, e, pos) })
             }
             "if" => self.if_stmt(),
+            "for" => {
+                self.next();
+                let var = self.ident("a name for the counter, as in `for i in 0 .. 7 { }`")?;
+                if !self.is_word("in") {
+                    return self.fail(format!("expected `in` after `for {var}`, as in `for {var} in 0 .. 7 {{ }}`"));
+                }
+                self.next();
+                let from = self.expr()?;
+                self.expect_sym("..", "between the first and the last value, as in `for i in 0 .. 7`")?;
+                let to = self.expr()?;
+                let body = self.block()?;
+                Ok(Stmt::For(var, from, to, body, pos))
+            }
             "end" => {
                 self.next();
                 Ok(Stmt::End(pos))
@@ -384,6 +521,7 @@ impl Parser {
             "delay" | "filter" | "env" => {
                 self.next();
                 let name = self.ident(&format!("the {word}'s name"))?;
+                let count = self.index()?;
                 let kind = match word.as_str() {
                     "delay" => ObjKind::Delay,
                     "filter" => ObjKind::Filter,
@@ -398,22 +536,34 @@ impl Parser {
                 } else {
                     0.0
                 };
-                Ok(Stmt::Object(kind, name, size, pos))
+                Ok(Stmt::Object(kind, name, count, size, pos))
             }
             _ => {
-                if matches!(self.tokens.get(self.at + 1).map(|t| &t.tok), Some(Tok::Sym("="))) {
+                // `name = v`, `name[i] = v`, `name += v` …; else a call such as `buf.write(x)`.
+                let save = self.at;
+                self.next();
+                let index = self.index()?;
+                let op = match &self.peek().tok {
+                    Tok::Sym("=") => Some(None),
+                    Tok::Sym("+=") => Some(Some(BinOp::Add)),
+                    Tok::Sym("-=") => Some(Some(BinOp::Sub)),
+                    Tok::Sym("*=") => Some(Some(BinOp::Mul)),
+                    Tok::Sym("/=") => Some(Some(BinOp::Div)),
+                    _ => None,
+                };
+                if let Some(op) = op {
                     self.next();
-                    self.next();
-                    let e = self.expr()?;
-                    return Ok(Stmt::Assign(word, e, pos));
+                    let value = self.expr()?;
+                    return Ok(Stmt::Assign { name: word, index, op, value, pos });
                 }
+                self.at = save;
                 let e = self.expr()?;
-                if !matches!(e, Expr::Method(_, _, Some(_), _)) {
+                if !matches!(e, Expr::Method { args: Some(_), .. }) {
                     return Err(Diag::at(
                         "",
                         pos.line,
                         pos.col,
-                        "a statement is `name = value`, `var`, `let`, `if`, `end`, or a call such as `buf.write(x)`; this value is not used",
+                        "a statement is `name = value`, `var`, `let`, `if`, `for`, `end`, or a call such as `buf.write(x)`; this value is not used",
                     ));
                 }
                 Ok(Stmt::Expr(e, pos))
@@ -517,18 +667,37 @@ impl Parser {
                 self.expect_sym(")", "to close the parenthesis")?;
                 Ok(e)
             }
+            Tok::Sym("[") => {
+                self.next();
+                let mut items = Vec::new();
+                loop {
+                    if self.eat_sym("]") {
+                        break;
+                    }
+                    items.push(self.expr()?);
+                    if self.eat_sym("]") {
+                        break;
+                    }
+                    self.expect_sym(",", "between the values")?;
+                }
+                Ok(Expr::List(items, pos))
+            }
             Tok::Ident(name) => {
                 self.next();
                 if self.is_sym("(") {
                     let args = self.args()?;
                     return Ok(Expr::Call(name, args, pos));
                 }
+                let index = self.index()?;
                 if self.eat_sym(".") {
                     let member = self.ident("a method or property after `.`")?;
                     let args = if self.is_sym("(") { Some(self.args()?) } else { None };
-                    return Ok(Expr::Method(name, member, args, pos));
+                    return Ok(Expr::Method { obj: name, index: index.map(Box::new), name: member, args, pos });
                 }
-                Ok(Expr::Name(name, pos))
+                Ok(match index {
+                    Some(i) => Expr::Index(name, Box::new(i), pos),
+                    None => Expr::Name(name, pos),
+                })
             }
             other => self.fail(format!("expected a value, found {}", describe(&other))),
         }
@@ -585,9 +754,33 @@ mod tests {
     }
 
     #[test]
+    fn arrays_loops_and_the_rest() {
+        let n = parse_node(
+            "side key\nlegato\nfn soft(x, k) = x / (k + abs(x))\n\
+             voice {\n var ph[7] = 0\n var g = [1, 0.5,\n 0.25]\n filter f[2]\n delay d[3] 0.5\n let s = 0\n\
+             for i in 0 .. ph.length - 1 {\n ph[i] += freq / rate\n s += saw(ph[i]) * g[i % 3]\n }\n\
+             out = f[1].lp(soft(s, 1), 900, 0.7)\n d[0].write(out)\n}\n",
+        )
+        .unwrap();
+        assert_eq!(n.sides[0].name, "key");
+        assert!(n.legato.is_some());
+        assert_eq!(n.fns[0].params, ["x", "k"]);
+        let v = &n.voice.unwrap().stmts;
+        assert!(matches!(&v[0], Stmt::Var(name, Some(Expr::Num(7.0, _)), _, _) if name == "ph"));
+        assert!(matches!(&v[1], Stmt::Var(_, None, Expr::List(items, _), _) if items.len() == 3));
+        assert!(matches!(&v[2], Stmt::Object(ObjKind::Filter, _, Some(_), _, _)));
+        assert!(matches!(&v[3], Stmt::Object(ObjKind::Delay, _, Some(_), size, _) if *size == 0.5));
+        let Stmt::For(var, _, _, body, _) = &v[5] else { panic!() };
+        assert_eq!(var, "i");
+        assert!(matches!(&body[0], Stmt::Assign { index: Some(_), op: Some(BinOp::Add), .. }));
+        assert!(matches!(&v[6], Stmt::Assign { value: Expr::Method { index: Some(_), .. }, .. }));
+        assert!(matches!(&v[7], Stmt::Expr(Expr::Method { index: Some(_), args: Some(_), .. }, _)));
+    }
+
+    #[test]
     fn precedence() {
         let n = parse_node("process {\n out = 1 + 2 * 3 < 4 ? -x : y\n}").unwrap();
-        let Stmt::Assign(_, Expr::Cond(c, a, _, _), _) = &n.process.unwrap().stmts[0] else { panic!() };
+        let Stmt::Assign { value: Expr::Cond(c, a, _, _), .. } = &n.process.unwrap().stmts[0] else { panic!() };
         assert!(
             matches!(**c, Expr::Binary(BinOp::Lt, ref l, _, _) if matches!(**l, Expr::Binary(BinOp::Add, _, ref r, _) if matches!(**r, Expr::Binary(BinOp::Mul, ..))))
         );
@@ -609,5 +802,11 @@ mod tests {
         assert!(e.message.contains("do not chain"));
         let e = parse_node("voices 100").unwrap_err();
         assert!(e.message.contains("1 to 64"));
+        assert!(parse_node("process {\n for i 0 .. 3 {\n }\n}").unwrap_err().message.contains("expected `in`"));
+        assert!(parse_node("process {\n let t[3] = 0\n}").unwrap_err().message.contains("takes its size from its values"));
+        assert!(parse_node("fn f(x, x) = x").unwrap_err().message.contains("named twice"));
+        let n = parse_node("fn f(x) {\n let y = x * 2\n let z = y + 1\n z * z\n}\n").unwrap();
+        assert_eq!(n.fns[0].lets.len(), 2);
+        assert!(parse_node("fn f(x) {\n let y = x\n}").unwrap_err().message.contains("ends with what it gives"));
     }
 }

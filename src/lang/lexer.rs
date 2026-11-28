@@ -1,4 +1,5 @@
-//! The instrument language's words. Line breaks end statements, except inside parentheses.
+//! The instrument language's words. Line breaks end statements, except inside parentheses and
+//! brackets.
 
 use crate::error::Diag;
 
@@ -19,14 +20,16 @@ pub struct Token {
     pub col: usize,
 }
 
-const SYMBOLS: [&str; 25] =
-    ["..", "->", "==", "!=", "<=", ">=", "&&", "||", "{", "}", "(", ")", ",", ".", "=", "<", ">", "+", "-", "*", "/", "%", "!", "?", ":"];
+const SYMBOLS: [&str; 31] = [
+    "..", "->", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "{", "}", "(", ")", "[", "]", ",", ".", "=", "<", ">", "+",
+    "-", "*", "/", "%", "!", "?", ":",
+];
 
 pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
     let chars: Vec<char> = src.chars().collect();
     let mut out = Vec::new();
     let (mut i, mut line, mut col) = (0usize, 1usize, 1usize);
-    let mut depth = 0i32; // parentheses: no line breaks inside
+    let mut depth = 0i32; // parentheses and brackets: no line breaks inside
     while i < chars.len() {
         let c = chars[i];
         let (tl, tc) = (line, col);
@@ -122,8 +125,8 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
             return Err(Diag::at("", tl, tc, format!("`{c}` has no meaning here")));
         };
         match *sym {
-            "(" => depth += 1,
-            ")" => depth -= 1,
+            "(" | "[" => depth += 1,
+            ")" | "]" => depth -= 1,
             _ => {}
         }
         i += sym.len();
@@ -163,12 +166,15 @@ mod tests {
         );
         assert_eq!(toks("1e-3 2.5e2")[..2], [Tok::Num(0.001), Tok::Num(250.0)]);
         assert_eq!(toks("a<=b")[1], Tok::Sym("<="));
+        assert_eq!(toks("x[2] += 1")[1..6], [Tok::Sym("["), Tok::Num(2.0), Tok::Sym("]"), Tok::Sym("+="), Tok::Num(1.0)]);
     }
 
     #[test]
     fn line_breaks_end_statements_but_not_inside_parentheses() {
         let t = toks("x = min(a,\n b)\n\n\ny = 1");
         assert_eq!(t.iter().filter(|t| **t == Tok::Newline).count(), 2);
+        let t = toks("let t = [1,\n 2]\n");
+        assert_eq!(t.iter().filter(|t| **t == Tok::Newline).count(), 1);
     }
 
     #[test]

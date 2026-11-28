@@ -36,7 +36,8 @@ impl Graph {
             let origin = response.rect.min + vec2(8.0, 20.0);
             let at = |name: &str| placed.iter().find(|p| p.name == name).map(|p| rect_of(p, origin));
             let t = theme::palette(ui);
-            // Wires: thin; those of the picked node, thicker.
+            // Wires: thin; those of the picked node, thicker. Into a side input: dotted, the input's
+            // name where it arrives.
             for e in &project.edges {
                 let (Some(a), Some(b)) = (at(&e.from), at(&e.to)) else { continue };
                 let (from, to) = (a.right_center(), b.left_center());
@@ -48,7 +49,15 @@ impl Graph {
                     Color32::TRANSPARENT,
                     Stroke::new(if lit { 2.0 } else { 1.0 }, t.fg),
                 );
-                painter.add(curve);
+                match &e.port {
+                    None => {
+                        painter.add(curve);
+                    }
+                    Some(port) => {
+                        theme::dotted(&painter, &curve.flatten(Some(0.5)), t.fg);
+                        painter.text(to + vec2(-4.0, -3.0), Align2::RIGHT_BOTTOM, port, theme::mono(theme::SMALL), t.fg);
+                    }
+                }
             }
             // Nodes: a box with a line around it (dotted when not wired in); the picked one inverted.
             let mut clicked = None;

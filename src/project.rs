@@ -16,6 +16,8 @@ pub const SONG: &str = "song";
 pub struct Edge {
     pub from: String,
     pub to: String,
+    /// The side input it goes into (`kick -> comp.key`), or none for the main input.
+    pub port: Option<String>,
     pub line: usize,
     pub col: usize,
 }
@@ -127,7 +129,8 @@ pub fn load(root: &Path) -> Result<Project, Vec<Diag>> {
     }
 }
 
-/// `a -> b -> c` a line: sound goes from left to right.
+/// `a -> b -> c` a line: sound goes from left to right. `a -> b.key` sends it into b's side input
+/// `key`.
 pub fn parse_graph(src: &str) -> Result<Vec<Edge>, Diag> {
     let mut edges = Vec::new();
     for (i, raw) in src.lines().enumerate() {
@@ -142,19 +145,31 @@ pub fn parse_graph(src: &str) -> Result<Vec<Edge>, Diag> {
         let mut offset = 0;
         for part in line.split("->") {
             let col = offset + part.len() - part.trim_start().len() + 1;
-            let name = part.trim();
-            if name.is_empty() || !valid_name(name) {
-                let what = if name.is_empty() { "a name is missing".to_string() } else { format!("`{name}` is not a name") };
+            let whole = part.trim();
+            let (name, port) = match whole.split_once('.') {
+                Some((n, p)) => (n.trim(), Some(p.trim())),
+                None => (whole, None),
+            };
+            if name.is_empty() || !valid_name(name) || port.is_some_and(|p| !valid_name(p)) {
+                let what = if whole.is_empty() { "a name is missing".to_string() } else { format!("`{whole}` is not a name") };
                 return Err(Diag::at("graph", i + 1, col, format!("{what}: a line of the graph is `a -> b`, sound going from a to b")));
             }
-            names.push((name.to_string(), col));
+            if port.is_some() && names.is_empty() {
+                return Err(Diag::at(
+                    "graph",
+                    i + 1,
+                    col,
+                    format!("`{whole}` names a side input: it goes after an arrow, where sound goes in (`kick -> {whole}`)"),
+                ));
+            }
+            names.push((name.to_string(), port.map(str::to_string), col));
             offset += part.len() + 2;
         }
         if names.len() < 2 {
             return Err(Diag::at("graph", i + 1, 1, "a line of the graph is `a -> b`, sound going from a to b"));
         }
         for pair in names.windows(2) {
-            edges.push(Edge { from: pair[0].0.clone(), to: pair[1].0.clone(), line: i + 1, col: pair[1].1 });
+            edges.push(Edge { from: pair[0].0.clone(), to: pair[1].0.clone(), port: pair[1].1.clone(), line: i + 1, col: pair[1].2 });
         }
     }
     Ok(edges)
@@ -178,15 +193,33 @@ impl Project {
             } else if !self.nodes.contains_key(&e.from) {
                 errors.push(Diag::at("graph", e.line, 1, unknown(&e.from)));
             }
-            if e.to != OUT {
-                match self.nodes.get(&e.to) {
-                    None => errors.push(Diag::at("graph", e.line, e.col, unknown(&e.to))),
-                    Some(n) if !n.takes_audio() => errors.push(Diag::at(
+            if e.to == OUT {
+                if let Some(port) = &e.port {
+                    errors.push(Diag::at("graph", e.line, e.col, format!("`out` has no side inputs: `out.{port}` goes nowhere")));
+                }
+            } else {
+                match (self.nodes.get(&e.to), &e.port) {
+                    (None, _) => errors.push(Diag::at("graph", e.line, e.col, unknown(&e.to))),
+                    (Some(n), None) if !n.takes_audio() => errors.push(Diag::at(
                         "graph",
                         e.line,
                         e.col,
                         format!("`{}` takes no sound: it would need `in audio` (nodes/{}.node)", e.to, e.to),
                     )),
+                    (Some(n), Some(port)) if !n.sides.contains(port) => {
+                        let has = if n.sides.is_empty() { "it has none".to_string() } else { format!("it has {}", n.sides.join(", ")) };
+                        errors.push(Diag::at(
+                            "graph",
+                            e.line,
+                            e.col,
+                            format!(
+                                "`{}` has no side input `{port}` ({has}): it would need `side {port}` (nodes/{}.node).{}",
+                                e.to,
+                                e.to,
+                                did_you_mean(port, n.sides.iter().map(|s| s.as_str()))
+                            ),
+                        ));
+                    }
                     _ => {}
                 }
             }
@@ -199,8 +232,24 @@ impl Project {
         errors
     }
 
-    /// Who feeds a node (or `out`).
+    /// Who feeds a node's main input (or `out`).
     pub fn inputs(&self, to: &str) -> Vec<String> {
+        let mut seen = HashSet::new();
+        self.edges.iter().filter(|e| e.to == to && e.port.is_none() && seen.insert(e.from.clone())).map(|e| e.from.clone()).collect()
+    }
+
+    /// Who feeds a node's side input `port`.
+    pub fn side_inputs(&self, to: &str, port: &str) -> Vec<String> {
+        let mut seen = HashSet::new();
+        self.edges
+            .iter()
+            .filter(|e| e.to == to && e.port.as_deref() == Some(port) && seen.insert(e.from.clone()))
+            .map(|e| e.from.clone())
+            .collect()
+    }
+
+    /// Who a node hears, by any input: what must sound before it.
+    fn feeders(&self, to: &str) -> Vec<String> {
         let mut seen = HashSet::new();
         self.edges.iter().filter(|e| e.to == to && seen.insert(e.from.clone())).map(|e| e.from.clone()).collect()
     }
@@ -229,7 +278,7 @@ impl Project {
             }
             state.insert(n.to_string(), 1);
             path.push(n.to_string());
-            for i in p.inputs(n) {
+            for i in p.feeders(n) {
                 visit(p, &i, state, order, path)?;
             }
             path.pop();
@@ -249,6 +298,23 @@ impl Project {
             }
         }
         Ok(order)
+    }
+
+    /// Nodes that patterns play but that are not heard: no path in the graph brings their sound to
+    /// `out`. Not a mistake (a node can be listened to alone), but most likely one.
+    pub fn played_but_not_heard(&self) -> Vec<(String, String)> {
+        let heard: HashSet<String> = self.order(None).unwrap_or_default().into_iter().collect();
+        let mut out: Vec<(String, String)> = Vec::new();
+        for p in self.patterns.values() {
+            for ev in &p.events {
+                let t = &ev.target;
+                if self.nodes.contains_key(t) && !heard.contains(t) && !out.iter().any(|(n, _)| n == t) {
+                    out.push((t.clone(), p.file.clone()));
+                }
+            }
+        }
+        out.sort();
+        out
     }
 
     /// Each command, checked against what it is sent to.
@@ -371,5 +437,10 @@ mod tests {
         assert!(parse_graph("bass ->").unwrap_err().message.contains("missing"));
         assert!(parse_graph("bass").unwrap_err().message.contains("`a -> b`"));
         assert!(parse_graph("ba ss -> out").unwrap_err().message.contains("not a name"));
+        let e = parse_graph("kick -> comp.key\nbass -> comp.key -> out\n").unwrap();
+        assert_eq!((e[0].to.as_str(), e[0].port.as_deref()), ("comp", Some("key")));
+        assert_eq!((e[2].from.as_str(), e[2].to.as_str(), e[2].port.as_deref()), ("comp", "out", None));
+        assert!(parse_graph("comp.key -> out").unwrap_err().message.contains("goes after an arrow"));
+        assert!(parse_graph("kick -> comp.").unwrap_err().message.contains("not a name"));
     }
 }

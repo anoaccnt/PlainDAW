@@ -57,8 +57,70 @@ fn table(kind: Kind) -> String {
 }
 
 fn example(lang: &str, path: &str) -> String {
-    format!("`{path}`:\n\n```{lang}\n{}```\n", starter::file(path))
+    shown(lang, path, starter::file(path))
 }
+
+fn shown(lang: &str, path: &str, text: &str) -> String {
+    format!("`{path}`:\n\n```{lang}\n{text}```\n")
+}
+
+/// Examples beyond the starter song's, checked as its are.
+const PAD: &str = "# A pad: seven saws a little apart, made in a loop.
+in notes
+out audio
+knob spread 0 .. 1 = 0.4
+knob cutoff 200 .. 12000 = 3000 hz
+voices 6
+
+fn cents(c) = pow(2, c / 1200)
+
+voice {
+  var phase[7] = noise() * 0.5 + 0.5
+  let detune = [-22, -14, -7, 0, 7, 14, 22]
+  filter f
+  env amp
+  let sum = 0
+  for i in 0 .. phase.length - 1 {
+    let step = freq * cents(detune[i] * spread) / rate
+    phase[i] = wrap(phase[i] + step)
+    sum += blsaw(phase[i], step)
+  }
+  out = f.lp(sum / 7, cutoff, 0.8) * amp.adsr(0.3, 0.5, 0.7, 1.2) * vel * 0.25
+}
+";
+
+const LEAD: &str = "# A mono lead: a note that comes while one is held takes it over and slides to its pitch.
+in notes
+out audio
+legato
+knob slide 0 .. 0.5 = 0.08 s
+
+voice {
+  var phase = 0
+  filter f
+  env amp
+  let step = mtof(glide(slide)) / rate
+  phase = wrap(phase + step)
+  let bright = legato == 1 ? 1500 : 1500 + 3000 * exp(-since * 8)
+  out = f.lp(blsquare(phase, step), bright, 2) * amp.adsr(0.005, 0.2, 0.7, 0.15) * 0.25
+}
+";
+
+const DUCK: &str = "# Ducks what comes in while the kick sounds: a compressor keyed by the kick
+# (the graph: `kick -> duck.key`).
+in audio
+out audio
+side key
+knob depth 0 .. 1 = 0.7
+knob recover 0.01 .. 1 = 0.15 s
+
+process {
+  var level = 0
+  let k = max(abs(key.l), abs(key.r))
+  level = k > level ? k : level * exp(-1 / (recover * rate))
+  out = in * (1 - depth * min(1, level * 3))
+}
+";
 
 pub fn reference() -> String {
     let graph = format!("```\n{}```\n", starter::file("graph"));
@@ -86,8 +148,9 @@ be, listen to it: `opendaw measure my-song --node bass --notes` gives the notes 
 
 One line per path the sound takes: `a -> b -> out` sends a's sound into b, and b's into `out`, the
 sound you hear. Several sounds going into one node are added. A node that receives sound needs
-`in audio`. Sound may not go round in a circle. A node that no path brings to `out` is not heard.
-`#` starts a comment.
+`in audio`. `a -> b.key` sends a's sound into b's side input `key` instead (see `side`): b hears
+it apart from what comes in (a compressor keyed by the kick). Sound may not go round in a circle.
+A node that no path brings to `out` is not heard. `#` starts a comment.
 
 {graph}
 ## Nodes
@@ -102,9 +165,20 @@ a line, and up to two blocks of code:
 - `voices N`: how many notes it plays at once (1 to 64, 8 if not said). When all are busy, a new
   note takes the one that has sounded longest.
 - `take NAME "path/in/the/project.wav"`: recorded sound the code can read.
+- `side NAME`: a side input. The graph sends sound to it as `kick -> comp.NAME`; the sound code
+  hears it as `NAME` (this side), `NAME.l` and `NAME.r`. A node may have several.
+- `legato`: one note at a time, and a note that starts while another is held (or just as it ends)
+  takes its voice over: the voice's state goes on (no new attack), `pitch`, `freq` and `vel`
+  change, `since` starts again from 0, and `legato` is 1. `glide(seconds)` slides to the new pitch.
+- `fn NAME(a, b) = VALUE`: a function of the node's own, for both blocks, as in
+  `fn cents(c) = pow(2, c / 1200)`; or with a body in braces: `let`s, one a line, then on the last
+  line what it gives. It sees its own values, the knobs and the built-in values (not the block's
+  state). It is written out where it is used: it costs nothing to call, and cannot call itself.
 - `voice {{ … }}`: the code for one note. It runs once per sample for every sounding note.
 - `process {{ … }}`: the node's sound code. It runs once per sample for each side, left then
-  right, each side with its own state. Without it, the node's sound is its voices' sum.
+  right, each side with its own state. Without it, the node's sound is its voices' sum. For an
+  effect whose sides feed each other (a ping-pong echo), work out both sides in each run, from
+  `inl` and `inr`, with state for both, and give this side's: `out = lane == 0 ? left : right`.
 
 ### Voices
 
@@ -135,12 +209,33 @@ Built-in values in `process`:
 - `env NAME` (in a voice): `NAME.adsr(attack, decay, sustain, release)` gives an envelope 0 to 1
   that follows `gate` (times in seconds, sustain 0 to 1); `NAME.done` is 1 once its release is over.
 - `let NAME = VALUE`: a name for a value, this sample only.
-- `NAME = VALUE`: sets a `var`, a `let`, or a value marked "set it".
+- `NAME = VALUE`: sets a `var`, a `let`, or a value marked "set it". `NAME += VALUE` adds to it;
+  `-=`, `*=` and `/=` likewise.
 - `if CONDITION {{ … }} else if … {{ … }} else {{ … }}`
+- `for i in A .. B {{ … }}`: the block for i = A, A + 1, … B, both ends included. A and B must be
+  known when the code is read: numbers, or worked out from numbers and lengths
+  (`for i in 0 .. ratios.length - 1`). To use fewer by a knob, loop over the most and skip the
+  rest with `if i < n {{ … }}`. A loop is written out when the code is read, so it costs no more
+  than its passes written one after another; a block may make 4096 passes in all.
 - `end`: the voice stops.
 
-State is declared at the top level of its block, not inside an `if`. A knob is read like a value;
-only commands change it.
+Arrays, for many oscillators, partials, grains or bands:
+
+- `var NAME[N] = VALUE`: N places of state, each starting at VALUE (worked out for each: with
+  `noise()` each gets its own). `var NAME = [A, B, C]` starts them at those values.
+- `let NAME = [A, B, C]`: an array for this sample (a table of numbers costs nothing to keep).
+- `NAME[i]` is a place, 0 the first; `NAME[i] = VALUE` sets one (`+=` and the rest too);
+  `NAME.length` is how many. An index known when the code is read (a number, a loop's counter)
+  must be inside the array, or it is a mistake; one worked out as the sound plays comes round past
+  the end (-1 is the last), as for a wavetable: `table[floor(phase * table.length)]`.
+- `filter NAME[N]`, `delay NAME[N] SECONDS`, `env NAME[N]`: N of them. Use one as
+  `NAME[i].lp(…)`, with i known when the code is read (a number or a loop's counter).
+
+Whatever is known when the code is read is worked out then (a `let` of numbers never set again,
+`2 * pi`, `ratios.length - 1`), and only what changes with the sound is left to run.
+
+State is declared at the top level of its block, not inside an `if` or a loop. A knob is read
+like a value; only commands change it.
 
 Values are numbers. `+ - * / %` (the remainder never negative), `< <= > >= == !=` give 1 or 0,
 `&& || !`, `CONDITION ? A : B`. A take's sound: `NAME.read(seconds)` (both sides mixed),
@@ -157,6 +252,15 @@ Examples:
 {bass}
 {echo}
 {kick}
+Arrays and a loop, and a function:
+
+{pad}
+A note that takes over the one before, sliding to it:
+
+{lead}
+A side input:
+
+{duck}
 ## Patterns
 
 A pattern is a file `score/NAME.pat`: one command a line, `TIME TARGET VERB …`, the time in beats
@@ -229,10 +333,11 @@ Examples:
   `--null` plays nowhere (for a machine without a sound card). `opendaw devices` lists the outputs.
 - `opendaw` alone (or a double-click on the program): the window, on its start page: the songs in
   the `songs` folder next to the program, a new one, any other folder.
-- `opendaw open FOLDER [--play] [--from BEAT] [--pattern NAME] [--node NAME]`: the window, the
-  files drawn and played, again whenever one changes. `--screenshot FILE.png` draws the window to
-  a file and closes: a way to look at the views without a screen.
-- `opendaw reference`: this text.
+- `opendaw open FOLDER [--play] [--from BEAT] [--pattern NAME] [--node NAME] [--code|--view] [--theme dark|light] [--link FILE]`:
+  the window, the files drawn and played, again whenever one changes. `--screenshot FILE.png` draws
+  the window to a file and closes: a way to look at the views without a screen. `--link FILE`
+  links a file to the song: a terminal in its folder for an AI that has only that file.
+- `opendaw reference [FOLDER]`: this text (with where the program and the song are).
 "#,
         graph = graph,
         voice = table(Kind::Voice),
@@ -241,6 +346,9 @@ Examples:
         bass = example("node", "nodes/bass.node"),
         echo = example("node", "nodes/echo.node"),
         kick = example("node", "nodes/kick.node"),
+        pad = shown("node", "nodes/pad.node", PAD),
+        lead = shown("node", "nodes/lead.node", LEAD),
+        duck = shown("node", "nodes/duck.node", DUCK),
         song = example("pat", "score/song.pat"),
         bassline = example("pat", "score/bassline.pat"),
         note_vel = crate::score::NOTE_VEL,
@@ -277,7 +385,7 @@ mod tests {
             }
             rest = &after[body_end + 3..];
         }
-        assert_eq!(count, 5);
+        assert_eq!(count, 8);
     }
 
     /// An AI is told the program and the song by their whole paths, quoted, spaces and all.

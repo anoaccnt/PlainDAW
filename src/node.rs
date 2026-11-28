@@ -3,7 +3,7 @@
 use std::path::{Component, Path};
 
 use crate::error::Diag;
-use crate::lang::compile::{compile_block, Kind, Program};
+use crate::lang::compile::{check_fns, compile_block, Decls, Kind, Program};
 use crate::lang::parser::{parse_node, InKind, KnobDecl, TakeDecl};
 use crate::lang::vm::Take;
 
@@ -17,6 +17,10 @@ pub struct NodeDef {
     pub input: Option<InKind>,
     pub knobs: Vec<KnobDecl>,
     pub voices: usize,
+    /// One note at a time: a note that comes while one is held takes its voice over.
+    pub legato: bool,
+    /// The side inputs' names, in the order they were declared.
+    pub sides: Vec<String>,
     pub takes: Vec<TakeDecl>,
     pub take_data: Vec<Take>,
     pub voice: Option<Program>,
@@ -64,8 +68,21 @@ pub fn compile_node(name: &str, file: &str, src: &str, root: Option<&Path>) -> R
     if ast.voice.is_none() && ast.process.is_none() {
         return Err(Diag::at(file, 1, 1, "nothing makes sound here: a node needs a `voice { }`, a `process { }`, or both"));
     }
-    let voice = ast.voice.as_ref().map(|b| compile_block(Kind::Voice, b, &ast.knobs, &ast.takes, file)).transpose()?;
-    let process = ast.process.as_ref().map(|b| compile_block(Kind::Process, b, &ast.knobs, &ast.takes, file)).transpose()?;
+    if let Some(pos) = ast.legato {
+        if ast.voice.is_none() {
+            return Err(at(pos, "`legato` is how a `voice` takes over the note before: there is no `voice`".into()));
+        }
+        if let Some((n, vpos)) = ast.voices.filter(|v| v.0 > 1) {
+            return Err(at(vpos, format!("`legato` plays one note at a time: `voices {n}` cannot go with it (leave `voices` out)")));
+        }
+    }
+    if let (Some(side), None) = (ast.sides.first(), &ast.process) {
+        return Err(at(side.pos, format!("the sound code (`process {{ }}`) hears a side input: `{}` is heard by no one", side.name)));
+    }
+    let decls = Decls { knobs: &ast.knobs, takes: &ast.takes, sides: &ast.sides, fns: &ast.fns };
+    check_fns(decls, file)?;
+    let voice = ast.voice.as_ref().map(|b| compile_block(Kind::Voice, b, decls, file)).transpose()?;
+    let process = ast.process.as_ref().map(|b| compile_block(Kind::Process, b, decls, file)).transpose()?;
     let mut take_data = Vec::new();
     if let Some(root) = root {
         for t in &ast.takes {
@@ -77,7 +94,9 @@ pub fn compile_node(name: &str, file: &str, src: &str, root: Option<&Path>) -> R
         file: file.to_string(),
         input,
         knobs: ast.knobs,
-        voices: ast.voices.map(|v| v.0).unwrap_or(DEFAULT_VOICES),
+        voices: if ast.legato.is_some() { 1 } else { ast.voices.map(|v| v.0).unwrap_or(DEFAULT_VOICES) },
+        legato: ast.legato.is_some(),
+        sides: ast.sides.iter().map(|s| s.name.clone()).collect(),
         takes: ast.takes,
         take_data,
         voice,
@@ -131,6 +150,11 @@ mod tests {
         assert!(msg("out audio\nvoices 3\nprocess {\n out = 0\n}").contains("there is no `voice`"));
         assert!(msg("out audio").contains("nothing makes sound"));
         assert!(msg("out audio\nprocess {\n out = q\n}").starts_with("nodes/x.node:3:8:"));
+        assert!(msg("out audio\nlegato\nprocess {\n out = 0\n}").contains("there is no `voice`"));
+        assert!(msg("in notes\nout audio\nlegato\nvoices 4\nvoice {\n out = 0\n}").contains("cannot go with it"));
+        assert!(msg("in notes\nout audio\nside key\nvoice {\n out = 0\n}").contains("heard by no one"));
+        let n = compile_node("x", "nodes/x.node", "in notes\nout audio\nlegato\nvoice {\n out = 0\n}", None).unwrap();
+        assert!(n.legato && n.voices == 1);
         let n = compile_node("x", "nodes/x.node", "in notes\nout audio\nvoice {\n out = sine(age * freq)\n}", None).unwrap();
         assert!(n.plays_notes() && n.voices == DEFAULT_VOICES);
     }

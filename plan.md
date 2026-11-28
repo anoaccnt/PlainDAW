@@ -7,14 +7,15 @@ description.
 Files in, sound out, is done (checking, rendering and measuring a project), and so is hearing
 it (playing live, from a beat, in a loop, following the files), and the AI's loop (listening
 over time, the notes heard, comparing versions, tools over the files), and the window (the
-files drawn, live, and played).
+files drawn, live, and played), and the language's gaps an AI found making songs (loops and
+arrays, legato and glide, side inputs).
 
 ## Next: make music with it
 
 - Songs made with only the files and `opendaw reference`, the way an AI would make them, start to
   end; whatever gets in the way (the language, the reference, the measures, the mistakes it says)
   is put right.
-- Notes that glide and bend, then tempo that ramps, as the music asks for them.
+- Tempo that ramps, as the music asks for it.
 
 ## Later, as the music asks for it
 

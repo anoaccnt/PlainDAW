@@ -373,3 +373,96 @@ fn a_comparison_finds_where_an_edit_took_effect() {
     assert!((c.differences[0].from_beat - 16.0).abs() < 0.05, "{:?}", c.differences[0]);
     assert!(opendaw::listen::compare(&before, &before).unwrap().same);
 }
+
+#[test]
+fn legato_takes_the_held_voice_over_and_glide_slides_from_the_note_before() {
+    // 120 bpm: a beat is 24000 samples.
+    let p = project(
+        "legato",
+        &[
+            ("graph", "mono -> out\n"),
+            (
+                "nodes/mono.node",
+                "in notes\nout audio\nlegato\nvoice {\n var n = 0\n n += 1\n outl = legato * 1000 + n / rate\n outr = glide(0.5)\n if gate == 0 {\n end\n }\n}\n",
+            ),
+            // Two notes that touch (the second takes the first's voice over), then one after a gap.
+            ("score/song.pat", "0 mono note C4 len 1\n1 mono note G4 len 1\n3 mono note C5 len 1\n"),
+        ],
+    );
+    let a = song(&p);
+    let at = |beat: f64| {
+        let i = (beat * 24000.0) as usize;
+        (a.left[i] as f64, a.right[i] as f64)
+    };
+    let (l, r) = at(0.5);
+    assert!((l - 0.25).abs() < 0.001 && r == 60.0, "{l} {r}"); // not legato; its own pitch to glide from
+    let (l, r) = at(1.5);
+    assert!((l - 1000.75).abs() < 0.001, "{l}"); // legato, and its state went on from the first note
+    assert!((r - 63.5).abs() < 0.001, "{r}"); // half way from C4 to G4
+    let (l, r) = at(3.5);
+    assert!((l - 0.25).abs() < 0.001, "{l}"); // after a gap: a fresh start
+    assert!((r - 69.5).abs() < 0.001, "{r}"); // still gliding, from G4 (the note before) to C5
+}
+
+#[test]
+fn a_side_input_hears_another_node() {
+    let p = project(
+        "side",
+        &[
+            ("graph", "src -> duck.key\nduck -> out\n"),
+            ("nodes/src.node", "out audio\nprocess {\n out = lane == 0 ? 0.25 : -0.5\n}\n"),
+            ("nodes/duck.node", "out audio\nside key\nprocess {\n out = key + (lane == 0 ? key.r : key.l) * 10\n}\n"),
+            ("score/song.pat", "length 1\n"),
+        ],
+    );
+    let a = song(&p);
+    assert_eq!((a.left[100], a.right[100]), (0.25 - 5.0, -0.5 + 2.5));
+    let m = mistakes(
+        "side-mistakes",
+        &[
+            ("graph", "src -> duck.kye\nsrc -> duck\nduck -> out\n"),
+            ("nodes/src.node", "out audio\nprocess {\n out = 0\n}\n"),
+            ("nodes/duck.node", "out audio\nside key\nprocess {\n out = key\n}\n"),
+        ],
+    )
+    .join("\n");
+    assert!(m.contains("no side input `kye` (it has key)") && m.contains("Did you mean `key`"), "{m}");
+    assert!(m.contains("`duck` takes no sound: it would need `in audio`"), "{m}");
+}
+
+#[test]
+fn a_supersaw_made_in_a_loop_plays_its_note() {
+    let p = project(
+        "supersaw",
+        &[
+            ("graph", "saws -> out\n"),
+            (
+                "nodes/saws.node",
+                "in notes\nout audio\nknob spread 0 .. 1 = 0.3\nfn cents(c) = pow(2, c / 1200)\nvoice {\n var ph[7] = noise() * 0.5 + 0.5\n \
+                 let detune = [-21, -13, -6, 0, 6, 13, 21]\n env e\n let s = 0\n for i in 0 .. ph.length - 1 {\n \
+                 let step = freq * cents(detune[i] * spread) / rate\n ph[i] = wrap(ph[i] + step)\n s += blsaw(ph[i], step)\n }\n \
+                 out = s / 7 * e.adsr(0.01, 0.1, 0.8, 0.1) * 0.5\n}\n",
+            ),
+            ("score/song.pat", "0 saws note A3 len 2\n"),
+        ],
+    );
+    let a = song(&p);
+    assert!(a.warnings.is_empty(), "{:?}", a.warnings);
+    let m = measure(&a);
+    let pitch = m.pitch_hz.expect("a pitch");
+    assert!((pitch / 220.0 - 1.0).abs() < 0.03, "{pitch}");
+}
+
+#[test]
+fn a_node_played_but_not_in_the_graph_is_pointed_out() {
+    let p = project(
+        "unheard",
+        &[
+            ("graph", "tone -> out\n"),
+            ("nodes/tone.node", SINE),
+            ("nodes/lost.node", SINE),
+            ("score/song.pat", "0 tone note C4\n0 lost note E4\n"),
+        ],
+    );
+    assert_eq!(p.played_but_not_heard(), [("lost".to_string(), "score/song.pat".to_string())]);
+}
