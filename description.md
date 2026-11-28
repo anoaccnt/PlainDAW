@@ -112,7 +112,10 @@ a file with a mistake is reported while the last good version goes on playing.
   partitioned convolution are written in the language (a spectral filter written so is tested:
   500 Hz through to 0.001, 8 kHz gone); takes read exactly (`l_at(i)`, `r_at(i)`, `frames`,
   `rate`); bits (`bitand`, `bitor`, `bitxor`, `bitnot`, `shl`, `shr`); and sound code that sets
-  `outl`/`outr` runs once a sample for both sides (a ping-pong echo in one place).
+  `outl`/`outr` runs once a sample for both sides (a ping-pong echo in one place). A node given
+  notes holds them for its sound code too (`note_count()`, `note_pitch(k)`, `note_vel(k)`,
+  `note_age(k)`, `note_id(k)`, `note_from(k)`, `note_value(k, i)`, oldest first, each from its start
+  to its end): with no `voice`, it plays them its own way (its own polyphony, chords, unison).
 - **More functions:** `blsaw` and `blsquare` (PolyBLEP: no aliasing), `fold` (a wavefolder),
   `smoothstep`, `asin`, `acos`, `atan`, `trunc`. The compiler and the VM share one implementation
   of every operator and function, so a value worked out when the code is read is the one the VM

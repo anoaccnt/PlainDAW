@@ -126,6 +126,16 @@ impl NoteValues {
     }
 }
 
+/// A note the node holds, from its start to its end: what its sound code reads (`note_…`).
+struct Held {
+    id: u64,
+    pitch: f64,
+    vel: f64,
+    from: f64,
+    started: u64,
+    values: NoteValues,
+}
+
 /// A note a jump landed in the middle of, to start at the next sample.
 struct Chased {
     id: u64,
@@ -188,6 +198,8 @@ struct NodeRun {
     runaway_from: Option<u64>,
     /// Notes to start at the next sample: those a jump landed in the middle of.
     chased: Vec<Chased>,
+    /// The notes it holds now, oldest first.
+    held: Vec<Held>,
     /// What a note's own values start at: no bend, then the `expression`s' starting values.
     value_starts: Vec<f64>,
 }
@@ -256,6 +268,7 @@ impl NodeRun {
             invalid_from: None,
             runaway_from: None,
             chased: Vec::new(),
+            held: Vec::new(),
             value_starts: std::iter::once(0.0).chain(def.exprs.iter().map(|e| e.default)).collect(),
             def,
         };
@@ -281,6 +294,7 @@ impl NodeRun {
     /// `frame` or after.
     fn chase(&mut self, frame: u64, rate: f64) {
         self.chased.clear();
+        self.held.clear();
         for (k, knob) in self.def.knobs.iter().enumerate() {
             self.knobs[k] = knob.default;
             self.ramps[k] = None;
@@ -405,6 +419,10 @@ impl NodeRun {
         if !self.chased.is_empty() {
             let knobs = self.knobs.len();
             for c in std::mem::take(&mut self.chased) {
+                if self.def.plays_notes() {
+                    let values = c.values.clone();
+                    self.held.push(Held { id: c.id, pitch: c.pitch, vel: c.vel, from: c.from, started: now, values });
+                }
                 if let Some(i) = self.note_on(now, c.id, c.pitch, c.vel, c.from, rate) {
                     let v = &mut self.voices[i];
                     v.values = c.values;
@@ -415,9 +433,14 @@ impl NodeRun {
         while self.next < self.actions.len() && self.actions[self.next].frame <= frame {
             match self.actions[self.next].action {
                 Action::NoteOn { id, pitch, vel, from } => {
+                    let values = NoteValues::new(&self.value_starts);
+                    self.held.push(Held { id, pitch, vel, from, started: now, values });
                     self.note_on(now, id, pitch, vel, from, rate);
                 }
                 Action::NoteValue { id, index, from, to, frames, shape } => {
+                    if let Some(h) = self.held.iter_mut().find(|h| h.id == id) {
+                        h.values.command(index, from, to, frames, shape, frame);
+                    }
                     let knobs = self.knobs.len();
                     if let Some(v) = self.voices.iter_mut().find(|v| v.active && v.note == id) {
                         v.values.command(index, from, to, frames, shape, frame);
@@ -426,6 +449,7 @@ impl NodeRun {
                     }
                 }
                 Action::NoteOff { id } => {
+                    self.held.retain(|h| h.id != id);
                     if let Some(v) = self.voices.iter_mut().find(|v| v.active && v.note == id) {
                         v.gate = false;
                         v.released = Some(now);
@@ -508,6 +532,24 @@ impl NodeRun {
             }
         }
         let base = side_base(def.knobs.len()) as usize;
+        // The notes held, as the sound code reads them (`note_…`).
+        if def.process.is_some() && def.plays_notes() {
+            let lanes = if def.process.as_ref().is_some_and(|p| p.stereo) { 1 } else { self.lanes.len() };
+            for h in self.held.iter_mut() {
+                h.values.advance(frame);
+            }
+            for lane in &mut self.lanes[..lanes] {
+                lane.notes.resize_with(self.held.len(), Default::default);
+                for (n, h) in lane.notes.iter_mut().zip(&self.held) {
+                    n.id = h.id as f64;
+                    n.pitch = h.pitch + h.values.values[0];
+                    n.vel = h.vel;
+                    n.age = (now - h.started) as f64 / rate;
+                    n.from = h.from;
+                    n.values.clone_from(&h.values.values);
+                }
+            }
+        }
         let sample = match &def.process {
             // Sound code that sets `outl`/`outr`: once a sample, for both sides.
             Some(prog) if prog.stereo => {

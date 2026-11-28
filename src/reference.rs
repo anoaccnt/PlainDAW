@@ -160,7 +160,9 @@ node that no path brings to `out` is not heard. `#` starts a comment.
 A node is a file `nodes/NAME.node`; its name is the file's name. It is made of declarations, one
 a line, and up to two blocks of code:
 
-- `in notes`: it plays notes (it has a `voice`), or `in audio`: it takes sound (from the graph).
+- `in notes`: it is given notes: each to a `voice`, and all of them, held, to its sound code
+  (`note_count()`, `note_pitch(k)` …): a node with no `voice` plays its notes its own way. Or
+  `in audio`: it takes sound (from the graph).
 - `out audio`: it makes sound. Every node has it.
 - `knob NAME MIN .. MAX = START [unit]`: a value that commands set or ramp, and the code reads.
   The unit is only a word for people (hz, s, db).

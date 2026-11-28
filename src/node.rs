@@ -30,8 +30,9 @@ pub struct NodeDef {
 }
 
 impl NodeDef {
+    /// Whether it is given notes: to a `voice`, or held for its sound code.
     pub fn plays_notes(&self) -> bool {
-        self.voice.is_some()
+        self.input == Some(InKind::Notes)
     }
 
     pub fn takes_audio(&self) -> bool {
@@ -63,8 +64,11 @@ pub fn compile_node(name: &str, file: &str, src: &str, root: Option<&Path>) -> R
         }
     }
     if let Some((InKind::Notes, pos)) = ast.input {
-        if ast.voice.is_none() {
-            return Err(at(pos, "`in notes` needs a `voice { }`: the code that plays one note".into()));
+        if ast.voice.is_none() && ast.process.is_none() {
+            return Err(at(
+                pos,
+                "`in notes` needs a `voice { }` (the code that plays one note), or sound code that reads the notes held".into(),
+            ));
         }
     }
     if let Some((_, pos)) = ast.voices {
@@ -86,10 +90,17 @@ pub fn compile_node(name: &str, file: &str, src: &str, root: Option<&Path>) -> R
     if let (Some(side), None) = (ast.sides.first(), &ast.process) {
         return Err(at(side.pos, format!("the sound code (`process {{ }}`) hears a side input: `{}` is heard by no one", side.name)));
     }
-    if let (Some(e), None) = (ast.exprs.first(), &ast.voice) {
-        return Err(at(e.pos, format!("a note's own value is read by a `voice`: `{}` is read by no one", e.name)));
+    if let (Some(e), false) = (ast.exprs.first(), ast.input.is_some_and(|i| i.0 == InKind::Notes)) {
+        return Err(at(e.pos, format!("a note's own value belongs to a node given notes (`in notes`): `{}` is read by no one", e.name)));
     }
-    let decls = Decls { knobs: &ast.knobs, exprs: &ast.exprs, takes: &ast.takes, sides: &ast.sides, fns: &ast.fns };
+    let decls = Decls {
+        knobs: &ast.knobs,
+        exprs: &ast.exprs,
+        takes: &ast.takes,
+        sides: &ast.sides,
+        fns: &ast.fns,
+        notes: input == Some(InKind::Notes),
+    };
     check_fns(decls, file)?;
     let voice = ast.voice.as_ref().map(|b| compile_block(Kind::Voice, b, decls, file)).transpose()?;
     let process = ast.process.as_ref().map(|b| compile_block(Kind::Process, b, decls, file)).transpose()?;
@@ -157,7 +168,7 @@ mod tests {
         let msg = |src: &str| compile_node("x", "nodes/x.node", src, None).unwrap_err().to_string();
         assert!(msg("process {\n out = 0\n}").contains("needs `out audio`"));
         assert!(msg("out audio\nvoice {\n out = 0\n}").contains("needs `in notes`"));
-        assert!(msg("in notes\nout audio\nprocess {\n out = 0\n}").contains("needs a `voice"));
+        assert!(msg("in notes\nout audio").contains("needs a `voice"));
         assert!(msg("out audio\nvoices 3\nprocess {\n out = 0\n}").contains("there is no `voice`"));
         assert!(msg("out audio").contains("nothing makes sound"));
         assert!(msg("out audio\nprocess {\n out = q\n}").starts_with("nodes/x.node:3:8:"));

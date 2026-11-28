@@ -182,7 +182,7 @@ pub enum F3 {
 }
 
 /// The functions: name, arguments, what it does.
-pub const FUNCTIONS: [(&str, &str, &str); 48] = [
+pub const FUNCTIONS: [(&str, &str, &str); 55] = [
     ("sin", "x", "sine of x (radians)"),
     ("cos", "x", "cosine of x (radians)"),
     ("tan", "x", "tangent of x (radians)"),
@@ -228,6 +228,13 @@ pub const FUNCTIONS: [(&str, &str, &str); 48] = [
     ("bitnot", "a", "the bits it does not have"),
     ("shl", "a, n", "the bits moved n places up (times 2^n)"),
     ("shr", "a, n", "the bits moved n places down (the sign kept)"),
+    ("note_count", "", "in the sound code of a node with `in notes`: how many notes it holds now (each from its start to its end)"),
+    ("note_pitch", "k", "the pitch of held note k (0 the one held longest), its bend in it"),
+    ("note_vel", "k", "held note k's velocity"),
+    ("note_age", "k", "seconds since held note k began"),
+    ("note_id", "k", "a number held note k keeps while held, and no other note has: to tell when one comes and goes"),
+    ("note_from", "k", "held note k's `from` (for `play`), in seconds"),
+    ("note_value", "k, i", "held note k's own value i: 0 its bend in semitones, 1 on the node's `expression`s in the order declared"),
     (
         "fft",
         "re, im",
@@ -303,6 +310,19 @@ fn f3_of(name: &str) -> Option<F3> {
         "clamp" => F3::Clamp,
         "mix" => F3::Mix,
         "smoothstep" => F3::Smoothstep,
+        _ => return None,
+    })
+}
+
+fn note_what(name: &str) -> Option<NoteWhat> {
+    Some(match name {
+        "note_count" => NoteWhat::Count,
+        "note_pitch" => NoteWhat::Pitch,
+        "note_vel" => NoteWhat::Vel,
+        "note_age" => NoteWhat::Age,
+        "note_id" => NoteWhat::Id,
+        "note_from" => NoteWhat::From,
+        "note_value" => NoteWhat::Value,
         _ => return None,
     })
 }
@@ -472,6 +492,18 @@ pub enum FilterMode {
     Highshelf,
 }
 
+/// What `note_…` gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteWhat {
+    Count,
+    Pitch,
+    Vel,
+    Age,
+    Id,
+    From,
+    Value,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
     Mono,
@@ -533,6 +565,14 @@ pub enum Instr {
         len: u32,
         i: u32,
         s: u32,
+    },
+    /// About the notes a node holds (in its sound code): how many, or one of note `k`'s values
+    /// (`i` for `note_value`).
+    Note {
+        what: NoteWhat,
+        d: u32,
+        k: u32,
+        i: u32,
     },
     /// Every place of the array at `base` = `s`.
     Fill {
@@ -646,6 +686,8 @@ pub struct Decls<'a> {
     pub takes: &'a [TakeDecl],
     pub sides: &'a [SideDecl],
     pub fns: &'a [FnDecl],
+    /// Whether the node is given notes (`in notes`): its sound code can read them.
+    pub notes: bool,
 }
 
 /// The most places an array has; the most passes the loops of a block written out when the code
@@ -1462,6 +1504,22 @@ impl<'a> Comp<'a> {
             self.emit(Instr::Noise { d });
             return Ok(d);
         }
+        if let Some(what) = note_what(name) {
+            if self.kind != Kind::Process || !self.decls.notes {
+                return Err(self
+                    .err(pos, format!("`{name}` reads the notes a node holds: in the sound code (`process`) of a node with `in notes`")));
+            }
+            let want = match what {
+                NoteWhat::Count => 0,
+                NoteWhat::Value => 2,
+                _ => 1,
+            };
+            let a = self.args(args, want, &format!("`{name}`"), pos)?;
+            let zero = self.constant(0.0);
+            let d = self.reg();
+            self.emit(Instr::Note { what, d, k: a.first().copied().unwrap_or(zero), i: a.get(1).copied().unwrap_or(zero) });
+            return Ok(d);
+        }
         if name == "glide" {
             if self.kind != Kind::Voice {
                 return Err(self.err(pos, "`glide` slides a note's pitch: it belongs in `voice`"));
@@ -1768,7 +1826,14 @@ mod tests {
             (None, Some(p)) => (Kind::Process, p),
             _ => panic!(),
         };
-        let decls = Decls { knobs: &n.knobs, exprs: &n.exprs, takes: &n.takes, sides: &n.sides, fns: &n.fns };
+        let decls = Decls {
+            knobs: &n.knobs,
+            exprs: &n.exprs,
+            takes: &n.takes,
+            sides: &n.sides,
+            fns: &n.fns,
+            notes: n.input.is_some_and(|i| i.0 == crate::lang::parser::InKind::Notes),
+        };
         check_fns(decls, "test.node")?;
         compile_block(kind, block, decls, "test.node")
     }

@@ -648,3 +648,32 @@ process {
         assert!((got as f64 - want).abs() < 1e-3, "{t}: {got} {want}");
     }
 }
+
+#[test]
+fn sound_code_can_hold_its_notes_itself() {
+    // No `voice`: the sound code reads the notes held, and plays them its own way (here, it gives
+    // how many there are, and their pitches' sum, and the newest's id and age).
+    let p = project(
+        "held",
+        &[
+            ("graph", "poly -> out\n"),
+            (
+                "nodes/poly.node",
+                "in notes\nout audio\nexpression press 0 .. 1 = 0.5\nprocess {\n let s = 0\n for k in 0 .. note_count() - 1 {\n s += note_pitch(k)\n }\n \
+                 outl = note_count() * 1000 + s\n outr = note_count() > 0 ? note_id(note_count() - 1) * 100 + note_age(note_count() - 1) + note_value(0, 1) * 10 : 0\n}\n",
+            ),
+            ("score/song.pat", "length 4\n0 poly note C4 len 2 as a\n1 poly note E4 len 2\n1.5 a bend 1\n"),
+        ],
+    );
+    let a = song(&p);
+    let at = |beat: f64| {
+        let i = (beat * 24000.0) as usize;
+        (a.left[i] as f64, a.right[i] as f64)
+    };
+    assert_eq!(at(0.5).0, 1060.0); // one note, C4
+    assert!((at(0.5).1 - (0.0 * 100.0 + 0.25 + 5.0)).abs() < 1e-3, "{}", at(0.5).1); // id 0, 0.25 s in, press 0.5
+    assert_eq!(at(1.25).0, 2124.0); // C4 and E4
+    assert_eq!(at(1.75).0, 2125.0); // C4 bent a semitone
+    assert_eq!(at(2.5).0, 1064.0); // C4 let go: E4 alone
+    assert_eq!(at(3.5).0, 0.0);
+}

@@ -178,6 +178,18 @@ impl Adsr {
     }
 }
 
+/// A note a node holds, as its sound code sees it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HeldNote {
+    pub id: f64,
+    pub pitch: f64,
+    pub vel: f64,
+    pub age: f64,
+    pub from: f64,
+    /// Its own values: its bend, then the node's `expression`s.
+    pub values: Vec<f64>,
+}
+
 /// One run of a block: a voice, or one side of the sound code.
 #[derive(Debug, Clone)]
 pub struct Ctx {
@@ -189,6 +201,8 @@ pub struct Ctx {
     pub ended: bool,
     /// A loop that did not end stopped a run.
     pub runaway: bool,
+    /// The notes the node holds now, oldest first (the engine keeps it, for the sound code).
+    pub notes: Vec<HeldNote>,
     /// Fourier transforms by length, worked out the first time one is needed.
     ffts: Vec<Fft>,
     scratch: Vec<C>,
@@ -204,6 +218,7 @@ impl Ctx {
             rng: 0,
             ended: false,
             runaway: false,
+            notes: Vec::new(),
             ffts: Vec::new(),
             scratch: Vec::new(),
         };
@@ -274,6 +289,29 @@ pub fn run(code: &[Instr], ctx: &mut Ctx, takes: &[Take], rate: f64) {
             }
             Instr::Noise { d } => {
                 let v = ctx.noise();
+                ctx.regs[d as usize] = v;
+            }
+            Instr::Note { what, d, k, i } => {
+                use super::compile::NoteWhat;
+                let held = &ctx.notes;
+                let note = if r[k as usize] >= 0.0 { held.get(r[k as usize] as usize) } else { None };
+                let v = match (what, note) {
+                    (NoteWhat::Count, _) => held.len() as f64,
+                    (_, None) => 0.0,
+                    (NoteWhat::Pitch, Some(n)) => n.pitch,
+                    (NoteWhat::Vel, Some(n)) => n.vel,
+                    (NoteWhat::Age, Some(n)) => n.age,
+                    (NoteWhat::Id, Some(n)) => n.id,
+                    (NoteWhat::From, Some(n)) => n.from,
+                    (NoteWhat::Value, Some(n)) => {
+                        let j = r[i as usize];
+                        if j >= 0.0 {
+                            n.values.get(j as usize).copied().unwrap_or(0.0)
+                        } else {
+                            0.0
+                        }
+                    }
+                };
                 ctx.regs[d as usize] = v;
             }
             Instr::Fill { base, len, s } => {
@@ -359,7 +397,7 @@ mod tests {
 
     fn process(src: &str, samples: usize) -> Vec<f64> {
         let n = parse_node(src).unwrap();
-        let decls = Decls { knobs: &n.knobs, exprs: &n.exprs, takes: &[], sides: &n.sides, fns: &n.fns };
+        let decls = Decls { knobs: &n.knobs, exprs: &n.exprs, takes: &[], sides: &n.sides, fns: &n.fns, notes: false };
         let p = compile_block(Kind::Process, n.process.as_ref().unwrap(), decls, "t").unwrap();
         let mut ctx = Ctx::new(&p, 48000.0, 7);
         run(&p.init, &mut ctx, &[], 48000.0);
@@ -405,7 +443,7 @@ mod tests {
     #[test]
     fn a_filter_passes_what_it_should() {
         let n = parse_node("process {\n filter f\n out = f.lp(in, 500, 0.7)\n}").unwrap();
-        let decls = Decls { knobs: &[], exprs: &[], takes: &[], sides: &[], fns: &[] };
+        let decls = Decls { knobs: &[], exprs: &[], takes: &[], sides: &[], fns: &[], notes: false };
         let p = compile_block(Kind::Process, n.process.as_ref().unwrap(), decls, "t").unwrap();
         let level = |hz: f64| {
             let mut ctx = Ctx::new(&p, 48000.0, 1);
@@ -428,7 +466,7 @@ mod tests {
         // The level a sine comes out at, through `out = <shape>` once it has settled.
         let level = |shape: &str, hz: f64| {
             let n = parse_node(&format!("process {{\n filter f\n out = f.{shape}\n}}")).unwrap();
-            let decls = Decls { knobs: &[], exprs: &[], takes: &[], sides: &[], fns: &[] };
+            let decls = Decls { knobs: &[], exprs: &[], takes: &[], sides: &[], fns: &[], notes: false };
             let p = compile_block(Kind::Process, n.process.as_ref().unwrap(), decls, "t").unwrap();
             let mut ctx = Ctx::new(&p, 48000.0, 1);
             let mut peak: f64 = 0.0;
@@ -493,7 +531,7 @@ mod tests {
         assert_eq!(out[0], 100000.0);
         // A loop that does not end is stopped, and says so.
         let n = parse_node("process {\n while 1 {\n }\n out = 1\n}").unwrap();
-        let decls = Decls { knobs: &[], exprs: &[], takes: &[], sides: &[], fns: &[] };
+        let decls = Decls { knobs: &[], exprs: &[], takes: &[], sides: &[], fns: &[], notes: false };
         let p = compile_block(Kind::Process, n.process.as_ref().unwrap(), decls, "t").unwrap();
         let mut ctx = Ctx::new(&p, 48000.0, 1);
         run(&p.code, &mut ctx, &[], 48000.0);
