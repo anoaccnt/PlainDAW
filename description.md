@@ -30,8 +30,13 @@ The window opens on a start page when no song is given: the name, a line, and th
 Open from elsewhere… (the other folders, shown only then), Show the songs' folder, Copy the
 reference (for an AI), Theme ▸. The program writes nothing anywhere else on the system: its
 folder carries the songs with it. Inside a song, the bar is kept short: "Songs" goes back, the
-pages, playing, the song's name, and one Menu with what is used now and then (Show the folder,
-Copy the reference, Link a file… or End the link, Theme ▸, the sound output). Explanations are
+pages, playing, the song's name, and a Menu button that opens a window of what is set now and
+then, its parts at the left: Song (Show the folder, Copy the reference, Link a file… or End the
+link), Look (the themes), Sound (where it goes: the system's default or a device, kept as
+`output` in `settings.txt`; what plays stops), Keys (every key the window takes, by group: a
+click, then the new key; Escape keeps it, Backspace leaves none; a key bound again leaves the act
+that had it; "default" puts an act's back; kept as `key.NAME = …` in `settings.txt`). Escape
+closes it. Explanations are
 hover tips, not text on the page; menus hold what is not used all the time (Editing's edits and
 saving, Recording's input, a sound's Play, Edit, Delete); a name too long for its panel is cut
 short, not wrapped.
@@ -202,6 +207,18 @@ a file with a mistake is reported while the last good version goes on playing.
   read a file again before writing it whole. A knob turned while the song plays is heard at once
   (the player is told; the song keeps where it starts), and its written start does not make a new
   version take over: the notes sounding go on.
+- **The computer's keys play the instrument picked** in the graph (only it: one that does not
+  play notes plays nothing, and the bar says so), from any page, not while a field takes the keys.
+  svGUI's layout, as SunVox's: the Z row the lower octave (Z S X D C V G B H N J M , L .), the Q
+  row the upper (Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 P); F1 to F9 an octave (3 at first: Z is C3),
+  Shift+9 and Shift+0 an octave down and up; all of them, and Space, Ctrl+Z, Ctrl+Shift+Z (and
+  Ctrl+Y), Delete, bound again in Menu → Keys. Note keys go by where they are on the keyboard (a
+  QWERTY's places, whatever the layout says), the others by what they say; a key held down plays
+  once, and a note ends when its key is let go (or the window loses the keys). While the song
+  plays, the notes go into it; else a player of their own plays the song's graph with none of
+  its commands (`Song::live_only`), only what the keys play going through the effects, and goes
+  when the keys have been quiet ten seconds. Each note is told to the player at once and starts
+  at its next sample (the ring's tenth of a second after).
 - **Each node is a file of its own.** Several alike are copies of the file, what they share in a
   library. (Copies in the graph, `send2 is send`, were tried and taken out: one node, one file,
   keeps every node a file to open, and its knobs its own to turn.)
@@ -404,7 +421,7 @@ transposed), `set` and `ramp` (linear, exponential or smooth; values in beats or
 | `src/measure.rs` | peak, level, sound length, pitch (YIN, by FFT), brightness (spectral centroid) |
 | `src/listen.rs` | over time: stretches of beats, the notes heard, where two versions differ |
 | `src/tools.rs` | normalize, reverse, cut; quantize a pattern's text |
-| `src/window/` | the window: `app.rs` (reading the files again, playing, previews, the screenshot), `start.rs` (the start page), `layout.rs` (what the views draw), `editing.rs` (the views' edits, as changes to the files' text), and a file per view: `sounds.rs`, `graph.rs`, `commands.rs`, `song.rs`; the Files page: `files.rs` (the tree, the code editor), `editor.rs` (the sound editor), `recorder.rs`, `browser.rs`, `log.rs`, `drafts.rs` (what is not saved yet); `theme.rs` (the look) |
+| `src/window/` | the window: `app.rs` (reading the files again, playing, previews, the screenshot), `start.rs` (the start page), `layout.rs` (what the views draw), `editing.rs` (the views' edits, as changes to the files' text), and a file per view: `sounds.rs`, `graph.rs`, `commands.rs`, `song.rs`; the Files page: `files.rs` (the tree, the code editor), `editor.rs` (the sound editor), `recorder.rs`, `browser.rs`, `log.rs`, `drafts.rs` (what is not saved yet); `keys.rs` (the keys, as bound), `settings.rs` (the Menu); `theme.rs` (the look) |
 | `src/platform.rs` | what differs between systems: the program's folder, showing a folder, a display, the console a double-click brings on Windows, a touchpad's pinch on X11 |
 | `src/reference.rs`, `src/starter.rs` | the reference text; the starter project |
 | `src/link.rs` | the linked file: a terminal in the song's folder, for an AI |

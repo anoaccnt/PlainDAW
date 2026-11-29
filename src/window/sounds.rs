@@ -101,7 +101,7 @@ impl View for Sounds {
         });
         // Delete, the pointer over the list: the sound last clicked (once the person is sure).
         let typing = ui.ctx().egui_wants_keyboard_input();
-        if !typing && ui.rect_contains_pointer(area) && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
+        if !typing && ui.rect_contains_pointer(area) && super::keys::pressed(ui, super::keys::Act::Delete) {
             if let Some(p) = self.picked.clone().filter(|p| p.is_file()) {
                 cx.asks.push(Ask::DeleteSound(p));
             }

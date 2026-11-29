@@ -188,6 +188,9 @@ struct NodeRun {
     knobs: Vec<f64>,
     /// What each knob starts at: as its code says, or as the window turned it since.
     starts: Vec<f64>,
+    /// Notes played live (the computer's keys), to start (pitch, velocity) or end at the next
+    /// sample.
+    live: Vec<(u64, Option<(f64, f64)>)>,
     ramps: Vec<Option<Ramp>>,
     actions: Vec<Timed>,
     next: usize,
@@ -274,6 +277,7 @@ impl NodeRun {
             beat: vec![None; knobs.len()],
             past_end: None,
             starts: knobs.clone(),
+            live: Vec::new(),
             knobs,
             lanes,
             voices,
@@ -481,6 +485,22 @@ impl NodeRun {
     }
 
     fn apply(&mut self, frame: u64, now: u64, rate: f64) {
+        for (id, note) in std::mem::take(&mut self.live) {
+            match note {
+                Some((pitch, vel)) => {
+                    let values = NoteValues::new(&self.value_starts);
+                    self.held.push(Held { id, pitch, vel, from: 0.0, started: now, values });
+                    self.note_on(now, id, pitch, vel, 0.0, rate);
+                }
+                None => {
+                    self.held.retain(|h| h.id != id);
+                    if let Some(v) = self.voices.iter_mut().find(|v| v.active && v.note == id) {
+                        v.gate = false;
+                        v.released = Some(now);
+                    }
+                }
+            }
+        }
         if !self.chased.is_empty() {
             let knobs = self.knobs.len();
             for c in std::mem::take(&mut self.chased) {
@@ -800,6 +820,25 @@ impl Song {
         run.beat[k] = None;
         run.hear(pos);
         true
+    }
+
+    /// A note played live, on `node` (one that plays notes): started (pitch, velocity) or, with
+    /// none, ended, at the next sample. `id` is the caller's, apart from the commands' notes.
+    pub fn live(&mut self, node: &str, id: u64, note: Option<(f64, f64)>) -> bool {
+        let Some(run) = self.runs.iter_mut().find(|r| r.def.name == node && r.def.plays_notes()) else { return false };
+        run.live.push((id, note));
+        true
+    }
+
+    /// The song with none of its commands, going on for ever: only what is played live sounds
+    /// (through the whole graph).
+    pub fn live_only(mut self) -> Song {
+        for r in &mut self.runs {
+            r.actions.clear();
+            r.next = 0;
+        }
+        self.end = u64::MAX / 4;
+        self
     }
 
     /// A node's knobs as its code hears them now (in their range).

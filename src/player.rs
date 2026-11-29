@@ -271,6 +271,12 @@ pub enum Control {
         knob: String,
         value: f64,
     },
+    /// A note played live (the computer's keys): started (pitch, velocity), or ended.
+    Live {
+        node: String,
+        id: u64,
+        note: Option<(f64, f64)>,
+    },
     Stop,
 }
 
@@ -327,6 +333,10 @@ impl Player {
                     }
                     Ok(Control::Turn { node, knob, value }) => {
                         song.turn(&node, &knob, value);
+                        continue;
+                    }
+                    Ok(Control::Live { node, id, note }) => {
+                        song.live(&node, id, note);
                         continue;
                     }
                     Ok(Control::Stop) | Err(TryRecvError::Disconnected) => return,
@@ -406,6 +416,11 @@ impl Player {
     /// A knob turned: heard at once (until a command moves it), and the song starts with it.
     pub fn turn(&self, node: &str, knob: &str, value: f64) {
         let _ = self.control.send(Control::Turn { node: node.into(), knob: knob.into(), value });
+    }
+
+    /// A note played live on `node`: started (pitch, velocity), or (none) ended.
+    pub fn live(&self, node: &str, id: u64, note: Option<(f64, f64)>) {
+        let _ = self.control.send(Control::Live { node: node.into(), id, note });
     }
 
     /// The knobs of `node` as its code hears them now (asked for from now on; none the first time).

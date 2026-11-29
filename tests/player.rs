@@ -195,3 +195,60 @@ fn a_knob_turned_is_heard_at_once_and_kept_through_a_jump() {
     assert_eq!(s.knob_values("amp"), Some(vec![0.5]));
     assert!(!s.turn("amp", "nope", 1.0) && !s.turn("nobody", "gain", 1.0));
 }
+
+#[test]
+fn notes_played_live_sound_through_the_graph_with_no_commands() {
+    let dir = folder(
+        "live",
+        &[
+            ("graph", "keys -> amp -> out\n"),
+            ("nodes/keys.node", "in notes\nout audio\nvoice {\n out = gate * 0.5\n}\n"),
+            ("nodes/amp.node", "in audio\nout audio\nprocess {\n out = in * 0.5\n}\n"),
+            ("score/song.pat", "length 4\n0 keys note C4 len 4\n"),
+        ],
+    );
+    let p = project(&dir);
+    // (the song's own note is left out: only what is played sounds)
+    let mut s = song(&p).live_only();
+    s.seek(0);
+    let (mut l, mut r) = ([0f32; 64], [0f32; 64]);
+    s.render_block(&mut l, &mut r);
+    assert!(l.iter().all(|v| *v == 0.0));
+    assert!(s.live("keys", 1 << 62, Some((60.0, 1.0))));
+    s.render_block(&mut l, &mut r);
+    assert_eq!(l[10], 0.25);
+    assert!(s.live("keys", 1 << 62, None));
+    s.render_block(&mut l, &mut r);
+    assert_eq!(l[10], 0.0);
+    // (only a node that plays notes takes them; the song goes on far past its end)
+    assert!(!s.live("amp", 1, Some((60.0, 1.0))));
+    assert!(s.end() > 1 << 40);
+}
+
+#[test]
+fn a_player_of_only_what_is_played_live() {
+    let dir = folder(
+        "live-player",
+        &[
+            ("graph", "keys -> out\n"),
+            ("nodes/keys.node", "in notes\nout audio\nvoice {\n out = gate * 0.5\n}\n"),
+            ("score/song.pat", "length 1\n0 keys note C4\n"),
+        ],
+    );
+    let p = project(&dir);
+    let record = Arc::new(Mutex::new(Vec::new()));
+    let out = open(OutputKind::Null { paced: true, record: Some(record.clone()) }, 48000).unwrap();
+    let player = Player::start(song(&p).live_only(), Range { from: 0.0, to: None, looping: false }, &out);
+    std::thread::sleep(Duration::from_millis(150));
+    // (nothing yet: the song's own note is not played)
+    assert!(record.lock().unwrap().iter().all(|v| *v == 0.0));
+    player.live("keys", 7, Some((60.0, 1.0)));
+    std::thread::sleep(Duration::from_millis(250));
+    let loud = record.lock().unwrap().iter().filter(|v| (**v - 0.5).abs() < 1e-6).count();
+    assert!(loud > 1000, "{loud}");
+    player.live("keys", 7, None);
+    std::thread::sleep(Duration::from_millis(250));
+    let n = record.lock().unwrap().len();
+    let tail = record.lock().unwrap()[n - 2000..].iter().all(|v| *v == 0.0);
+    assert!(tail && player.is_playing());
+}

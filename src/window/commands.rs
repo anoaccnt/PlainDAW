@@ -464,7 +464,7 @@ impl View for Commands {
                 }
             }
             // Delete, the pointer over a note or a block.
-            if !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
+            if super::keys::pressed(ui, super::keys::Act::Delete) {
                 if let Some(Hit::Note { line, .. } | Hit::Play { line, .. }) = &hover {
                     if let Some(c) = editing::delete_command(project, cx.pattern, *line) {
                         cx.asks.push(Ask::Write(c));

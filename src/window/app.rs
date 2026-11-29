@@ -13,9 +13,11 @@ use super::editing::Change;
 use super::editor::Editor;
 use super::files::FilesPage;
 use super::graph::Graph;
+use super::keys::{self, Act};
 use super::layout::{song_blocks, Block};
 use super::log::{Log, Who};
 use super::recorder::RecordPanel;
+use super::settings::{Facts, Menu, Said};
 use super::song::Song as SongView;
 use super::sounds::Sounds;
 use super::start::StartPage;
@@ -81,6 +83,16 @@ pub struct App {
     turned: bool,
     /// A touchpad's pinches the window toolkit does not give (X11), as zoom factors.
     pinches: Option<Receiver<f32>>,
+    /// The Menu: a window of what is set now and then.
+    settings: Menu,
+    /// While the song does not play: a player of only what the keys play (through the graph).
+    live: Option<Player>,
+    /// The note keys held (which, their note's id, the node it went to), the octave they play in,
+    /// when one was last pressed, and the next note's id.
+    held: Vec<(u8, u64, String)>,
+    octave: u8,
+    last_key: Instant,
+    next_live: u64,
 }
 
 impl App {
@@ -93,7 +105,7 @@ impl App {
         let kind = if options.null || options.screenshot.is_some() {
             OutputKind::Null { paced: true, record: None }
         } else {
-            OutputKind::Device(None)
+            OutputKind::Device(theme::setting("output").filter(|o| !o.is_empty()))
         };
         let (output, output_note) = match player::open(kind, crate::engine::DEFAULT_RATE) {
             Ok(o) => {
@@ -149,6 +161,12 @@ impl App {
                 let ctx = cc.egui_ctx.clone();
                 crate::platform::pinches(cc, move || ctx.request_repaint())
             },
+            settings: Menu::default(),
+            live: None,
+            held: Vec::new(),
+            octave: 3,
+            last_key: Instant::now(),
+            next_live: 0,
             options,
         };
         if app.has_song() {
@@ -313,6 +331,12 @@ impl App {
                     self.pattern = first.or(other).unwrap_or_else(|| SONG.into());
                 }
                 let p = Arc::new(p);
+                // (what the keys play goes through the new version too)
+                if let (Some(live), Some(out), false) = (&self.live, &self.output, turned) {
+                    if let Ok(song) = Song::new(&p, &Start::default(), None, out.rate) {
+                        live.swap(song.live_only());
+                    }
+                }
                 if turned {
                     // (the song playing has the knob's new start already)
                 } else if let (Some(player), Some(out)) = (&self.player, &self.output) {
@@ -337,6 +361,7 @@ impl App {
     fn play(&mut self, from: f64) {
         self.preview = None;
         self.hearing = None;
+        self.live = None;
         self.player = None; // (one producer at a time: the old one stops first)
         let (Some(p), Some(out)) = (&self.project, &self.output) else { return };
         match Song::new(p, &Start::default(), None, out.rate) {
@@ -379,7 +404,7 @@ impl App {
             f.told.push(change.said.clone());
         }
         if let Some((node, knob, _, value)) = &change.knob {
-            if let Some(player) = &self.player {
+            for player in self.player.iter().chain(&self.live) {
                 player.turn(node, knob, *value);
                 self.turned = true;
             }
@@ -408,6 +433,7 @@ impl App {
     /// A sound file heard: read in the background (a long one takes a moment), then played.
     fn preview(&mut self, path: PathBuf) {
         self.player = None;
+        self.live = None;
         self.preview = None;
         let (tell, read) = channel();
         let file = path.clone();
@@ -443,52 +469,146 @@ impl App {
         }
     }
 
-    /// The bar's menu: what is used now and then.
-    fn menu(&mut self, ui: &mut egui::Ui) {
-        if ui.add(theme::item("Show the folder")).on_hover_text("where the song's files are: where your AI writes").clicked() {
-            if let Err(e) = crate::platform::show_folder(&self.options.folder) {
+    /// The Menu, if open, and what it asks for.
+    fn settings(&mut self, ctx: &egui::Context) {
+        let facts =
+            Facts { theme: self.theme, output: &self.output_note, linked: self.link.as_ref().map(|f| f.file.display().to_string()) };
+        for said in self.settings.show(ctx, &facts) {
+            match said {
+                Said::ShowFolder => {
+                    if let Err(e) = crate::platform::show_folder(&self.options.folder) {
+                        self.status = e;
+                    }
+                }
+                Said::CopyReference => {
+                    ctx.copy_text(crate::reference::for_ai(Some(&self.options.folder)));
+                    self.status = "the reference is copied: paste it to your AI".into();
+                }
+                Said::Link => self.link_typed = Some(self.link_last.clone()),
+                Said::EndLink => self.set_link(None),
+                Said::Theme(c) => self.set_theme(ctx, c),
+                Said::Output(name) => self.set_output(name),
+                Said::Status(s) => self.status = s,
+            }
+        }
+    }
+
+    /// Another sound output (a device by name, or the system's default), kept: what plays stops.
+    fn set_output(&mut self, name: Option<String>) {
+        (self.player, self.live, self.preview, self.hearing) = (None, None, None, None);
+        self.output = None; // (the old one lets the device go first)
+        match player::open(OutputKind::Device(name.clone()), crate::engine::DEFAULT_RATE) {
+            Ok(o) => {
+                self.output_note = o.name.clone();
+                self.output = Some(o);
+                if let Err(e) = theme::set_setting("output", name.as_deref().unwrap_or("")) {
+                    self.status = e;
+                }
+            }
+            Err(e) => {
                 self.status = e;
-            }
-            ui.close();
-        }
-        if ui
-            .add(theme::item("Copy the reference"))
-            .on_hover_text("how the files are written, and where this song is: paste it to your AI")
-            .clicked()
-        {
-            ui.ctx().copy_text(crate::reference::for_ai(Some(&self.options.folder)));
-            self.status = "the reference is copied: paste it to your AI".into();
-            ui.close();
-        }
-        match &self.link {
-            Some(f) => {
-                if ui.add(theme::item("End the link")).on_hover_text(format!("{} stays as it is", f.file.display())).clicked() {
-                    self.set_link(None);
-                    ui.close();
-                }
-            }
-            None => {
-                if ui
-                    .add(theme::item("Link a file…"))
-                    .on_hover_text("a file an AI writes commands into, as into a terminal in this song's folder")
-                    .clicked()
-                {
-                    self.link_typed = Some(self.link_last.clone());
-                    ui.close();
+                if let Ok(o) = player::open(OutputKind::Device(None), crate::engine::DEFAULT_RATE) {
+                    self.output_note = o.name.clone();
+                    self.output = Some(o);
                 }
             }
         }
-        ui.separator();
-        ui.menu_button("Theme", |ui| {
-            for c in theme::Choice::ALL {
-                if ui.selectable_label(c == self.theme, c.said()).clicked() {
-                    self.set_theme(ui.ctx(), c);
-                    ui.close();
+    }
+
+    /// The keys, as bound: play and stop, undo and redo (on the Song page: the Files page's
+    /// editors have their own), the octave, and the note keys, which play the instrument picked
+    /// (into the song as it plays, else through a player of their own). Not while a field takes
+    /// the keys, nor while the Menu waits for one.
+    fn keys(&mut self, ui: &egui::Ui, asks: &mut Vec<Ask>) {
+        let lost = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(false))));
+        if lost {
+            self.release_all();
+        }
+        let map = keys::map();
+        let (pressed, released) = ui.input(|i| map.read_events(&i.events));
+        for n in released {
+            self.note_off(n);
+        }
+        if ui.ctx().egui_wants_keyboard_input() || self.settings.takes_keys() {
+            return;
+        }
+        for act in pressed {
+            match act {
+                Act::Play => asks.push(if self.player.is_some() { Ask::Stop } else { Ask::Play { from: self.from } }),
+                Act::Undo | Act::Redo if self.page == Page::Song => self.undo(act == Act::Undo),
+                Act::Undo | Act::Redo | Act::Delete => {} // (Delete: the views', over what the pointer is on)
+                Act::OctaveDown => self.set_octave(self.octave.saturating_sub(1)),
+                Act::OctaveUp => self.set_octave((self.octave + 1).min(8)),
+                Act::Octave(o) => self.set_octave(o),
+                Act::Note(n) => self.note_on(n),
+            }
+        }
+        // (the keys' own player goes when they have been quiet a while)
+        if self.live.is_some() && self.held.is_empty() && self.last_key.elapsed() > Duration::from_secs(10) {
+            self.live = None;
+        }
+    }
+
+    fn set_octave(&mut self, octave: u8) {
+        self.octave = octave;
+        let low = crate::score::note_name(((octave as i32 + 1) * 12) as f64);
+        self.status = format!("the note keys: octave {octave} (the lower row from {low})");
+    }
+
+    /// A note key pressed: the instrument picked plays its note, while the song plays into it,
+    /// else through the keys' own player (the song's graph, none of its commands).
+    fn note_on(&mut self, n: u8) {
+        if self.held.iter().any(|h| h.0 == n) {
+            return;
+        }
+        let Some(project) = &self.project else { return };
+        let Some(node) = self.node.clone().filter(|name| project.nodes.get(name).is_some_and(|d| d.plays_notes())) else {
+            self.status = "the note keys play the instrument picked in the graph: pick one that plays notes".into();
+            return;
+        };
+        let pitch = (self.octave as f64 + 1.0) * 12.0 + n as f64;
+        if pitch > 127.0 {
+            return;
+        }
+        if self.player.is_none() && self.live.is_none() {
+            let Some(out) = &self.output else { return };
+            match Song::new(project, &Start::default(), None, out.rate) {
+                Ok(song) => {
+                    (self.preview, self.hearing) = (None, None);
+                    self.live = Some(Player::start(song.live_only(), Range { from: 0.0, to: None, looping: false }, out));
+                }
+                Err(e) => {
+                    self.status = e.to_string();
+                    return;
                 }
             }
-        });
-        ui.separator();
-        ui.label(theme::quiet(format!("sound: {}", self.output_note)));
+        }
+        self.next_live += 1;
+        let id = (1u64 << 62) + self.next_live;
+        if let Some(p) = self.player.as_ref().or(self.live.as_ref()) {
+            p.live(&node, id, Some((pitch, crate::score::NOTE_VEL)));
+        }
+        self.held.push((n, id, node));
+        self.last_key = Instant::now();
+    }
+
+    fn note_off(&mut self, n: u8) {
+        let (off, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held).into_iter().partition(|h| h.0 == n);
+        self.held = kept;
+        for (_, id, node) in off {
+            for p in self.player.iter().chain(&self.live) {
+                p.live(&node, id, None);
+            }
+        }
+        self.last_key = Instant::now();
+    }
+
+    /// Every note key let go (the window lost the keys: their releases would not come).
+    fn release_all(&mut self) {
+        let notes: Vec<u8> = self.held.iter().map(|h| h.0).collect();
+        for n in notes {
+            self.note_off(n);
+        }
     }
 
     /// Another theme, shown and kept.
@@ -621,7 +741,9 @@ impl App {
             ui.separator();
             let name = self.options.folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             ui.label(name).on_hover_text(self.options.folder.display().to_string());
-            ui.menu_button("Menu", |ui| self.menu(ui));
+            if ui.button("Menu").on_hover_text("the song's folder, the reference, the link; the look, the sound, the keys").clicked() {
+                self.settings.open = !self.settings.open;
+            }
             if let Some(f) = &self.link {
                 let name = f.file.file_name().unwrap_or_default().to_string_lossy().to_string();
                 let said = if f.busy() { "linked (running)" } else { "linked" };
@@ -727,21 +849,7 @@ impl eframe::App for App {
         let heard = self.heard_file();
         self.editor.heard = self.heard_rows();
         let mut asks = Vec::new();
-        let typing = ui.ctx().egui_wants_keyboard_input();
-        if ui.input(|i| i.key_pressed(egui::Key::Space)) && !typing {
-            asks.push(if self.player.is_some() { Ask::Stop } else { Ask::Play { from: self.from } });
-        }
-        // The views' edits taken back, and made again (on the Song page: the Files page's editors
-        // have their own).
-        if self.page == Page::Song && !typing {
-            let (z, y, shift) = ui.input(|i| {
-                let c = i.modifiers.command;
-                (c && i.key_pressed(egui::Key::Z), c && i.key_pressed(egui::Key::Y), i.modifiers.shift)
-            });
-            if z || y {
-                self.undo(z && !shift);
-            }
-        }
+        self.keys(ui, &mut asks);
         let playhead = self.player.as_ref().map(|p| p.beat());
         let knobs = match (&self.player, &self.node) {
             (Some(p), Some(n)) => p.knobs(n),
@@ -848,6 +956,7 @@ impl eframe::App for App {
                 Ask::DropDraft(path) => self.dropping = Some(path),
                 Ask::Hear(sound) => {
                     self.player = None;
+                    self.live = None;
                     self.preview = None;
                     self.hearing = None;
                     if let Some(out) = &self.output {
@@ -871,7 +980,7 @@ impl eframe::App for App {
                     }
                 }
                 Ask::Turn { node, knob, value } => {
-                    if let Some(p) = &self.player {
+                    for p in self.player.iter().chain(&self.live) {
                         p.turn(&node, &knob, value);
                     }
                 }
@@ -879,6 +988,7 @@ impl eframe::App for App {
         }
         self.ask_delete(&ui.ctx().clone());
         self.ask_drop(&ui.ctx().clone());
+        self.settings(&ui.ctx().clone());
         if back {
             let ctx = ui.ctx().clone();
             self.close_song(&ctx);

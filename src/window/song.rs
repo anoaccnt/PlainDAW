@@ -200,7 +200,7 @@ impl View for Song {
                     }
                 }
             }
-            if !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
+            if super::keys::pressed(ui, super::keys::Act::Delete) {
                 if let Some(Hit::Play { line, .. }) = &hover {
                     if let Some(c) = super::editing::delete_command(project, SONG, *line) {
                         cx.asks.push(Ask::Write(c));
