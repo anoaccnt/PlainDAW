@@ -25,17 +25,21 @@ pub enum Verb {
         vel: Option<f64>,
         times: u32,
     },
+    /// A knob to `value`; with `beats`, a value in beats (the knob hears it in seconds, at the
+    /// tempo of the moment).
     Set {
         knob: String,
         value: f64,
+        beats: bool,
     },
-    /// From `from` (or where the knob is) to `to`, over `over` beats.
+    /// From `from` (or where the knob is) to `to`, over `over` beats; with `beats`, values in beats.
     Ramp {
         knob: String,
         from: Option<f64>,
         to: f64,
         over: f64,
         shape: Shape,
+        beats: bool,
     },
     Tempo {
         bpm: f64,
@@ -46,6 +50,11 @@ pub enum Verb {
         over: Option<f64>,
         shape: Shape,
     },
+}
+
+/// `beat` or `beats` after a value: the value is in beats.
+fn is_beat(word: &str) -> bool {
+    word == "beat" || word == "beats"
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -250,10 +259,12 @@ pub fn parse_pattern(name: &str, file: &str, src: &str) -> Result<Pattern, Diag>
                     return Err(err(verb_col, "`set` needs a knob and a value, as in `set cutoff 800`".into()));
                 };
                 let value = num(4, &format!("the value for `{knob}`"))?;
-                if let Some(&(c, extra)) = w.get(5) {
-                    return Err(err(c, format!("`set` takes a knob and a value; `{extra}` is one word too many")));
+                let beats = w.get(5).is_some_and(|x| is_beat(x.1));
+                let k = if beats { 6 } else { 5 };
+                if let Some(&(c, extra)) = w.get(k) {
+                    return Err(err(c, format!("`set` takes a knob and a value (and `beat`); `{extra}` is one word too many")));
                 }
-                Verb::Set { knob: knob.to_string(), value }
+                Verb::Set { knob: knob.to_string(), value, beats }
             }
             "ramp" => {
                 // ramp KNOB [FROM] -> TO over BEATS [shape]
@@ -261,9 +272,14 @@ pub fn parse_pattern(name: &str, file: &str, src: &str) -> Result<Pattern, Diag>
                     return Err(err(verb_col, "`ramp` needs a knob, as in `ramp cutoff 200 -> 2000 over 4`".into()));
                 };
                 let mut k = 4;
+                let mut from_beats = None;
                 let from = if w.get(k).map(|x| x.1) != Some("->") {
                     let v = num(k, "where the ramp starts (or `->` to start where the knob is)")?;
                     k += 1;
+                    if let Some(&(c, word)) = w.get(k).filter(|x| is_beat(x.1)) {
+                        from_beats = Some((c, word));
+                        k += 1;
+                    }
                     Some(v)
                 } else {
                     None
@@ -273,6 +289,13 @@ pub fn parse_pattern(name: &str, file: &str, src: &str) -> Result<Pattern, Diag>
                     return Err(err(col, "a ramp is `ramp KNOB FROM -> TO over BEATS`: `->` is missing".into()));
                 }
                 let to = num(k + 1, "where the ramp ends")?;
+                let beats = w.get(k + 2).is_some_and(|x| is_beat(x.1));
+                if let (Some((c, word)), false) = (from_beats, beats) {
+                    return Err(err(c, format!("`{word}` counts for both ends: write it after where the ramp ends")));
+                }
+                if beats {
+                    k += 1;
+                }
                 if w.get(k + 2).map(|x| x.1) != Some("over") {
                     let col = w.get(k + 2).map(|x| x.0).unwrap_or(verb_col);
                     return Err(err(col, "a ramp needs `over BEATS`: how long it takes".into()));
@@ -291,7 +314,7 @@ pub fn parse_pattern(name: &str, file: &str, src: &str) -> Result<Pattern, Diag>
                 if let Some(&(c, extra)) = w.get(k + 5) {
                     return Err(err(c, format!("`{extra}` is one word too many")));
                 }
-                Verb::Ramp { knob: knob.to_string(), from, to, over, shape }
+                Verb::Ramp { knob: knob.to_string(), from, to, over, shape, beats }
             }
             "bend" => {
                 // bend SEMITONES [over BEATS] [shape]
@@ -373,7 +396,10 @@ mod tests {
         assert_eq!(p.events.len(), 8);
         assert_eq!(p.events[0].verb, Verb::Note { pitch: 43.0, vel: 0.6, len: 2.0 });
         assert_eq!(p.events[1].verb, Verb::Note { pitch: 49.0, vel: NOTE_VEL, len: NOTE_LEN });
-        assert_eq!(p.events[2].verb, Verb::Ramp { knob: "feedback".into(), from: Some(0.4), to: 0.8, over: 8.0, shape: Shape::Smooth });
+        assert_eq!(
+            p.events[2].verb,
+            Verb::Ramp { knob: "feedback".into(), from: Some(0.4), to: 0.8, over: 8.0, shape: Shape::Smooth, beats: false }
+        );
         assert!(matches!(p.events[3].verb, Verb::Ramp { from: None, .. }));
         assert_eq!(p.events[4].verb, Verb::Play { from: Some(1.5), len: Some(4.0), vel: None, times: 1 });
         assert_eq!(p.events[7].verb, Verb::Play { from: None, len: None, vel: None, times: 4 });
@@ -387,6 +413,21 @@ mod tests {
         assert_eq!(p.events[0].verb, Verb::Note { pitch: 60.0, vel: NOTE_VEL, len: 4.0 });
         assert_eq!(p.events[1].verb, Verb::Bend { to: 2.0, over: Some(0.5), shape: Shape::Smooth });
         assert_eq!(p.events[2].verb, Verb::Bend { to: 0.0, over: None, shape: Shape::Linear });
+        // Values in beats.
+        let p = parse_pattern(
+            "p",
+            "score/p.pat",
+            "0 arp set step 0.25 beat\n0 dub ramp time 0.5 -> 0.75 beats over 4 exp\n0 dub ramp time 1 beat -> 2 beat over 1\n",
+        )
+        .unwrap();
+        assert_eq!(p.events[0].verb, Verb::Set { knob: "step".into(), value: 0.25, beats: true });
+        assert_eq!(
+            p.events[1].verb,
+            Verb::Ramp { knob: "time".into(), from: Some(0.5), to: 0.75, over: 4.0, shape: Shape::Exp, beats: true }
+        );
+        assert!(matches!(p.events[2].verb, Verb::Ramp { from: Some(1.0), to: 2.0, beats: true, .. }));
+        let e = parse_pattern("p", "score/p.pat", "0 dub ramp time 1 beat -> 2 over 1\n").unwrap_err().to_string();
+        assert!(e.contains("counts for both ends"), "{e}");
     }
 
     #[test]

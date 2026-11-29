@@ -338,6 +338,11 @@ pattern `song`, played from beat 0.
 - `TIME NODE set KNOB VALUE`: the knob takes the value at once.
 - `TIME NODE ramp KNOB [FROM] -> TO over BEATS [linear|exp|smooth]`: the knob moves from FROM
   (or from where it is) to TO. `exp` is even in ratios (for frequencies), `smooth` eases in and out.
+- A value in beats: `set KNOB VALUE beat`, `ramp KNOB [FROM] -> TO beat over BEATS` (`beats` too).
+  The knob is given seconds (the code never sees beats): that many beats at the tempo of the
+  moment, and again at every tempo change, until a command gives it seconds again. So
+  `0 echo set time 0.75 beat` keeps the echo a dotted eighth whatever the tempo does. It is held
+  inside the knob's range (the render says when it was not).
 - `TIME PATTERN play [len BEATS] [times N]`: plays another pattern there; `times` repeats it,
   each repeat its length (or `len`) after the last. `len` cuts it: commands from that beat on are
   left out and notes are shortened to it.

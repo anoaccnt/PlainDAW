@@ -359,6 +359,44 @@ fn jumping_into_a_note_starts_it_there() {
 }
 
 #[test]
+fn a_knob_can_be_given_beats() {
+    // The node gives what it hears of its knob. 0.25 beat at 120 BPM is 0.125 s; from beat 4, at
+    // 60 BPM, 0.25 s. A ramp in beats goes in beats (0.5 to 1 beat at 60: 0.5 s to 1 s). A value
+    // in seconds again does not follow the tempo. 4 beats at 240 BPM is 1 s: past the range.
+    let p = project(
+        "beats",
+        &[
+            ("graph", "x -> out\n"),
+            ("nodes/x.node", "out audio\nknob step 0.01 .. 2 = 0.3 s\nprocess {\n out = step\n}\n"),
+            (
+                "score/song.pat",
+                "length 20\n1 x set step 0.25 beat\n4 clock tempo 60\n6 x ramp step 0.5 -> 1 beat over 2\n10 x set step 0.3\n\
+                 12 clock tempo 90\n14 x set step 4 beats\n16 clock tempo 240\n",
+            ),
+        ],
+    );
+    let a = song(&p);
+    let tempo = opendaw::timeline::TempoMap::new(&[(4.0, 60.0), (12.0, 90.0), (16.0, 240.0)]);
+    let at = |beat: f64| a.left[(tempo.seconds(beat) * 48000.0) as usize + 10] as f64;
+    let near = |x: f64, y: f64| (x - y).abs() < 1e-6;
+    assert!(near(at(0.5), 0.3)); // its starting value
+    assert!(near(at(2.0), 0.125));
+    assert!(near(at(5.0), 0.25)); // the tempo halved: the same quarter beat, twice as long
+    assert!((at(7.0) - 0.75).abs() < 1e-3); // halfway up the ramp: 0.75 beat at 60
+    assert!(near(at(9.0), 1.0));
+    assert!(near(at(11.0), 0.3) && near(at(13.0), 0.3)); // seconds again: the tempo leaves it
+    assert!(near(at(15.0), 2.0)); // 4 beats at 90 is 2.67 s: held at 2
+    assert!(near(at(17.0), 1.0)); // at 240, 1 s
+    assert!(a.warnings.iter().any(|w| w.contains("`x.step`, given in beats") && w.contains("past its range")), "{:?}", a.warnings);
+    // From the middle, the same.
+    let mut s = Song::new(&p, &Start::default(), None, 48000).unwrap();
+    s.seek((tempo.seconds(7.0) * 48000.0) as u64);
+    let (mut l, mut r) = ([0f32; 64], [0f32; 64]);
+    s.render_block(&mut l, &mut r);
+    assert!((l[10] as f64 - at(7.0)).abs() < 1e-6, "{} {}", l[10], at(7.0));
+}
+
+#[test]
 fn the_bassline_is_heard_note_for_note() {
     let p = project("hear-bass", &starter::FILES);
     let r = render(&p, &Request { tap: Some("bass".into()), ..Request::default() }).unwrap();

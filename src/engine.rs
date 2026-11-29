@@ -207,6 +207,13 @@ struct NodeRun {
     held: Vec<Held>,
     /// What a note's own values start at: no bend, then the `expression`s' starting values.
     value_starts: Vec<f64>,
+    /// What the code reads of each knob: its value, or, for one whose value is in beats, that
+    /// many beats in seconds (held inside the knob's range).
+    heard: Vec<f64>,
+    /// For a knob whose value is in beats: how long a beat lasts now, in seconds.
+    beat: Vec<Option<f64>>,
+    /// Where a knob given in beats first came past an end of its range: the knob, and when.
+    past_end: Option<(usize, u64, f64)>,
 }
 
 fn name_seed(name: &str) -> u64 {
@@ -261,6 +268,9 @@ impl NodeRun {
         let knobs: Vec<f64> = def.knobs.iter().map(|k| k.default).collect();
         let mut node = NodeRun {
             ramps: vec![None; knobs.len()],
+            heard: knobs.clone(),
+            beat: vec![None; knobs.len()],
+            past_end: None,
             knobs,
             lanes,
             voices,
@@ -292,7 +302,42 @@ impl NodeRun {
     fn write_knobs_to_lane(&mut self, lane: usize) {
         let base = knob_base(Kind::Process) as usize;
         let regs = &mut self.lanes[lane].regs;
-        regs[base..base + self.knobs.len()].copy_from_slice(&self.knobs);
+        regs[base..base + self.heard.len()].copy_from_slice(&self.heard);
+    }
+
+    /// What the code hears of the knobs, worked out again (at `frame`).
+    fn hear(&mut self, frame: u64) {
+        for k in 0..self.knobs.len() {
+            self.heard[k] = match self.beat[k] {
+                None => self.knobs[k],
+                Some(beat) => {
+                    let (v, knob) = (self.knobs[k] * beat, &self.def.knobs[k]);
+                    if !(knob.min..=knob.max).contains(&v) && self.past_end.is_none() {
+                        self.past_end = Some((k, frame, v));
+                    }
+                    v.clamp(knob.min, knob.max)
+                }
+            };
+        }
+    }
+
+    /// A command gives knob `k` a value in beats (`beat`, how long a beat lasts then) or not: what
+    /// it holds (and a ramp under way) is turned into the new unit, so it goes on from what it was.
+    fn unit(&mut self, k: usize, beat: Option<f64>) {
+        if self.beat[k] != beat {
+            let r = self.beat[k].unwrap_or(1.0) / beat.unwrap_or(1.0);
+            self.knobs[k] *= r;
+            if let Some(ramp) = &mut self.ramps[k] {
+                ramp.from *= r;
+                ramp.to *= r;
+            }
+            self.beat[k] = beat;
+        }
+    }
+
+    /// The tempo changed: the knobs in beats keep their beats, so their seconds change.
+    fn retempo(&mut self, beat: f64) {
+        self.beat.iter_mut().flatten().for_each(|b| *b = beat);
     }
 
     /// Ready to go on from `frame`: knobs as the commands before it left them (a ramp under way
@@ -305,22 +350,31 @@ impl NodeRun {
         for (k, knob) in self.def.knobs.iter().enumerate() {
             self.knobs[k] = knob.default;
             self.ramps[k] = None;
+            self.beat[k] = None;
         }
         let mut next = 0;
         self.last_pitch = None;
         while next < self.actions.len() && self.actions[next].frame < frame {
             let at = self.actions[next].frame;
             match self.actions[next].action {
-                Action::Set { knob, value } => {
+                Action::Set { knob, value, beat } => {
+                    self.unit(knob, beat);
                     self.knobs[knob] = value;
                     self.ramps[knob] = None;
+                    self.hear(at);
                 }
-                Action::Ramp { knob, from, to, frames, shape } => {
+                Action::Tempo { beat } => {
+                    self.retempo(beat);
+                    self.hear(at);
+                }
+                Action::Ramp { knob, from, to, frames, shape, beat } => {
+                    self.unit(knob, beat);
                     let from = from.unwrap_or_else(|| match self.ramps[knob] {
                         Some(r) => r.at(at).0,
                         None => self.knobs[knob],
                     });
                     self.ramps[knob] = Some(Ramp { from, to, start: at, frames, shape });
+                    self.hear(at);
                 }
                 Action::NoteOn { id, pitch, vel, from } => {
                     let into = (frame - at) as f64 / rate;
@@ -355,6 +409,7 @@ impl NodeRun {
                 }
             }
         }
+        self.hear(frame);
         self.next = next;
         for v in self.voices.iter_mut() {
             v.gate = false;
@@ -410,7 +465,7 @@ impl NodeRun {
         r[slot::PREV as usize] = prev;
         r[slot::SINCE as usize] = 0.0;
         r[slot::LEGATO as usize] = 0.0;
-        r[base..base + self.knobs.len()].copy_from_slice(&self.knobs);
+        r[base..base + self.heard.len()].copy_from_slice(&self.heard);
         run_code(prog, true, self.native, &mut voice.ctx, &def, rate);
         voice.active = true;
         voice.note = id;
@@ -462,13 +517,21 @@ impl NodeRun {
                         v.released = Some(now);
                     }
                 }
-                Action::Set { knob, value } => {
+                Action::Set { knob, value, beat } => {
+                    self.unit(knob, beat);
                     self.knobs[knob] = value;
                     self.ramps[knob] = None;
+                    self.hear(frame);
                 }
-                Action::Ramp { knob, from, to, frames, shape } => {
+                Action::Tempo { beat } => {
+                    self.retempo(beat);
+                    self.hear(frame);
+                }
+                Action::Ramp { knob, from, to, frames, shape, beat } => {
+                    self.unit(knob, beat);
                     let from = from.unwrap_or(self.knobs[knob]);
                     self.ramps[knob] = Some(Ramp { from, to, start: frame, frames, shape });
+                    self.hear(frame);
                 }
             }
             self.next += 1;
@@ -482,6 +545,7 @@ impl NodeRun {
                 }
             }
         }
+        self.hear(frame);
     }
 
     /// One sample at timeline `frame` (on the song's clock `now`), from `input` (and its side
@@ -506,7 +570,7 @@ impl NodeRun {
                 r[slot::PAN as usize] = 0.0;
                 r[slot::OUTL as usize] = 0.0;
                 r[slot::OUTR as usize] = 0.0;
-                r[base..base + self.knobs.len()].copy_from_slice(&self.knobs);
+                r[base..base + self.heard.len()].copy_from_slice(&self.heard);
                 run_code(prog, false, self.native, &mut v.ctx, &def, rate);
                 if v.ctx.runaway {
                     self.runaway_from.get_or_insert(frame);
@@ -839,6 +903,17 @@ impl Song {
                     r.def.name,
                     crate::lang::vm::MOST_LOOP_PASSES,
                     f as f64 / self.rate
+                ));
+            }
+            if let Some((k, f, v)) = r.past_end {
+                let knob = &r.def.knobs[k];
+                warnings.push(format!(
+                    "`{}.{}`, given in beats, came to {v} s at {:.3} s: past its range ({} .. {}), it was held at the end",
+                    r.def.name,
+                    knob.name,
+                    f as f64 / self.rate,
+                    knob.min,
+                    knob.max
                 ));
             }
             if let Some(f) = r.invalid_from {

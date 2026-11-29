@@ -179,10 +179,10 @@ pub fn pattern(p: &Project, name: &str) -> Drawn {
                     d.plays.push(Play { beat: at, beats: one, target: ev.target.clone(), is_pattern, line: ev.line });
                 }
             }
-            Verb::Set { knob, value } => {
+            Verb::Set { knob, value, .. } => {
                 lanes.entry((ev.target.clone(), knob.clone())).or_default().push((ev.time, 0.0, Some(*value), *value, Shape::Linear))
             }
-            Verb::Ramp { knob, from, to, over, shape } => {
+            Verb::Ramp { knob, from, to, over, shape, .. } => {
                 lanes.entry((ev.target.clone(), knob.clone())).or_default().push((ev.time, *over, *from, *to, *shape))
             }
             Verb::Tempo { bpm } => d.tempos.push((ev.time, *bpm)),

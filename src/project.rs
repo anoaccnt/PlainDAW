@@ -358,7 +358,10 @@ impl Project {
             }
             return match &ev.verb {
                 Verb::Bend { .. } => Ok(()),
-                Verb::Set { knob: name, value } | Verb::Ramp { knob: name, to: value, .. } => {
+                Verb::Set { beats: true, .. } | Verb::Ramp { beats: true, .. } => {
+                    Err(err("a note's own values are numbers, not beats (`beat` is for a node's knob, heard in seconds)".into()))
+                }
+                Verb::Set { knob: name, value, .. } | Verb::Ramp { knob: name, to: value, .. } => {
                     let Some(k) = node.expr(name) else {
                         let names: Vec<&str> = node.exprs.iter().map(|k| k.name.as_str()).collect();
                         let list = if names.is_empty() {
@@ -418,7 +421,7 @@ impl Project {
             Verb::Note { .. } if !node.plays_notes() => Err(err(format!("`{t}` plays no notes: it has no `voice` ({})", node.file))),
             Verb::Play { .. } if !node.plays_notes() => Err(err(format!("`{t}` has no `voice` to play ({})", node.file))),
             Verb::Play { times, len: None, .. } if *times > 1 => Err(err("`times` repeats something with a length: give `len` too".into())),
-            Verb::Set { knob, value } | Verb::Ramp { knob, to: value, .. } => {
+            Verb::Set { knob, value, beats } | Verb::Ramp { knob, to: value, beats, .. } => {
                 let Some(k) = node.knob(knob) else {
                     let names: Vec<&str> = node.knobs.iter().map(|k| k.name.as_str()).collect();
                     let list = if names.is_empty() { "it has none".to_string() } else { format!("it has {}", names.join(", ")) };
@@ -427,7 +430,11 @@ impl Project {
                 let k = &node.knobs[k];
                 let from = if let Verb::Ramp { from, .. } = &ev.verb { *from } else { None };
                 for v in std::iter::once(*value).chain(from) {
-                    if v < k.min || v > k.max {
+                    // (in beats, the seconds depend on the tempo then: the render says when one is past an end)
+                    if *beats && v < 0.0 {
+                        return Err(err(format!("`{t}.{knob}`: a value in beats is 0 or more, not {v}")));
+                    }
+                    if !*beats && (v < k.min || v > k.max) {
                         return Err(err(format!("`{t}.{knob}` goes from {} to {}, not to {v}", k.min, k.max)));
                     }
                 }

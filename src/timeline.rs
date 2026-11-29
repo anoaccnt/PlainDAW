@@ -3,7 +3,7 @@
 //! Commands are in beats. The clock's `tempo` commands, wherever they are, make the tempo map that
 //! turns beats into seconds; instruments only ever see seconds and samples.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::error::{did_you_mean, Diag};
 use crate::project::{Project, CLOCK, SONG};
@@ -64,9 +64,12 @@ pub enum Action {
     NoteOff {
         id: u64,
     },
+    /// A knob to `value`; with `beat`, the value is in beats, and the knob hears it times
+    /// `beat` (the seconds a beat lasts then) until a tempo change says otherwise.
     Set {
         knob: usize,
         value: f64,
+        beat: Option<f64>,
     },
     Ramp {
         knob: usize,
@@ -74,6 +77,11 @@ pub enum Action {
         to: f64,
         frames: u64,
         shape: Shape,
+        beat: Option<f64>,
+    },
+    /// The tempo changed: a beat lasts `beat` seconds now (for the knobs whose values are in beats).
+    Tempo {
+        beat: f64,
     },
     /// One sounding note's own value (`index` 0 its bend in semitones, 1 on the node's
     /// `expression`s): to `to`, at once when `frames` is 0, else from `from` (or where it is).
@@ -93,7 +101,7 @@ impl Action {
     fn rank(&self) -> u8 {
         match self {
             Action::NoteOff { .. } => 0,
-            Action::Set { .. } | Action::Ramp { .. } => 1,
+            Action::Set { .. } | Action::Ramp { .. } | Action::Tempo { .. } => 1,
             Action::NoteOn { .. } => 2,
             Action::NoteValue { .. } => 3,
         }
@@ -244,6 +252,8 @@ pub fn build(project: &Project, start: &Start, rate: f64) -> Result<Timeline, Di
     let mut ids: Vec<u64> = vec![0; abs.len()];
     let mut named: HashMap<(u64, &str), (u64, &str)> = HashMap::new();
     let mut next_id = 0u64;
+    // The nodes given values in beats: they hear of every tempo change.
+    let mut in_beats: HashSet<String> = HashSet::new();
     for (k, a) in abs.iter().enumerate() {
         if matches!(a.verb, Verb::Note { .. } | Verb::Play { .. }) && project.nodes.contains_key(&a.target) {
             ids[k] = next_id;
@@ -267,10 +277,10 @@ pub fn build(project: &Project, start: &Start, rate: f64) -> Result<Timeline, Di
                 Verb::Bend { to, over, shape } => {
                     Action::NoteValue { id, index: 0, from: None, to: *to, frames: over.map_or(0, frames_over), shape: *shape }
                 }
-                Verb::Set { knob, value } => {
+                Verb::Set { knob, value, .. } => {
                     Action::NoteValue { id, index: 1 + n.expr(knob).unwrap(), from: None, to: *value, frames: 0, shape: Shape::Linear }
                 }
-                Verb::Ramp { knob, from, to, over, shape } => Action::NoteValue {
+                Verb::Ramp { knob, from, to, over, shape, .. } => Action::NoteValue {
                     id,
                     index: 1 + n.expr(knob).unwrap(),
                     from: *from,
@@ -296,12 +306,24 @@ pub fn build(project: &Project, start: &Start, rate: f64) -> Result<Timeline, Di
         match &a.verb {
             Verb::Note { pitch, vel, len } => note(*pitch, *vel, 0.0, Some(*len), list),
             Verb::Play { from, len, vel, .. } => note(PLAY_PITCH, vel.unwrap_or(PLAY_VEL), from.unwrap_or(0.0), *len, list),
-            Verb::Set { knob, value } => list.push((at, a.seq, Action::Set { knob: node.knob(knob).unwrap(), value: *value })),
-            Verb::Ramp { knob, from, to, over, shape } => {
+            Verb::Set { knob, value, beats } => {
+                let beat = beats.then(|| 60.0 / tempo.tempo_at(a.beat));
+                list.push((at, a.seq, Action::Set { knob: node.knob(knob).unwrap(), value: *value, beat }));
+                in_beats.insert(a.target.clone());
+            }
+            Verb::Ramp { knob, from, to, over, shape, beats } => {
                 let frames = (frame(a.beat + over).saturating_sub(at)).max(1);
-                list.push((at, a.seq, Action::Ramp { knob: node.knob(knob).unwrap(), from: *from, to: *to, frames, shape: *shape }));
+                let beat = beats.then(|| 60.0 / tempo.tempo_at(a.beat));
+                list.push((at, a.seq, Action::Ramp { knob: node.knob(knob).unwrap(), from: *from, to: *to, frames, shape: *shape, beat }));
+                in_beats.insert(a.target.clone());
             }
             Verb::Tempo { .. } | Verb::Bend { .. } => {}
+        }
+    }
+    for node in &in_beats {
+        let list = actions.get_mut(node).unwrap();
+        for &(beat, bpm) in &changes {
+            list.push((frame(beat), 0, Action::Tempo { beat: 60.0 / bpm }));
         }
     }
     let actions = actions
