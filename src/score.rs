@@ -18,7 +18,7 @@ pub enum Verb {
         vel: f64,
         len: f64,
     },
-    /// Play a pattern, or start a voice of a node (for a take: `from` seconds into it).
+    /// Play a pattern, or start a voice of a node (for a sound: `from` seconds into it).
     Play {
         from: Option<f64>,
         len: Option<f64>,

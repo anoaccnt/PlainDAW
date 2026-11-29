@@ -400,7 +400,7 @@ impl App {
         }
     }
 
-    /// The small window that asks whether a take is to be deleted for good.
+    /// The small window that asks whether a sound is to be deleted for good.
     fn ask_delete(&mut self, ctx: &egui::Context) {
         let Some(path) = self.deleting.clone() else { return };
         let rel = path.strip_prefix(&self.options.folder).unwrap_or(&path).to_string_lossy().replace('\\', "/");
@@ -409,7 +409,7 @@ impl App {
             .project
             .iter()
             .flat_map(|p| p.nodes.values())
-            .filter(|n| n.takes.iter().any(|t| t.paths.contains(&rel)))
+            .filter(|n| n.sounds.iter().any(|t| t.paths.contains(&rel)))
             .map(|n| n.file.clone())
             .collect();
         let (mut yes, mut no) = (false, false);
@@ -453,10 +453,10 @@ impl App {
         }
     }
 
-    /// A sound from the computer copied into the song's takes.
+    /// A sound from the computer copied into the song's sounds.
     fn add_sound(&mut self, path: &std::path::Path) {
         self.status = match crate::sounds::add(&self.options.folder, path, None) {
-            Ok(to) => format!("copied into {to}: a node plays it with take NAME \"{to}\""),
+            Ok(to) => format!("copied into {to}: a node plays it with sound NAME \"{to}\""),
             Err(e) => e,
         };
     }
@@ -470,7 +470,7 @@ impl App {
             ui.separator();
             ui.selectable_value(&mut self.page, Page::Song, "Song").on_hover_text("the song: instruments, commands");
             ui.selectable_value(&mut self.page, Page::Files, "Files")
-                .on_hover_text("the song's files: code, and takes (find, record, edit); what the AI does");
+                .on_hover_text("the song's files: code, and sounds (find, record, edit); what the AI does");
             ui.separator();
             let playing = self.player.as_ref().is_some_and(|p| p.is_playing());
             if ui.button(if playing { "Stop" } else { "Play" }).on_hover_text("Space").clicked() {
@@ -608,7 +608,7 @@ impl eframe::App for App {
                 egui::Panel::left("files").resizable(true).default_size(240.0).show(ui, |ui| files.show_tree(ui, cx.asks));
                 files.showing = self.editor.file().map(|f| f.to_path_buf());
                 if files.sound {
-                    // A take open: the sound editor; at its side, recording and the computer's sounds.
+                    // A sound open: the sound editor; at its side, recording and the computer's sounds.
                     let (folder, from) = (self.options.folder.clone(), self.from);
                     let (recorder, editor) = (&mut self.recorder, &mut self.editor);
                     let browser = self.browser.get_or_insert_with(Browser::new);
@@ -639,7 +639,7 @@ impl eframe::App for App {
             painter.galley(rect.min + egui::vec2(6.0, 3.0), galley, t.on_pick);
         }
         if let Some(sound) = self.recorder.recorded.take() {
-            self.editor.take_recording(sound);
+            self.editor.add_recording(sound);
         }
         if let Some(said) = self.recorder.said.take().or_else(|| self.editor.said.take()).or_else(|| self.files.said.take()) {
             self.status = said;
@@ -655,7 +655,7 @@ impl eframe::App for App {
                 Ask::Preview(path) => self.preview(path),
                 Ask::AddSound(path) => self.add_sound(&path),
                 Ask::Edit(path) => {
-                    // A take: in the sound editor, on the Files page.
+                    // A sound: in the sound editor, on the Files page.
                     self.page = Page::Files;
                     self.files.sound = true;
                     self.editor.open(&path);

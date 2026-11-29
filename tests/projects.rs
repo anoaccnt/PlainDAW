@@ -156,11 +156,11 @@ fn patterns_play_patterns() {
 }
 
 #[test]
-fn takes_are_played_from_where_they_are_asked() {
-    let dir = folder("takes");
-    std::fs::create_dir_all(dir.join("takes")).unwrap();
+fn sounds_are_played_from_where_they_are_asked() {
+    let dir = folder("sounds");
+    std::fs::create_dir_all(dir.join("sounds")).unwrap();
     let spec = hound::WavSpec { channels: 1, sample_rate: 44100, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
-    let mut w = hound::WavWriter::create(dir.join("takes/a440.wav"), spec).unwrap();
+    let mut w = hound::WavWriter::create(dir.join("sounds/a440.wav"), spec).unwrap();
     for i in 0..44100 {
         w.write_sample(((std::f64::consts::TAU * 440.0 * i as f64 / 44100.0).sin() * 16000.0) as i16).unwrap();
     }
@@ -171,7 +171,7 @@ fn takes_are_played_from_where_they_are_asked() {
             ("graph", "player -> out\n"),
             (
                 "nodes/player.node",
-                "in notes\nout audio\ntake t \"takes/a440.wav\"\nvoice {\n out = t.read(from + age) * vel\n if from + age >= t.length {\n end\n }\n}\n",
+                "in notes\nout audio\nsound t \"sounds/a440.wav\"\nvoice {\n out = t.read(from + age) * vel\n if from + age >= t.length {\n end\n }\n}\n",
             ),
             ("score/song.pat", "0 player play\n4 player play from 0.75\n"),
         ],
@@ -180,7 +180,7 @@ fn takes_are_played_from_where_they_are_asked() {
     let r = song(&p);
     let m = measure(&r);
     assert!((m.pitch_hz.unwrap() - 440.0).abs() < 1.0, "{:?}", m.pitch_hz);
-    // The whole take (1 s) from beat 0; from 0.75 s at beat 4 (2 s): it ends at 2.25 s.
+    // The whole sound (1 s) from beat 0; from 0.75 s at beat 4 (2 s): it ends at 2.25 s.
     assert!((m.sound_seconds - 2.25).abs() < 0.01, "{}", m.sound_seconds);
     let at = |s: f64| r.left[((s * 48000.0) as usize)..((s * 48000.0) as usize + 480)].iter().map(|v| v.abs()).fold(0.0f32, f32::max);
     assert!(at(0.5) > 0.4 && at(1.5) < 1e-6 && at(2.1) > 0.4);
@@ -334,25 +334,25 @@ fn jumping_to_a_beat_chases_the_knobs() {
 
 #[test]
 fn jumping_into_a_note_starts_it_there() {
-    let dir = folder("into-a-take");
-    std::fs::create_dir_all(dir.join("takes")).unwrap();
+    let dir = folder("into-a-sound");
+    std::fs::create_dir_all(dir.join("sounds")).unwrap();
     let spec = hound::WavSpec { channels: 1, sample_rate: 48000, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
-    let mut w = hound::WavWriter::create(dir.join("takes/ramp.wav"), spec).unwrap();
+    let mut w = hound::WavWriter::create(dir.join("sounds/ramp.wav"), spec).unwrap();
     for i in 0..96000 {
-        w.write_sample(i as f32 / 96000.0).unwrap(); // a take that says where it is: 0 to 1 over 2 s
+        w.write_sample(i as f32 / 96000.0).unwrap(); // a sound that says where it is: 0 to 1 over 2 s
     }
     w.finalize().unwrap();
     write(
         &dir,
         &[
             ("graph", "player -> out\n"),
-            ("nodes/player.node", "in notes\nout audio\ntake t \"takes/ramp.wav\"\nvoice {\n out = t.read(from + age)\n if from + age >= t.length {\n end\n }\n}\n"),
+            ("nodes/player.node", "in notes\nout audio\nsound t \"sounds/ramp.wav\"\nvoice {\n out = t.read(from + age)\n if from + age >= t.length {\n end\n }\n}\n"),
             ("score/song.pat", "0 player play\n"),
         ],
     );
     let p = load(&dir).unwrap();
     let mut s = Song::new(&p, &Start::default(), None, 48000).unwrap();
-    s.seek(48000); // one second in: the take goes on from its middle
+    s.seek(48000); // one second in: the sound goes on from its middle
     let (mut l, mut r) = ([0f32; 64], [0f32; 64]);
     s.render_block(&mut l, &mut r);
     assert!((l[0] - 0.5).abs() < 1e-4, "{}", l[0]);
@@ -545,15 +545,15 @@ fn a_pattern_can_be_played_softer_and_alone_at_a_tempo() {
 }
 
 #[test]
-fn several_takes_are_picked_as_the_sound_plays() {
-    // Three takes, each a steady level (0.1, 0.2, 0.3); a note picks one by its pitch (C4 the
+fn several_sounds_are_picked_as_they_play() {
+    // Three sounds, each a steady level (0.1, 0.2, 0.3); a note picks one by its pitch (C4 the
     // first): read as `t[k]`, and by number through an object of a library that is only handed
-    // the first take's number and how many there are.
-    let dir = folder("take-arrays");
-    std::fs::create_dir_all(dir.join("takes")).unwrap();
+    // the first sound's number and how many there are.
+    let dir = folder("sound-arrays");
+    std::fs::create_dir_all(dir.join("sounds")).unwrap();
     for (k, level) in [0.1f32, 0.2, 0.3].iter().enumerate() {
         let spec = hound::WavSpec { channels: 1, sample_rate: 48000, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
-        let mut w = hound::WavWriter::create(dir.join(format!("takes/t{k}.wav")), spec).unwrap();
+        let mut w = hound::WavWriter::create(dir.join(format!("sounds/t{k}.wav")), spec).unwrap();
         for _ in 0..48000 * (k + 1) {
             w.write_sample(*level).unwrap();
         }
@@ -565,15 +565,15 @@ fn several_takes_are_picked_as_the_sound_plays() {
             ("graph", "keys -> out\nkeys2 -> out\n"),
             (
                 "nodes/keys.node",
-                "in notes\nout audio\ntake t [\"takes/t0.wav\",\n  \"takes/t1.wav\", \"takes/t2.wav\"]\n\
+                "in notes\nout audio\nsound t [\"sounds/t0.wav\",\n  \"sounds/t1.wav\", \"sounds/t2.wav\"]\n\
                  voice {\n let k = pitch - 60\n outl = gate * t[k].read(age)\n outr = gate * (t[k].length * 0.01 + t.count * 0.001)\n}\n",
             ),
             (
                 "nodes/keys2.node",
-                "in notes\nout audio\nuse \"lib/s.lib\"\ntake t [\"takes/t0.wav\", \"takes/t1.wav\", \"takes/t2.wav\"]\n\
+                "in notes\nout audio\nuse \"lib/s.lib\"\nsound t [\"sounds/t0.wav\", \"sounds/t1.wav\", \"sounds/t2.wav\"]\n\
                  voice {\n sampler s\n outl = gate * s.play(t.id, t.count, pitch - 60, age)\n outr = 0\n}\n",
             ),
-            ("lib/s.lib", "object sampler {\n fn play(first, n, k, at) {\n take_read(first + k % n, at)\n }\n}\n"),
+            ("lib/s.lib", "object sampler {\n fn play(first, n, k, at) {\n sound_read(first + k % n, at)\n }\n}\n"),
             ("score/song.pat", "length 3\n0 keys note C4 len 1\n1 keys note C#4 len 1\n2 keys note D4 len 1\n"),
             ("score/other.pat", "length 3\n0 keys2 note C4 len 1\n1 keys2 note C#4 len 1\n2 keys2 note D4 len 1\n"),
         ],
@@ -594,10 +594,14 @@ fn several_takes_are_picked_as_the_sound_plays() {
         render(&p, &Request { start: Start::Pattern { name: "other".into(), tempo: None }, interpret: true, ..Request::default() })
             .unwrap();
     assert!(b == interpreted);
-    // Mistakes: several read without saying which; one past the end; numbers with no takes.
+    // Mistakes: several read without saying which; one past the end; numbers with no sounds.
     let e = mistakes(
-        "take-arrays-wrong",
-        &[("graph", "x -> out\n"), ("nodes/x.node", "out audio\nprocess {\n out = take_read(0, 0)\n}\n"), ("score/song.pat", "length 1\n")],
+        "sound-arrays-wrong",
+        &[
+            ("graph", "x -> out\n"),
+            ("nodes/x.node", "out audio\nprocess {\n out = sound_read(0, 0)\n}\n"),
+            ("score/song.pat", "length 1\n"),
+        ],
     );
     assert!(e.iter().any(|m| m.contains("declares none")), "{e:?}");
 }

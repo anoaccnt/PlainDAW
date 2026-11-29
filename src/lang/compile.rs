@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use super::parser::{BinOp, Block, Expr, FnDecl, KnobDecl, ObjKind, ObjectDecl, Pos, SideDecl, Stmt, TakeDecl, UnOp};
+use super::parser::{BinOp, Block, Expr, FnDecl, KnobDecl, ObjKind, ObjectDecl, Pos, SideDecl, SoundDecl, Stmt, UnOp};
 use crate::error::{did_you_mean, Diag};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -646,28 +646,28 @@ pub enum Instr {
         d: u32,
         o: Obj,
     },
-    Take {
+    Sound {
         ch: Channel,
         d: u32,
         t: Obj,
         at: u32,
     },
-    TakeLen {
+    SoundLen {
         d: u32,
         t: Obj,
     },
-    /// A take's sample `i` exactly (no in-between), 0 outside it.
-    TakeAt {
+    /// A sound's sample `i` exactly (no in-between), 0 outside it.
+    SoundAt {
         ch: Channel,
         d: u32,
         t: Obj,
         i: u32,
     },
-    TakeFrames {
+    SoundFrames {
         d: u32,
         t: Obj,
     },
-    TakeRate {
+    SoundRate {
         d: u32,
         t: Obj,
     },
@@ -702,7 +702,7 @@ pub struct Decls<'a> {
     pub knobs: &'a [KnobDecl],
     /// Each note's own values, read by a voice after its knobs.
     pub exprs: &'a [KnobDecl],
-    pub takes: &'a [TakeDecl],
+    pub sounds: &'a [SoundDecl],
     pub sides: &'a [SideDecl],
     pub fns: &'a [FnDecl],
     /// The node's own kinds of object (`object allpass { … }`), its libraries' too.
@@ -1057,8 +1057,8 @@ impl<'a> Comp<'a> {
             Some("a knob")
         } else if self.decls.exprs.iter().any(|k| k.name == name) {
             Some("a note's own value (`expression`)")
-        } else if self.decls.takes.iter().any(|t| t.name == name) {
-            Some("a take")
+        } else if self.decls.sounds.iter().any(|t| t.name == name) {
+            Some("a sound")
         } else if self.decls.sides.iter().any(|s| s.name == name) {
             Some("a side input")
         } else if self.inlining.is_empty()
@@ -1106,8 +1106,8 @@ impl<'a> Comp<'a> {
     }
 
     fn unknown(&self, name: &str, pos: Pos) -> Diag {
-        if self.decls.takes.iter().any(|t| t.name == name) {
-            return self.err(pos, format!("`{name}` is a take: read it with `{name}.read(seconds)`"));
+        if self.decls.sounds.iter().any(|t| t.name == name) {
+            return self.err(pos, format!("`{name}` is a sound: read it with `{name}.read(seconds)`"));
         }
         if let Some(o) = self.objects.get(name) {
             if !self.inlining.is_empty() {
@@ -1183,8 +1183,8 @@ impl<'a> Comp<'a> {
                     _ => None,
                 }
             }
-            Expr::Method { obj, index, name, args: None, .. } if (name == "count" || name == "id") && self.take_of(obj).is_some() => {
-                let (first, count, _) = self.take_of(obj)?;
+            Expr::Method { obj, index, name, args: None, .. } if (name == "count" || name == "id") && self.sound_of(obj).is_some() => {
+                let (first, count, _) = self.sound_of(obj)?;
                 match (name.as_str(), index) {
                     ("count", None) => Some(count as f64),
                     ("id", None) => Some(first as f64),
@@ -1726,17 +1726,18 @@ impl<'a> Comp<'a> {
             self.emit(Instr::F3 { f: F3::Mix, d, a: prev, b: pitch, c: kept });
             return Ok(d);
         }
-        if let Some(d) = self.take_call(name, args, pos)? {
+        if let Some(d) = self.sound_call(name, args, pos)? {
             return Ok(d);
         }
         if let Some(f) = self.decls.fns.iter().find(|f| f.name == name) {
             return self.inline(f, args, pos);
         }
-        if self.objects.contains_key(name) || self.decls.takes.iter().any(|t| t.name == name) {
+        if self.objects.contains_key(name) || self.decls.sounds.iter().any(|t| t.name == name) {
             return Err(self.unknown(name, pos));
         }
-        let takes = ["take_read", "take_l", "take_r", "take_l_at", "take_r_at", "take_length", "take_frames", "take_rate", "take_count"];
-        let all = FUNCTIONS.iter().map(|f| f.0).chain(takes).chain(self.decls.fns.iter().map(|f| f.name.as_str()));
+        let sounds =
+            ["sound_read", "sound_l", "sound_r", "sound_l_at", "sound_r_at", "sound_length", "sound_frames", "sound_rate", "sound_count"];
+        let all = FUNCTIONS.iter().map(|f| f.0).chain(sounds).chain(self.decls.fns.iter().map(|f| f.name.as_str()));
         Err(self.err(pos, format!("there is no function `{name}`.{}", did_you_mean(name, all))))
     }
 
@@ -2144,11 +2145,11 @@ impl<'a> Comp<'a> {
         self.call_method(layout, which, obj, method, args, pos).map(|v| Some(Owned::Value(v)))
     }
 
-    /// A take's first number, how many it is, and whether declared as several. The node's takes are
+    /// A sound's first number, how many it is, and whether declared as several. The node's sounds are
     /// numbered from 0 in the order they are declared, each of several its own number.
-    fn take_of(&self, name: &str) -> Option<(u16, u16, bool)> {
+    fn sound_of(&self, name: &str) -> Option<(u16, u16, bool)> {
         let mut first = 0usize;
-        for t in self.decls.takes {
+        for t in self.decls.sounds {
             if t.name == name {
                 return Some((first as u16, t.paths.len() as u16, t.array));
             }
@@ -2157,13 +2158,13 @@ impl<'a> Comp<'a> {
         None
     }
 
-    /// How many takes the node has.
-    fn takes_total(&self) -> usize {
-        self.decls.takes.iter().map(|t| t.paths.len()).sum()
+    /// How many sounds the node has.
+    fn sounds_total(&self) -> usize {
+        self.decls.sounds.iter().map(|t| t.paths.len()).sum()
     }
 
-    /// A take's number, in a register.
-    fn take_id(&mut self, t: Obj) -> u32 {
+    /// A sound's number, in a register.
+    fn sound_id(&mut self, t: Obj) -> u32 {
         match t.i {
             None => self.constant(t.first as f64),
             Some(r) => {
@@ -2181,35 +2182,35 @@ impl<'a> Comp<'a> {
         }
     }
 
-    /// `take_read(id, seconds)` and the rest: a take by its number (any of the node's, round past
+    /// `sound_read(id, seconds)` and the rest: a sound by its number (any of the node's, round past
     /// the last), so that code that is handed numbers (a library's object) reads them.
-    fn take_call(&mut self, name: &str, args: &[Expr], pos: Pos) -> Result<Option<u32>, Diag> {
+    fn sound_call(&mut self, name: &str, args: &[Expr], pos: Pos) -> Result<Option<u32>, Diag> {
         let (method, n) = match name {
-            "take_read" => ("read", 2),
-            "take_l" => ("l", 2),
-            "take_r" => ("r", 2),
-            "take_l_at" => ("l_at", 2),
-            "take_r_at" => ("r_at", 2),
-            "take_length" => ("length", 1),
-            "take_frames" => ("frames", 1),
-            "take_rate" => ("rate", 1),
-            "take_count" => ("count", 0),
+            "sound_read" => ("read", 2),
+            "sound_l" => ("l", 2),
+            "sound_r" => ("r", 2),
+            "sound_l_at" => ("l_at", 2),
+            "sound_r_at" => ("r_at", 2),
+            "sound_length" => ("length", 1),
+            "sound_frames" => ("frames", 1),
+            "sound_rate" => ("rate", 1),
+            "sound_count" => ("count", 0),
             _ => return Ok(None),
         };
-        let total = self.takes_total();
-        if name == "take_count" {
+        let total = self.sounds_total();
+        if name == "sound_count" {
             if !args.is_empty() {
-                return Err(self.err(pos, "`take_count()` takes no values"));
+                return Err(self.err(pos, "`sound_count()` takes no values"));
             }
             return Ok(Some(self.constant(total as f64)));
         }
         if args.len() != n {
-            let want = if n == 1 { "the take's number" } else { "the take's number and one value" };
+            let want = if n == 1 { "the sound's number" } else { "the sound's number and one value" };
             return Err(self.err(pos, format!("`{name}` takes {want}")));
         }
         if total == 0 {
             return Err(
-                self.err(pos, format!("`{name}` reads a take by its number: this node declares none (`take NAME \"takes/a.wav\"`)"))
+                self.err(pos, format!("`{name}` reads a sound by its number: this node declares none (`sound NAME \"sounds/a.wav\"`)"))
             );
         }
         let t = match self.konst(&args[0]) {
@@ -2219,51 +2220,51 @@ impl<'a> Comp<'a> {
         let d = self.reg();
         let x = if n == 2 { Some(self.expr(&args[1])?) } else { None };
         self.emit(match method {
-            "read" => Instr::Take { ch: Channel::Mono, d, t, at: x.unwrap() },
-            "l" => Instr::Take { ch: Channel::Left, d, t, at: x.unwrap() },
-            "r" => Instr::Take { ch: Channel::Right, d, t, at: x.unwrap() },
-            "l_at" => Instr::TakeAt { ch: Channel::Left, d, t, i: x.unwrap() },
-            "r_at" => Instr::TakeAt { ch: Channel::Right, d, t, i: x.unwrap() },
-            "length" => Instr::TakeLen { d, t },
-            "frames" => Instr::TakeFrames { d, t },
-            _ => Instr::TakeRate { d, t },
+            "read" => Instr::Sound { ch: Channel::Mono, d, t, at: x.unwrap() },
+            "l" => Instr::Sound { ch: Channel::Left, d, t, at: x.unwrap() },
+            "r" => Instr::Sound { ch: Channel::Right, d, t, at: x.unwrap() },
+            "l_at" => Instr::SoundAt { ch: Channel::Left, d, t, i: x.unwrap() },
+            "r_at" => Instr::SoundAt { ch: Channel::Right, d, t, i: x.unwrap() },
+            "length" => Instr::SoundLen { d, t },
+            "frames" => Instr::SoundFrames { d, t },
+            _ => Instr::SoundRate { d, t },
         });
         Ok(Some(d))
     }
 
     fn method(&mut self, obj: &str, index: Option<&Expr>, method: &str, args: Option<&[Expr]>, pos: Pos) -> Result<u32, Diag> {
-        if let Some((first, count, array)) = self.take_of(obj) {
-            // `.count` (how many) and `.id` (the take's number, for the `take_…` functions).
+        if let Some((first, count, array)) = self.sound_of(obj) {
+            // `.count` (how many) and `.id` (the sound's number, for the `sound_…` functions).
             if args.is_none() && (method == "count" || (method == "id" && index.is_none())) {
                 return Ok(self.constant(if method == "count" { count as f64 } else { first as f64 }));
             }
             let t = match (array, index) {
                 (false, None) => Obj::one(first),
-                (false, Some(i)) => return Err(self.err(i.pos(), format!("`{obj}` is one take, not several"))),
+                (false, Some(i)) => return Err(self.err(i.pos(), format!("`{obj}` is one sound, not several"))),
                 (true, None) => {
                     return Err(
-                        self.err(pos, format!("`{obj}` is {count} takes: say which, as `{obj}[k].{method}…` (`{obj}.count` is how many)"))
+                        self.err(pos, format!("`{obj}` is {count} sounds: say which, as `{obj}[k].{method}…` (`{obj}.count` is how many)"))
                     );
                 }
                 (true, Some(i)) => match self.konst(i) {
                     Some(k) if k.fract() == 0.0 && k >= 0.0 && k < count as f64 => Obj::one(first + k as u16),
-                    Some(k) => return Err(self.err(i.pos(), format!("`{obj}` has {count} takes, 0 .. {}: there is no {k}", count - 1))),
+                    Some(k) => return Err(self.err(i.pos(), format!("`{obj}` has {count} sounds, 0 .. {}: there is no {k}", count - 1))),
                     // Worked out as the sound plays: round past the end, as an array's place is.
                     None => Obj { first, count, i: Some(self.expr(i)?) },
                 },
             };
             if method == "id" && args.is_none() {
-                return Ok(self.take_id(t));
+                return Ok(self.sound_id(t));
             }
             let d = self.reg();
             match (method, args) {
-                ("length", None) => self.emit(Instr::TakeLen { d, t }),
-                ("frames", None) => self.emit(Instr::TakeFrames { d, t }),
-                ("rate", None) => self.emit(Instr::TakeRate { d, t }),
+                ("length", None) => self.emit(Instr::SoundLen { d, t }),
+                ("frames", None) => self.emit(Instr::SoundFrames { d, t }),
+                ("rate", None) => self.emit(Instr::SoundRate { d, t }),
                 ("l_at" | "r_at", Some(args)) => {
                     let a = self.args(args, 1, &format!("`{obj}.{method}`"), pos)?;
                     let ch = if method == "l_at" { Channel::Left } else { Channel::Right };
-                    self.emit(Instr::TakeAt { ch, d, t, i: a[0] });
+                    self.emit(Instr::SoundAt { ch, d, t, i: a[0] });
                 }
                 ("read" | "l" | "r", Some(args)) => {
                     let a = self.args(args, 1, &format!("`{obj}.{method}`"), pos)?;
@@ -2272,13 +2273,13 @@ impl<'a> Comp<'a> {
                         "l" => Channel::Left,
                         _ => Channel::Right,
                     };
-                    self.emit(Instr::Take { ch, d, t, at: a[0] });
+                    self.emit(Instr::Sound { ch, d, t, at: a[0] });
                 }
                 _ => {
                     return Err(self.err(
                         pos,
                         format!(
-                            "a take has `.read(seconds)` (both sides mixed), `.l(seconds)`, `.r(seconds)`, `.length` (seconds), and exactly: `.l_at(i)`, `.r_at(i)` (sample i), `.frames`, `.rate`; and `.id` (its number); not `.{method}`"
+                            "a sound has `.read(seconds)` (both sides mixed), `.l(seconds)`, `.r(seconds)`, `.length` (seconds), and exactly: `.l_at(i)`, `.r_at(i)` (sample i), `.frames`, `.rate`; and `.id` (its number); not `.{method}`"
                         ),
                     ))
                 }
@@ -2383,7 +2384,7 @@ pub fn check_objects(decls: Decls, file: &str) -> Result<(), Diag> {
 }
 
 /// A node's own functions, checked where they are written (a function that is never used is
-/// checked too): every name in one is one of its values, a knob, a take, a built-in value, or a
+/// checked too): every name in one is one of its values, a knob, a sound, a built-in value, or a
 /// function; and none is named as something else is.
 pub fn check_fns(decls: Decls, node_file: &str) -> Result<(), Diag> {
     let builtin = |name: &str| builtins(Kind::Voice).iter().chain(builtins(Kind::Process)).any(|b| b.0 == name);
@@ -2396,8 +2397,8 @@ pub fn check_fns(decls: Decls, node_file: &str) -> Result<(), Diag> {
             Some("a built-in value")
         } else if decls.knobs.iter().chain(decls.exprs).any(|k| k.name == f.name) {
             Some("a knob")
-        } else if decls.takes.iter().any(|t| t.name == f.name) {
-            Some("a take")
+        } else if decls.sounds.iter().any(|t| t.name == f.name) {
+            Some("a sound")
         } else if decls.sides.iter().any(|s| s.name == f.name) {
             Some("a side input")
         } else {
@@ -2447,7 +2448,7 @@ pub fn check_fns(decls: Decls, node_file: &str) -> Result<(), Diag> {
                     || f.lets[..lets_before.get()].iter().any(|l| l.0 == name)
                     || builtin(name)
                     || decls.knobs.iter().chain(decls.exprs).any(|k| k.name == name)
-                    || decls.takes.iter().any(|t| t.name == name)
+                    || decls.sounds.iter().any(|t| t.name == name)
                     || decls.sides.iter().any(|s| s.name == name)
             };
             if known {
@@ -2563,7 +2564,7 @@ mod tests {
         let decls = Decls {
             knobs: &n.knobs,
             exprs: &n.exprs,
-            takes: &n.takes,
+            sounds: &n.sounds,
             sides: &n.sides,
             fns: &n.fns,
             objects: &n.objects,
@@ -2617,7 +2618,7 @@ mod tests {
         // A method no block calls is checked too.
         let n =
             parse_node("object o {\n fn run(x) {\n x\n }\n fn other(x) {\n x + nope\n }\n}\nprocess {\n o a\n out = a.run(in)\n}").unwrap();
-        let decls = Decls { knobs: &[], exprs: &[], takes: &[], sides: &[], fns: &[], objects: &n.objects, notes: false };
+        let decls = Decls { knobs: &[], exprs: &[], sounds: &[], sides: &[], fns: &[], objects: &n.objects, notes: false };
         let e = check_objects(decls, "nodes/x.node").unwrap_err();
         assert!(e.message.contains("nope") && e.line == 6, "{e}");
         // Its state starts as said, for each one.
@@ -2641,7 +2642,7 @@ mod tests {
         assert!(msg("process {\n filter f\n out = f.lpp(1, 2, 3)\n}").ends_with("not `.lpp(…)`. Did you mean `lp`?"));
         assert!(msg("process {\n env e\n}").contains("declare it in `voice`"));
         assert!(msg("process {\n let x = in\n let x = 2\n}").contains("in use already"));
-        assert!(msg("take t \"a.wav\"\nprocess {\n out = t\n}").contains("is a take"));
+        assert!(msg("sound t \"a.wav\"\nprocess {\n out = t\n}").contains("is a sound"));
         // arrays and loops
         assert!(msg("process {\n var a[4] = 0\n out = a[4]\n}").contains("has 4 places, 0 .. 3: there is no place 4"));
         assert!(msg("process {\n var a[4] = 0\n for i in 0 .. 4 {\n a[i] = 1\n }\n}").contains("there is no place 4"));

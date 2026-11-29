@@ -16,7 +16,7 @@ opendaw measure song        length, peak, level, pitch, brightness, and what it 
 opendaw measure song --notes        the notes heard; --over 4: a row for every 4 beats
 opendaw compare before.wav song     where an edit changed the sound, by beat
 opendaw play song --watch   through the sound card; a changed file takes over where it is
-opendaw tool …              normalize, reverse or cut a take; quantize a pattern
+opendaw tool …              normalize, reverse or cut a sound; quantize a pattern
 opendaw                     the window, on its start page (also a double-click)
 opendaw open song           the window, on a song
 opendaw reference [song]    how the files are written, and where the program and the song are
@@ -42,7 +42,7 @@ The window, as the vision draws it:
 - **Instruments**: the `graph` file; drawn, the graph as it wires the nodes, left to right into
   `out`, nodes in no path apart, dotted. Below it the picked node: its knobs, and its file.
 - **Commands**: the pattern picked in the song below (the first it plays, at first). Drawn: what
-  it plays (patterns, takes) at the top, its notes as a piano roll, a lane for each knob it moves
+  it plays (patterns, sounds) at the top, its notes as a piano roll, a lane for each knob it moves
   (ramps drawn in their shape), its tempo. The playhead follows the song into the pattern.
 - **Zoom**, in the commands and the song alike: Ctrl+wheel or a trackpad's pinch, about a fifth a
   wheel notch, the beat under the pointer staying where it is; the names at the left stay there
@@ -125,7 +125,7 @@ a file with a mistake is reported while the last good version goes on playing.
   end (4000000 passes back in one run); arrays of up to 1048576 places, filled at once; `fft(re,
   im)` and `ifft(re, im)` in place on two arrays, so windows, overlap, phase vocoders and
   partitioned convolution are written in the language (a spectral filter written so is tested:
-  500 Hz through to 0.001, 8 kHz gone); takes read exactly (`l_at(i)`, `r_at(i)`, `frames`,
+  500 Hz through to 0.001, 8 kHz gone); sounds read exactly (`l_at(i)`, `r_at(i)`, `frames`,
   `rate`); bits (`bitand`, `bitor`, `bitxor`, `bitnot`, `shl`, `shr`); and sound code that sets
   `outl`/`outr` runs once a sample for both sides (a ping-pong echo in one place). A node given
   notes holds them for its sound code too (`note_count()`, `note_pitch(k)`, `note_vel(k)`,
@@ -157,7 +157,7 @@ a file with a mistake is reported while the last good version goes on playing.
   inside the project becomes the node's; a mistake in it is given at its own line. The window and
   `--watch` see a library change.
 - **A node can be copied in the graph:** `send2 is send` makes another node of the same file, its
-  own knobs, state and commands (takes shared, not copied). The graph view says "copy of send".
+  own knobs, state and commands (sounds shared, not copied). The graph view says "copy of send".
 - **A knob can be given beats** (`set time 0.75 beat`, `ramp … -> 1 beat over 4`): it keeps the
   value in beats and the code hears it in seconds, at the tempo of the moment and again at every
   tempo change, until a command gives it seconds again; held inside its range, with a warning.
@@ -173,32 +173,33 @@ a file with a mistake is reported while the last good version goes on playing.
   of the Song page, the song's sounds: click to hear one; right-click one to hear, edit (in the
   sound editor) or delete it, or Delete with the pointer over them (deleting asks first, says
   which nodes play it, and is for good). More… there shows the sound editor.
-- **A take opens in the sound editor** (on the Files page): rows of sound, added together. New →
-  Take (on Files) empties it for a new take. The take opened is the first row, or the first
-  sound recorded or dropped in (one from elsewhere is a new take, saved under its own name); a recording, or a sound dropped on it (from the computer's
-  browser or the song's files) is another, from where it is dropped (at the first row's rate,
+- **A sound opens in the sound editor** (on the Files page): rows of sound, added together. New
+  → Sound (on Files) empties it for a new one. The sound opened is the first row, or the first
+  recorded or dropped in (one from elsewhere is a new sound, saved under its own name); another
+  recording, or a sound dropped on it (from the computer's browser or the song's files) is
+  another row, from where it is dropped (at the first row's rate,
   brought to it by straight lines). A row is moved by the bar along its top; dragging across it
   chooses a part of that row. The Edit menu (also a right-click on a row): Keep, Delete (what
   follows moves up), Silence (made silent, what follows stays: to keep the good part of each of
-  several takes), Fade in, Fade out, ±3 dB, Normalize, Reverse, on the part or the whole row.
+  several recordings), Fade in, Fade out, ±3 dB, Normalize, Reverse, on the part or the whole row.
   Each row can be muted (not heard, not saved), soloed (heard alone), or taken away. Hear plays
-  the rows added; Undo; Save writes the rows not muted, added, as a new take (`NAME-edit.wav`)
-  or over the one opened (a take of the song only, never a file elsewhere; a second click to be
-  sure; shown only for one), and then it is one row. The editor is a workshop: what it saves is one take, and mixing
-  is the song's. Each row's drawing is worked out again only when it, the width or the length
+  the rows added; Undo; Save writes the rows not muted, added, as a new sound (`NAME-edit.wav`)
+  or over the one opened (a sound of the song only, never a file elsewhere; a second click to be
+  sure; shown only for one), and then it is one row. The editor is a workshop: what it saves is
+  one sound, and mixing is the song's. Each row's drawing is worked out again only when it, the width or the length
   changes. At its side:
   - recording: an input, Record and Stop, a level meter, the song playing along when asked;
     what is recorded (kept in memory until it stops, so that the files do not change while it
-    records) is a row, not saved until Save (`takes/recording.wav`, then `recording-2.wav` …);
+    records) is a row, not saved until Save (`sounds/recording.wav`, then `recording-2.wav` …);
   - a browser of the computer's sound files, as svGUI's: folders that hold none hidden (found
     out in the background), a path to type, Up, favourite folders and files (`[*]`, kept in
     `favourites.txt` next to the program); a click hears a sound (read in the background); a
-    double-click, the button, or dragging it onto the song's files copies it into `takes/`
+    double-click, the button, or dragging it onto the song's files copies it into `sounds/`
     (a WAV as it is; AIFF, FLAC, MP3 and OGG decoded, with symphonia, and written as WAV);
     dragging it onto the editor makes it a row.
 - **The Files page is the song as code.** At its side every file of the song as a tree (New →
-  Take, or File… for any path inside the song, not a sound; right-click to delete, asking first); a take opens in the
-  sound editor (above), any other text file in the code editor: line numbers, the languages' words,
+  Sound, or File… for any path inside the song, not a sound; right-click to delete, asking
+  first); a sound opens in the sound editor (above), any other text file in the code editor: line numbers, the languages' words,
   numbers, quoted text and comments in colour (Soft; Terminal stays one ink), the open file's
   mistakes above it and marked on their lines (`8!`). Ctrl+S saves (the tree marks a file not
   saved with `*`); the window plays it at once. Ctrl+wheel (or a pinch) over the code makes it
@@ -214,7 +215,8 @@ a file with a mistake is reported while the last good version goes on playing.
 - **The AI does what the sound editor and its browser do, through commands:** `opendaw sounds`
   (the favourites), `sounds list`, `sounds find`, `measure FILE` (any of the kinds), `sounds add
   SONG FILE`, `tool cut|remove|silence|fade|gain|normalize|reverse`, and `tool mix A.wav B.wav …
-  --at SECONDS… -o OUT.wav` (takes added, each from its start: the rows, saved). Through the linked file it reads the
+  --at SECONDS… -o OUT.wav` (sounds added, each from its start: the rows, saved). Through the
+  linked file it reads the
   favourite folders and files (only with those commands, which only read) and nothing else of
   the computer; a sound is copied into its song, nowhere else.
 - **`check` points out a node that patterns play but no path brings to `out`**: not a mistake (a
@@ -232,13 +234,13 @@ a file with a mistake is reported while the last good version goes on playing.
   is reported when the render stops.
 - **Invalid numbers never go further** than the node that made them: they become silence, and
   the render says from when.
-- **Takes stay inside the project**, so a project folder can be passed on whole.
+- **Sounds stay inside the project**, so a project folder can be passed on whole.
 - **Rendering goes a block at a time** (64 samples): each node renders its block after those that
   feed it. The graph has no circles, so the samples are the same for any block size (tested with
   1, 7 and 64).
 - **A jump** (playing from a beat, looping back, a new version taking over) chases: knobs take the
   values the commands before it left them, a ramp under way goes on, and the notes that would be
-  sounding there start at once, with `from` how far into them it is (a take goes on from its
+  sounding there start at once, with `from` how far into them it is (a sound goes on from its
   middle). What was sounding goes on, let go; a voice's age follows its own clock, not the song's.
 - **Live sound is guarded, renders are not.** Before the sound card, a limiter keeps the sound
   below full scale (it acts at once, lets go over 100 ms, and is silent about nothing: the player
@@ -278,7 +280,7 @@ a file with a mistake is reported while the last good version goes on playing.
   program; `--theme` names one (`terminal`, `dark`, `light`, `soft`, `soft-dark`,
   `soft-light`). A test holds the contrast (21:1 for Terminal's ink; Soft's text between 7:1 and
   15:1, its colours and what is picked readable).
-- **Tools are not instruments or commands**: edits done once, over the files. A take is written
+- **Tools are not instruments or commands**: edits done once, over the files. A sound is written
   next to the old one (never over it, unless asked); `quantize` edits a pattern's times in place
   and leaves the rest of each line as it was.
 - **The reference is generated from the code.** Its tables of built-in values and functions come
@@ -306,7 +308,7 @@ a file with a mistake is reported while the last good version goes on playing.
 
 ```
 graph            a -> b -> out, one path a line; a -> b.key into a side input; b2 is b, a copy
-nodes/NAME.node  an instrument: declarations (in, out, knob, expression, voices, take, side,
+nodes/NAME.node  an instrument: declarations (in, out, knob, expression, voices, sound, side,
                  legato, fn, object, use) and code (voice { … } for one note, process { … } for
                  the node's sound)
 lib/NAME.lib     functions and objects that nodes use
@@ -324,8 +326,8 @@ transposed), `set` and `ramp` (linear, exponential or smooth; values in beats or
 |---|---|
 | `src/lang/lexer.rs`, `parser.rs` | an instrument file as a tree |
 | `src/lang/compile.rs` | checks a block, and turns it into register instructions; the built-ins and functions |
-| `src/lang/vm.rs` | runs the instructions a sample at a time; delay lines, filters (state-variable, trapezoidal), envelopes, takes |
-| `src/node.rs` | a whole node: its parts checked against each other, its takes loaded |
+| `src/lang/vm.rs` | runs the instructions a sample at a time; delay lines, filters (state-variable, trapezoidal), envelopes, sounds |
+| `src/node.rs` | a whole node: its parts checked against each other, its sounds loaded |
 | `src/score.rs` | pattern files; note names |
 | `src/project.rs` | the folder: every file loaded, the graph and every command checked against what it is sent to |
 | `src/timeline.rs` | patterns expanded into each other, the tempo map, what each node is told at which sample |
@@ -344,9 +346,9 @@ Tests (`cargo test`): the parts on their own (in each file), whole projects writ
 (`tests/projects.rs`), and the player through an output that keeps what it is given
 (`tests/player.rs`). Every view is drawn without a window (`tests/window.rs`) on the starter, an
 empty folder, a broken project and odd ones (a node in no path, an empty pattern, a pattern of
-only knob changes, a take that is not a WAV), with every pattern and node picked in turn and the
+only knob changes, a sound that is not a WAV), with every pattern and node picked in turn and the
 playhead anywhere: nothing may fail. The listening has its own tests (a melody, notes heard only by their pitch,
-stretches, differences found where they are), and so do the tools. The projects cover tempo, ramps, nested and cut patterns, takes, voice
+stretches, differences found where they are), and so do the tools. The projects cover tempo, ramps, nested and cut patterns, sounds, voice
 stealing, invalid numbers, a voice that never ends, listening to one node, jumps that chase, the
 block size, and mistakes from every kind of file. The starter song is rendered twice and must come
 out identical. The player's sound must be the song's, sample for sample; a loop stays in its range;

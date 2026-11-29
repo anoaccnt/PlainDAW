@@ -56,14 +56,14 @@ impl View for Sounds {
         let area = ui.max_rect();
         ui.horizontal(|ui| {
             ui.heading("Sounds");
-            if ui.small_button("More…").on_hover_text("find, record and edit sounds: a take on the Files page").clicked() {
+            if ui.small_button("More…").on_hover_text("find, record and edit sounds: in the sound editor, on the Files page").clicked() {
                 cx.asks.push(Ask::SoundEditor { empty: false });
             }
         });
         ui.separator();
         if self.files.is_empty() {
             ui.weak("none yet")
-                .on_hover_text("the song's sounds are its WAV files (takes/NAME.wav): copy, record or edit one on the Files page");
+                .on_hover_text("the song's sounds are its WAV files (sounds/NAME.wav): copy, record or edit one on the Files page");
         }
         let hint = "click: hear · right-click: more";
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -95,7 +95,7 @@ impl View for Sounds {
                 });
             }
         });
-        // Delete, the pointer over the list: the take last clicked (once the person is sure).
+        // Delete, the pointer over the list: the sound last clicked (once the person is sure).
         let typing = ui.ctx().egui_wants_keyboard_input();
         if !typing && ui.rect_contains_pointer(area) && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
             if let Some(p) = self.playing.clone().filter(|p| p.is_file()) {

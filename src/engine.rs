@@ -232,7 +232,7 @@ fn shaped(shape: Shape, from: f64, to: f64, t: f64) -> f64 {
 
 /// A program's `init` or its code, native unless `native` is off (the interpreter, for comparing).
 fn run_code(prog: &Program, init: bool, native: bool, ctx: &mut Ctx, def: &NodeDef, rate: f64) {
-    vm::exec(prog, init, native, ctx, &def.take_data, rate);
+    vm::exec(prog, init, native, ctx, &def.sound_data, rate);
 }
 
 impl NodeRun {

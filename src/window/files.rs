@@ -1,6 +1,6 @@
 //! The Files page: the song as its files, for those who want it as code. At the side every file of
 //! the song as a tree; a text file opens in the editor (line numbers, the languages' words in
-//! colour, the mistakes marked on their lines), Ctrl+S saves it. A take opens in the sound editor
+//! colour, the mistakes marked on their lines), Ctrl+S saves it. A sound opens in the sound editor
 //! (`editor.rs`), with recording and the computer's sounds at its side. A file changed outside while it is open is taken in when it was not edited here; when
 //! it was, the person picks. The log and the command line are the page's bottom (`log.rs`).
 
@@ -41,7 +41,7 @@ pub struct FilesPage {
     /// once it has stayed put a moment).
     size: f32,
     sized: Option<std::time::Instant>,
-    /// Whether a take is shown (in the sound editor) rather than the code editor, and which.
+    /// Whether a sound is shown (in the sound editor) rather than the code editor, and which.
     pub sound: bool,
     pub showing: Option<PathBuf>,
     /// What it has to say (taken by the app into its bar), and the files saved here (for the log).
@@ -148,7 +148,7 @@ impl FilesPage {
         ui.horizontal(|ui| {
             ui.heading("Files");
             ui.menu_button("New", |ui| {
-                if ui.add(theme::item("Take")).on_hover_text("in the sound editor: record, or drop sounds in").clicked() {
+                if ui.add(theme::item("Sound")).on_hover_text("in the sound editor: record, or drop sounds in").clicked() {
                     asks.push(Ask::SoundEditor { empty: true });
                     ui.close();
                 }
@@ -178,7 +178,7 @@ impl FilesPage {
                 if typed.is_empty() || leaves {
                     self.said = Some(format!("`{typed}` is not a path inside the song"));
                 } else if crate::sounds::is_sound(&path) {
-                    self.said = Some("a take is made in the sound editor: New → Take".into());
+                    self.said = Some("a sound is made in the sound editor: New → Sound".into());
                 } else if path.exists() {
                     self.said = Some(format!("{typed} is there already"));
                 } else {
@@ -209,10 +209,10 @@ impl FilesPage {
                     }
                     let mark = if unsaved.as_ref() == Some(&path) { "* " } else { "" };
                     let r = ui.add(egui::Button::selectable(open.as_ref() == Some(&path), format!("{mark}{name}")).truncate());
-                    // (a take can be dragged: onto the sound editor, a row)
-                    let take = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav"));
-                    let r = if take { r.interact(egui::Sense::click_and_drag()) } else { r };
-                    if take && r.drag_started() {
+                    // (a sound can be dragged: onto the sound editor, a row)
+                    let wav = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav"));
+                    let r = if wav { r.interact(egui::Sense::click_and_drag()) } else { r };
+                    if wav && r.drag_started() {
                         egui::DragAndDrop::set_payload(ui.ctx(), Dragged(path.clone()));
                     }
                     if r.clicked() {
@@ -232,7 +232,7 @@ impl FilesPage {
                 });
             }
         });
-        // A sound from the computer dropped on the files: copied into the song's takes.
+        // A sound from the computer dropped on the files: copied into the song's sounds.
         let zone = ui.interact(area, ui.scope_id().with("files-drop"), egui::Sense::hover());
         if let Some(d) = zone.dnd_hover_payload::<Dragged>() {
             if !d.0.starts_with(&self.folder) {
@@ -361,7 +361,7 @@ fn colour(text: &str, font: &egui::FontId, t: &theme::Palette, file: &str) -> La
         "knob",
         "expression",
         "voices",
-        "take",
+        "sound",
         "side",
         "legato",
         "fn",
@@ -474,7 +474,7 @@ mod tests {
     fn code_is_coloured_by_what_it_is() {
         let t = theme::SOFT_DARK;
         let font = theme::mono(theme::BODY);
-        let job = colour("knob cutoff 40 .. 8000 = 900 hz # the cutoff\ntake v \"takes/v.wav\"\n", &font, &t, "nodes/x.node");
+        let job = colour("knob cutoff 40 .. 8000 = 900 hz # the cutoff\nsound v \"sounds/v.wav\"\n", &font, &t, "nodes/x.node");
         let part = |s: &str| {
             job.sections
                 .iter()
@@ -486,8 +486,8 @@ mod tests {
         assert_eq!(part("cutoff"), t.fg);
         assert_eq!(part("8000"), t.number);
         assert_eq!(part("# the cutoff"), t.comment);
-        assert_eq!(part("\"takes/v.wav\""), t.quoted);
-        assert_eq!(job.text, "knob cutoff 40 .. 8000 = 900 hz # the cutoff\ntake v \"takes/v.wav\"\n");
+        assert_eq!(part("\"sounds/v.wav\""), t.quoted);
+        assert_eq!(job.text, "knob cutoff 40 .. 8000 = 900 hz # the cutoff\nsound v \"sounds/v.wav\"\n");
         // A note name is a word, not a number and a word; `C#3` stays whole.
         let job = colour("0 bass note C#3 vel 0.8\n", &font, &t, "score/a.pat");
         assert!(job.sections.iter().any(|x| job.text[x.byte_range.start.0..x.byte_range.end.0].contains("C#3")));

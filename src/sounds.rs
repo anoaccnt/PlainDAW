@@ -1,5 +1,5 @@
 //! Sound files on the computer: what a folder holds, a search, a sound copied into a song's
-//! `takes/`, and the favourite folders and files the person keeps (in a file next to the program,
+//! `sounds/`, and the favourite folders and files the person keeps (in a file next to the program,
 //! one path a line). An AI that has only the linked file sees the favourites and nothing else.
 
 use std::path::{Path, PathBuf};
@@ -189,8 +189,8 @@ pub fn find(roots: &[PathBuf], words: &[String], most: usize) -> Vec<PathBuf> {
     found
 }
 
-/// A name for a take: the file's own, with what a path or a node file would trip on made `-`.
-fn take_name(stem: &str) -> String {
+/// A name for a sound: the file's own, with what a path or a node file would trip on made `-`.
+fn sound_name(stem: &str) -> String {
     let name: String = stem.chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '-' }).collect();
     let name = name.trim_matches('-').to_string();
     if name.is_empty() {
@@ -200,19 +200,19 @@ fn take_name(stem: &str) -> String {
     }
 }
 
-/// `takes/NAME.wav` in `song`, or `takes/NAME-2.wav` and so on when that is there already.
-pub fn free_take(song: &Path, name: &str) -> PathBuf {
-    let takes = song.join("takes");
-    let mut path = takes.join(format!("{name}.wav"));
+/// `sounds/NAME.wav` in `song`, or `sounds/NAME-2.wav` and so on when that is there already.
+pub fn free_sound(song: &Path, name: &str) -> PathBuf {
+    let dir = song.join("sounds");
+    let mut path = dir.join(format!("{name}.wav"));
     let mut n = 2;
     while path.exists() {
-        path = takes.join(format!("{name}-{n}.wav"));
+        path = dir.join(format!("{name}-{n}.wav"));
         n += 1;
     }
     path
 }
 
-/// A sound copied into the song's `takes/` (a WAV file as it is, any other kind decoded and
+/// A sound copied into the song's `sounds/` (a WAV file as it is, any other kind decoded and
 /// written as 32-bit float WAV), under its own name or `name`, one not taken: where it went,
 /// from the song's folder.
 pub fn add(song: &Path, from: &Path, name: Option<&str>) -> Result<String, String> {
@@ -223,14 +223,14 @@ pub fn add(song: &Path, from: &Path, name: Option<&str>) -> Result<String, Strin
         Some(n) => {
             let n = n.trim_end_matches(".wav");
             if n.is_empty() || n.contains(['/', '\\']) || n.starts_with('.') {
-                return Err(format!("`{n}` cannot name a take: a plain name, as `kick`"));
+                return Err(format!("`{n}` cannot name a sound: a plain name, as `kick`"));
             }
-            take_name(n)
+            sound_name(n)
         }
-        None => take_name(&from.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()),
+        None => sound_name(&from.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()),
     };
-    let to = free_take(song, &name);
-    std::fs::create_dir_all(song.join("takes")).map_err(|e| format!("{} could not be made: {e}", song.join("takes").display()))?;
+    let to = free_sound(song, &name);
+    std::fs::create_dir_all(song.join("sounds")).map_err(|e| format!("{} could not be made: {e}", song.join("sounds").display()))?;
     if is_wav(from) && crate::wav::read(from).is_ok() {
         std::fs::copy(from, &to).map_err(|e| format!("{} could not be copied: {e}", from.display()))?;
     } else {
@@ -329,10 +329,10 @@ mod tests {
         assert_eq!(find(std::slice::from_ref(&d), &["KICK".into()], 10), [d.join("drums/kicks/Big Kick 01.wav")]);
         // Copied into a song: under a name a node file can say, never over another.
         let song = folder("song");
-        assert_eq!(add(&song, &d.join("drums/kicks/Big Kick 01.wav"), None).unwrap(), "takes/Big-Kick-01.wav");
-        assert_eq!(add(&song, &d.join("drums/kicks/Big Kick 01.wav"), None).unwrap(), "takes/Big-Kick-01-2.wav");
-        assert_eq!(add(&song, &d.join("drums/snare.wav"), Some("sn")).unwrap(), "takes/sn.wav");
-        assert_eq!(std::fs::read(song.join("takes/sn.wav")).unwrap(), std::fs::read(d.join("drums/snare.wav")).unwrap());
+        assert_eq!(add(&song, &d.join("drums/kicks/Big Kick 01.wav"), None).unwrap(), "sounds/Big-Kick-01.wav");
+        assert_eq!(add(&song, &d.join("drums/kicks/Big Kick 01.wav"), None).unwrap(), "sounds/Big-Kick-01-2.wav");
+        assert_eq!(add(&song, &d.join("drums/snare.wav"), Some("sn")).unwrap(), "sounds/sn.wav");
+        assert_eq!(std::fs::read(song.join("sounds/sn.wav")).unwrap(), std::fs::read(d.join("drums/snare.wav")).unwrap());
         assert!(add(&song, &d.join("notes.txt"), None).is_err());
         assert!(add(&song, &d.join("drums/snare.wav"), Some("../x")).is_err());
     }
@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(l.len(), 4);
         assert!((l[1] - 0.5).abs() < 1e-4 && l == r, "{l:?}");
         let song = folder("aiff-song");
-        assert_eq!(add(&song, &d.join("t.aiff"), None).unwrap(), "takes/t.wav");
-        assert_eq!(crate::wav::read(&song.join("takes/t.wav")).unwrap().0, l);
+        assert_eq!(add(&song, &d.join("t.aiff"), None).unwrap(), "sounds/t.wav");
+        assert_eq!(crate::wav::read(&song.join("sounds/t.wav")).unwrap().0, l);
     }
 }

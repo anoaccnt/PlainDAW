@@ -1,4 +1,4 @@
-//! An instrument: a `.node` file, checked and compiled, with its takes.
+//! An instrument: a `.node` file, checked and compiled, with its sounds.
 
 use std::path::{Component, Path};
 
@@ -6,8 +6,8 @@ use crate::error::Diag;
 use std::sync::Arc;
 
 use crate::lang::compile::{check_fns, check_objects, compile_block, Decls, Kind, Program};
-use crate::lang::parser::{parse_node, InKind, KnobDecl, NodeAst, Pos, TakeDecl};
-use crate::lang::vm::Take;
+use crate::lang::parser::{parse_node, InKind, KnobDecl, NodeAst, Pos, SoundDecl};
+use crate::lang::vm::Sound;
 
 pub const DEFAULT_VOICES: usize = 8;
 
@@ -25,9 +25,9 @@ pub struct NodeDef {
     pub legato: bool,
     /// The side inputs' names, in the order they were declared.
     pub sides: Vec<String>,
-    pub takes: Vec<TakeDecl>,
+    pub sounds: Vec<SoundDecl>,
     /// (shared: a copy of the node in the graph plays the same sound)
-    pub take_data: Arc<Vec<Take>>,
+    pub sound_data: Arc<Vec<Sound>>,
     pub voice: Option<Program>,
     pub process: Option<Program>,
 }
@@ -52,7 +52,7 @@ impl NodeDef {
     }
 }
 
-/// A node from its text. `root` is the project folder, for its takes (none are read when it is
+/// A node from its text. `root` is the project folder, for its sounds (none are read when it is
 /// `None`, as for an example in the reference).
 pub fn compile_node(name: &str, file: &str, src: &str, root: Option<&Path>) -> Result<NodeDef, Diag> {
     let mut ast = parse_node(src).map_err(|d| d.in_file(file))?;
@@ -108,7 +108,7 @@ pub fn compile_node(name: &str, file: &str, src: &str, root: Option<&Path>) -> R
     let decls = Decls {
         knobs: &ast.knobs,
         exprs: &ast.exprs,
-        takes: &ast.takes,
+        sounds: &ast.sounds,
         sides: &ast.sides,
         fns: &ast.fns,
         objects: &ast.objects,
@@ -122,11 +122,11 @@ pub fn compile_node(name: &str, file: &str, src: &str, root: Option<&Path>) -> R
     for p in voice.iter_mut().chain(process.iter_mut()) {
         p.native = crate::lang::jit::compile(p);
     }
-    let mut take_data = Vec::new();
+    let mut sound_data = Vec::new();
     if let Some(root) = root {
-        for t in &ast.takes {
+        for t in &ast.sounds {
             for path in &t.paths {
-                take_data.push(load_take(root, path).map_err(|m| at(t.pos, m))?);
+                sound_data.push(load_sound(root, path).map_err(|m| at(t.pos, m))?);
             }
         }
     }
@@ -139,8 +139,8 @@ pub fn compile_node(name: &str, file: &str, src: &str, root: Option<&Path>) -> R
         voices: if ast.legato.is_some() { 1 } else { ast.voices.map(|v| v.0).unwrap_or(DEFAULT_VOICES) },
         legato: ast.legato.is_some(),
         sides: ast.sides.iter().map(|s| s.name.clone()).collect(),
-        takes: ast.takes,
-        take_data: Arc::new(take_data),
+        sounds: ast.sounds,
+        sound_data: Arc::new(sound_data),
         voice,
         process,
     })
@@ -166,7 +166,7 @@ fn use_library(root: &Path, path: &str, pos: Pos, by: &str, node: &mut NodeAst, 
         ("knob", lib.knobs.first().map(|k| k.pos)),
         ("expression", lib.exprs.first().map(|k| k.pos)),
         ("voices", lib.voices.map(|v| v.1)),
-        ("take", lib.takes.first().map(|t| t.pos)),
+        ("sound", lib.sounds.first().map(|t| t.pos)),
         ("side", lib.sides.first().map(|s| s.pos)),
         ("legato", lib.legato),
         ("voice", lib.voice.as_ref().map(|b| b.pos)),
@@ -196,13 +196,13 @@ fn use_library(root: &Path, path: &str, pos: Pos, by: &str, node: &mut NodeAst, 
 }
 
 /// A WAV file inside the project; a mono file gives both sides.
-fn load_take(root: &Path, path: &str) -> Result<Take, String> {
+fn load_sound(root: &Path, path: &str) -> Result<Sound, String> {
     let rel = Path::new(path);
     if rel.is_absolute() || rel.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err(format!("`{path}`: takes are files inside the project, named from its folder (as in \"takes/voice.wav\")"));
+        return Err(format!("`{path}`: sounds are files inside the project, named from its folder (as in \"sounds/voice.wav\")"));
     }
     let (left, right, rate) = crate::wav::read(&root.join(rel)).map_err(|e| format!("`{path}` {e}"))?;
-    Ok(Take { left, right, rate: rate as f64 })
+    Ok(Sound { left, right, rate: rate as f64 })
 }
 
 /// A WAV file's sides (a mono file gives both) and its rate.
@@ -251,8 +251,8 @@ mod tests {
     }
 
     #[test]
-    fn takes_stay_inside_the_project() {
-        let src = "in notes\nout audio\ntake t \"../outside.wav\"\nvoice {\n out = t.read(age)\n}";
+    fn sounds_stay_inside_the_project() {
+        let src = "in notes\nout audio\nsound t \"../outside.wav\"\nvoice {\n out = t.read(age)\n}";
         let e = compile_node("x", "nodes/x.node", src, Some(Path::new("/tmp"))).unwrap_err();
         assert!(e.message.contains("inside the project"));
     }

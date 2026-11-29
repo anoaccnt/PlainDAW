@@ -2,7 +2,7 @@
 //! speed. The interpreter (`vm::run`) stays the reference: what is compiled here must sound the
 //! same, to the bit. So arithmetic, comparisons and jumps are native instructions (IEEE, as Rust's
 //! own, no fused operations), and everything else (the math functions, noise, delays, filters,
-//! envelopes, takes, `fft`, arrays) calls the very functions the interpreter calls.
+//! envelopes, sounds, `fft`, arrays) calls the very functions the interpreter calls.
 //!
 //! A register the code reads or writes is a variable of the compiled function: loaded when it
 //! starts, stored when it ends. A constant is a constant. An array (any register a `Load`,
@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use super::compile::Program;
-use super::vm::{Ctx, Take};
+use super::vm::{Ctx, Sound};
 
 /// A program's two parts, compiled.
 pub struct Native {
@@ -49,11 +49,11 @@ pub fn compile(prog: &Program) -> Option<Arc<Native>> {
 
 impl Native {
     /// Runs the program's `init` (when `init`) or its code, as `vm::run` would.
-    pub fn run(&self, init: bool, ctx: &mut Ctx, takes: &[Take], rate: f64) {
+    pub fn run(&self, init: bool, ctx: &mut Ctx, sounds: &[Sound], rate: f64) {
         #[cfg(feature = "native")]
-        self.imp.run(init, ctx, takes, rate);
+        self.imp.run(init, ctx, sounds, rate);
         #[cfg(not(feature = "native"))]
-        let _ = (init, ctx, takes, rate);
+        let _ = (init, ctx, sounds, rate);
     }
 }
 
@@ -70,9 +70,9 @@ mod imp {
 
     use crate::lang::compile::{bin, f1, f2, f3, slot, Channel, FilterMode, Instr, NoteWhat, Obj, Program, F1, F2, F3};
     use crate::lang::parser::BinOp;
-    use crate::lang::vm::{self, Ctx, Take, MOST_LOOP_PASSES};
+    use crate::lang::vm::{self, Ctx, Sound, MOST_LOOP_PASSES};
 
-    type Code = unsafe extern "C" fn(*mut f64, *mut Ctx, *const Take, f64) -> u32;
+    type Code = unsafe extern "C" fn(*mut f64, *mut Ctx, *const Sound, f64) -> u32;
 
     /// The status a compiled run ends with.
     const DONE: i64 = 0;
@@ -100,14 +100,14 @@ mod imp {
     }
 
     impl Compiled {
-        pub fn run(&self, init: bool, ctx: &mut Ctx, takes: &[Take], rate: f64) {
+        pub fn run(&self, init: bool, ctx: &mut Ctx, sounds: &[Sound], rate: f64) {
             let f = if init { self.init } else { self.code };
             let ctx_ptr: *mut Ctx = ctx;
             // Safety: the code reads and writes the registers it was compiled for (all inside
             // `regs`, sized by the program), and the helpers touch the context's other parts.
             let status = unsafe {
                 let regs = (*ctx_ptr).regs.as_mut_ptr();
-                f(regs, ctx_ptr, takes.as_ptr(), rate)
+                f(regs, ctx_ptr, sounds.as_ptr(), rate)
             };
             match status as i64 {
                 ENDED => ctx.ended = true,
@@ -165,20 +165,20 @@ mod imp {
     extern "C" fn h_env_done(ctx: *mut Ctx, o: u32) -> f64 {
         unsafe { vm::op_env_done(&*ctx, o as u16) }
     }
-    extern "C" fn h_take(takes: *const Take, t: u32, ch: u32, at: f64) -> f64 {
-        unsafe { (*takes.add(t as usize)).read(Channel::ALL[ch as usize], at) }
+    extern "C" fn h_sound(sounds: *const Sound, t: u32, ch: u32, at: f64) -> f64 {
+        unsafe { (*sounds.add(t as usize)).read(Channel::ALL[ch as usize], at) }
     }
-    extern "C" fn h_take_len(takes: *const Take, t: u32) -> f64 {
-        unsafe { (*takes.add(t as usize)).seconds() }
+    extern "C" fn h_sound_len(sounds: *const Sound, t: u32) -> f64 {
+        unsafe { (*sounds.add(t as usize)).seconds() }
     }
-    extern "C" fn h_take_at(takes: *const Take, t: u32, ch: u32, i: f64) -> f64 {
-        unsafe { (*takes.add(t as usize)).at(Channel::ALL[ch as usize], i) }
+    extern "C" fn h_sound_at(sounds: *const Sound, t: u32, ch: u32, i: f64) -> f64 {
+        unsafe { (*sounds.add(t as usize)).at(Channel::ALL[ch as usize], i) }
     }
-    extern "C" fn h_take_frames(takes: *const Take, t: u32) -> f64 {
-        unsafe { (*takes.add(t as usize)).left.len() as f64 }
+    extern "C" fn h_sound_frames(sounds: *const Sound, t: u32) -> f64 {
+        unsafe { (*sounds.add(t as usize)).left.len() as f64 }
     }
-    extern "C" fn h_take_rate(takes: *const Take, t: u32) -> f64 {
-        unsafe { (*takes.add(t as usize)).rate }
+    extern "C" fn h_sound_rate(sounds: *const Sound, t: u32) -> f64 {
+        unsafe { (*sounds.add(t as usize)).rate }
     }
     // (what Cranelift calls for rounding where the processor has no instruction for it: Rust's own)
     extern "C" fn c_floor(x: f64) -> f64 {
@@ -208,11 +208,11 @@ mod imp {
         Filter,
         Adsr,
         EnvDone,
-        Take,
-        TakeLen,
-        TakeAt,
-        TakeFrames,
-        TakeRate,
+        Sound,
+        SoundLen,
+        SoundAt,
+        SoundFrames,
+        SoundRate,
     }
 
     /// Each helper: its name, its address, its parameters (`P` a pointer, `I` an integer, `F` a
@@ -234,11 +234,11 @@ mod imp {
             (H::Filter, "h_filter", h_filter as *const u8, "PIIFFFFF", true),
             (H::Adsr, "h_adsr", h_adsr as *const u8, "PIFFFFFF", true),
             (H::EnvDone, "h_env_done", h_env_done as *const u8, "PI", true),
-            (H::Take, "h_take", h_take as *const u8, "PIIF", true),
-            (H::TakeLen, "h_take_len", h_take_len as *const u8, "PI", true),
-            (H::TakeAt, "h_take_at", h_take_at as *const u8, "PIIF", true),
-            (H::TakeFrames, "h_take_frames", h_take_frames as *const u8, "PI", true),
-            (H::TakeRate, "h_take_rate", h_take_rate as *const u8, "PI", true),
+            (H::Sound, "h_sound", h_sound as *const u8, "PIIF", true),
+            (H::SoundLen, "h_sound_len", h_sound_len as *const u8, "PI", true),
+            (H::SoundAt, "h_sound_at", h_sound_at as *const u8, "PIIF", true),
+            (H::SoundFrames, "h_sound_frames", h_sound_frames as *const u8, "PI", true),
+            (H::SoundRate, "h_sound_rate", h_sound_rate as *const u8, "PI", true),
         ]
     }
 
@@ -263,9 +263,9 @@ mod imp {
             Instr::Filter { d, x, f, q, g, o, .. } => (picked(o, vec![x, f, q, g]), vec![d], vec![]),
             Instr::Adsr { d, a, dc, s, r, o } => (picked(o, vec![slot::GATE, a, dc, s, r]), vec![d], vec![]),
             Instr::EnvDone { d, o } => (picked(o, vec![]), vec![d], vec![]),
-            Instr::TakeLen { d, t } | Instr::TakeFrames { d, t } | Instr::TakeRate { d, t } => (picked(t, vec![]), vec![d], vec![]),
-            Instr::Take { d, at, t, .. } => (picked(t, vec![at]), vec![d], vec![]),
-            Instr::TakeAt { d, i, t, .. } => (picked(t, vec![i]), vec![d], vec![]),
+            Instr::SoundLen { d, t } | Instr::SoundFrames { d, t } | Instr::SoundRate { d, t } => (picked(t, vec![]), vec![d], vec![]),
+            Instr::Sound { d, at, t, .. } => (picked(t, vec![at]), vec![d], vec![]),
+            Instr::SoundAt { d, i, t, .. } => (picked(t, vec![i]), vec![d], vec![]),
         }
     }
 
@@ -390,7 +390,7 @@ mod imp {
         b.append_block_params_for_function_params(entry);
         b.switch_to_block(entry);
         let p = b.block_params(entry).to_vec();
-        let (regs_ptr, ctx_ptr, takes_ptr, rate) = (p[0], p[1], p[2], p[3]);
+        let (regs_ptr, ctx_ptr, sounds_ptr, rate) = (p[0], p[1], p[2], p[3]);
         let flags = MemFlagsData::trusted();
         let mut vars: HashMap<u32, Variable> = HashMap::new();
         for &r in &regs {
@@ -697,26 +697,26 @@ mod imp {
                     let v = call(&mut b, H::EnvDone, &[ctx_ptr, ov]).unwrap();
                     write(&mut b, d, v);
                 }
-                Instr::Take { ch, d, t, at } => {
+                Instr::Sound { ch, d, t, at } => {
                     let (tv, cv) = (object(&mut b, t), int(&mut b, index_of(&Channel::ALL, &ch)?));
                     let av = read(&mut b, at);
-                    let v = call(&mut b, H::Take, &[takes_ptr, tv, cv, av]).unwrap();
+                    let v = call(&mut b, H::Sound, &[sounds_ptr, tv, cv, av]).unwrap();
                     write(&mut b, d, v);
                 }
-                Instr::TakeAt { ch, d, t, i } => {
+                Instr::SoundAt { ch, d, t, i } => {
                     let (tv, cv) = (object(&mut b, t), int(&mut b, index_of(&Channel::ALL, &ch)?));
                     let iv = read(&mut b, i);
-                    let v = call(&mut b, H::TakeAt, &[takes_ptr, tv, cv, iv]).unwrap();
+                    let v = call(&mut b, H::SoundAt, &[sounds_ptr, tv, cv, iv]).unwrap();
                     write(&mut b, d, v);
                 }
-                Instr::TakeLen { d, t } | Instr::TakeFrames { d, t } | Instr::TakeRate { d, t } => {
+                Instr::SoundLen { d, t } | Instr::SoundFrames { d, t } | Instr::SoundRate { d, t } => {
                     let h = match i {
-                        Instr::TakeLen { .. } => H::TakeLen,
-                        Instr::TakeFrames { .. } => H::TakeFrames,
-                        _ => H::TakeRate,
+                        Instr::SoundLen { .. } => H::SoundLen,
+                        Instr::SoundFrames { .. } => H::SoundFrames,
+                        _ => H::SoundRate,
                     };
                     let tv = object(&mut b, t);
-                    let v = call(&mut b, h, &[takes_ptr, tv]).unwrap();
+                    let v = call(&mut b, h, &[sounds_ptr, tv]).unwrap();
                     write(&mut b, d, v);
                 }
                 Instr::End => {

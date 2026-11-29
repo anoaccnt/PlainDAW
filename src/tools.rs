@@ -1,5 +1,5 @@
 //! Tools over the files: edits that are not instruments or commands, done once, offline. On a
-//! take (a WAV file): normalize, reverse, cut, remove, silence, fade, gain, and mix (takes added,
+//! sound (a WAV file): normalize, reverse, cut, remove, silence, fade, gain, and mix (sounds added,
 //! each from its own start); the sound editor on the Files page does the same, on a part of a row.
 //! On a pattern: quantize.
 
@@ -29,7 +29,7 @@ pub fn cut(left: &[f32], right: &[f32], rate: u32, from: f64, to: Option<f64>) -
     let b = to.map(|t| (t * rate as f64).round() as usize).unwrap_or(n).min(n);
     if a >= b {
         return Err(format!(
-            "nothing to keep: from {from} s to {} s (the take is {:.3} s)",
+            "nothing to keep: from {from} s to {} s (the sound is {:.3} s)",
             to.unwrap_or(n as f64 / rate as f64),
             n as f64 / rate as f64
         ));
@@ -65,10 +65,10 @@ pub fn remove(left: &[f32], right: &[f32], rate: u32, from: f64, to: f64) -> Res
     let a = ((from * rate as f64).round().max(0.0) as usize).min(n);
     let b = ((to * rate as f64).round().max(0.0) as usize).min(n);
     if a >= b {
-        return Err(format!("nothing to take out: from {from} s to {to} s (the take is {:.3} s)", n as f64 / rate as f64));
+        return Err(format!("nothing to take out: from {from} s to {to} s (the sound is {:.3} s)", n as f64 / rate as f64));
     }
     if a == 0 && b == n {
-        return Err("that is the whole take: nothing would be left".into());
+        return Err("that is the whole sound: nothing would be left".into());
     }
     Ok(take_out(left, right, rate, a, b))
 }
@@ -93,7 +93,7 @@ pub fn take_out(left: &[f32], right: &[f32], rate: u32, a: usize, b: usize) -> (
     (l, r)
 }
 
-/// The samples from `a` to `b` (a range of the take) faded in (`rising`: from silence to the
+/// The samples from `a` to `b` (a range of the sound) faded in (`rising`: from silence to the
 /// sound) or out, in a straight line.
 pub fn fade(left: &mut [f32], right: &mut [f32], a: usize, b: usize, rising: bool) {
     let (a, b) = (a.min(left.len()), b.min(left.len()));
@@ -115,7 +115,7 @@ pub fn gain(left: &mut [f32], right: &mut [f32], a: usize, b: usize, db: f64) {
 }
 
 /// The samples from `a` to `b` made silent, what comes after left where it is (to keep a part of
-/// one take among others).
+/// one sound among others).
 pub fn silence(left: &mut [f32], right: &mut [f32], a: usize, b: usize) {
     let (a, b) = (a.min(left.len()), b.min(left.len()));
     left[a..b].fill(0.0);

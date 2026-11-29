@@ -1,4 +1,4 @@
-//! Recording: what a sound card's input hears, kept until it stops, then a take.
+//! Recording: what a sound card's input hears, kept until it stops, then a sound.
 
 use std::sync::{Arc, Mutex};
 

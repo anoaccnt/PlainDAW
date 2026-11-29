@@ -407,7 +407,7 @@ impl Drop for Player {
     }
 }
 
-/// Plays one sound (a take, heard before it is used) once, at the output's rate, through the
+/// Plays one sound (a sound file, heard before it is used) once, at the output's rate, through the
 /// same guard. One producer at a time: the song's player is stopped before.
 pub struct SoundPlayer {
     stop: Arc<AtomicBool>,

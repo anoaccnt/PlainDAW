@@ -1,6 +1,6 @@
-//! Recording, at the side of the sound editor (the Files page, a take open): an input, Record and Stop, a level meter, the song playing along
-//! when asked. What is recorded goes to Editing first, where Save as a new take keeps it
-//! (`takes/recording.wav`, then `recording-2.wav` …).
+//! Recording, at the side of the sound editor (the Files page, a sound open): an input, Record and Stop, a level meter, the song playing along
+//! when asked. What is recorded goes to Editing first, where Save as a new sound keeps it
+//! (`sounds/recording.wav`, then `recording-2.wav` …).
 
 use super::{theme, Ask};
 use crate::record::{input_names, Recorder};

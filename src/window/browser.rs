@@ -2,7 +2,7 @@
 //! hidden (found out in the background); a path can be typed; folders and files can be made
 //! favourites (kept next to the program: an AI sees them, and nothing else of the computer). A
 //! click hears a sound; a double-click, the button, or dragging it onto the song's sounds copies it
-//! into the song's `takes/`. It only reads: the one thing it writes is the copy, in the song.
+//! into the song's `sounds/`. It only reads: the one thing it writes is the copy, in the song.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

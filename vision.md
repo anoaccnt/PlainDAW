@@ -33,12 +33,12 @@ my-song/
   nodes/
     bass.node        a synth, as code
     echo.node        an effect, as code
-    voice.node       a sampler holding a take
+    voice.node       a sampler holding a sound
   score/
     song.pat         the root pattern: plays the others
     verse.pat
     chorus.pat
-  takes/
+  sounds/
     voice-01.wav     recorded material
 ```
 

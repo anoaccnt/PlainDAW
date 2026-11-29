@@ -16,8 +16,8 @@ asked for after making a song with it (a cost guide, objects of a node's own, li
 of a node, knob values in beats, transposed patterns). The language is as low-level as it can
 be: an agent writes it, and conveniences can come later, as libraries. The score stays a flat
 list of commands, so that the views can edit it line by line. The window has two pages, Song
-and Files; on Files a take opens in a sound editor of rows (recordings, sounds from the computer)
-added into one take when saved, with the computer's sound files and recording at its side; an AI
+and Files; on Files a sound opens in a sound editor of rows (recordings, sounds from the computer)
+added into one sound when saved, with the computer's sound files and recording at its side; an AI
 does the same through commands, seeing only the favourite folders. The Files page shows the song
 as code: its files edited, and a log of what the AI runs, the files that change and the mistakes,
 with a command line.
@@ -48,4 +48,4 @@ window and the files stay one.
 - Instruments: wire and unwire in the graph.
 - Sounds: drag a sound into the graph (a new sampler node playing it); folders of sounds outside
   the project, kept as favourites; play a sound on the keyboard before using it.
-- More views of the same commands: a tracker, automation on its own, the waveform of a take.
+- More views of the same commands: a tracker, automation on its own, the waveform of a sound.

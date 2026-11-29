@@ -48,7 +48,7 @@ The commands:
     opendaw sounds find kick 808       sound files there whose names hold the words
     opendaw sounds list FOLDER         what a favourite folder holds
     opendaw measure FILE               hear a sound file: its length, level, pitch, brightness
-    opendaw sounds add . FILE          a sound copied into the song's takes/, as WAV
+    opendaw sounds add . FILE          a sound copied into the song's sounds/, as WAV
     opendaw help                       every command of the program
 
 Paths are inside the song's folder; `opendaw sounds`, `measure` and `compare` also read the favourite folders and files. The window plays every change to the song's files as soon as it is made.
@@ -580,7 +580,7 @@ mod tests {
 
     #[test]
     fn words_as_a_terminal_splits_them() {
-        assert_eq!(words(r#"opendaw  render . -o "takes/a b.wav""#).unwrap(), ["opendaw", "render", ".", "-o", "takes/a b.wav"]);
+        assert_eq!(words(r#"opendaw  render . -o "sounds/a b.wav""#).unwrap(), ["opendaw", "render", ".", "-o", "sounds/a b.wav"]);
         assert_eq!(words("cat 'a b'").unwrap(), ["cat", "a b"]);
         assert!(words(r#"cat "x"#).is_err());
     }
@@ -588,7 +588,7 @@ mod tests {
     #[test]
     fn nothing_leaves_the_song() {
         let song = Path::new("/song");
-        for outside in ["/etc/passwd", "../other", "takes/../../x", r"C:\x", r"..\x", r"\\server\x", "~/x"] {
+        for outside in ["/etc/passwd", "../other", "sounds/../../x", r"C:\x", r"..\x", r"\\server\x", "~/x"] {
             assert!(inside(song, outside).is_err(), "{outside}");
         }
         assert_eq!(inside(song, "nodes/a.node").unwrap(), song.join("nodes/a.node"));

@@ -68,7 +68,7 @@ fn an_empty_folder_and_a_broken_one() {
 
 #[test]
 fn odd_projects() {
-    // A node in no path, a pattern with nothing in it, one with only knob changes, a take that is not a WAV.
+    // A node in no path, a pattern with nothing in it, one with only knob changes, a sound that is not a WAV.
     draw(&folder(
         "odd",
         &[
@@ -78,7 +78,7 @@ fn odd_projects() {
             ("score/song.pat", "0 empty play\n0 knobs play times 3\n0 clock tempo 90\n"),
             ("score/empty.pat", "# nothing\n"),
             ("score/knobs.pat", "length 2\n0 tone ramp g 0 -> 1 over 2 exp\n1 tone set g 0.5\n"),
-            ("takes/not-a.wav", "this is not a wav file"),
+            ("sounds/not-a.wav", "this is not a wav file"),
         ],
     ));
 }

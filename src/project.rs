@@ -1,4 +1,4 @@
-//! A project: a folder holding `graph`, `nodes/*.node`, `score/*.pat` and the takes.
+//! A project: a folder holding `graph`, `nodes/*.node`, `score/*.pat` and the sounds.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};

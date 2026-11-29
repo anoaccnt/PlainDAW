@@ -182,6 +182,6 @@ mod tests {
         let e = lex("x = 1\ny = 3hz").unwrap_err();
         assert_eq!((e.line, e.col), (2, 5));
         assert!(lex("x = @").unwrap_err().message.contains("`@`"));
-        assert!(lex("take t \"a.wav").is_err());
+        assert!(lex("sound t \"a.wav").is_err());
     }
 }

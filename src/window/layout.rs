@@ -115,7 +115,7 @@ pub struct Drawn {
     pub notes: Vec<Note>,
     /// One lane per node and knob that the pattern changes.
     pub lanes: Vec<Lane>,
-    /// Patterns and voices played (a take, another pattern).
+    /// Patterns and voices played (a sound, another pattern).
     pub plays: Vec<Play>,
     pub tempos: Vec<(f64, f64)>,
     pub lowest: f64,

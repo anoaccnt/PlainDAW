@@ -31,7 +31,7 @@ pub struct Entry {
     pub open: bool,
 }
 
-/// The files a log follows, by what is in them: their text, or (a take) its length.
+/// The files a log follows, by what is in them: their text, or (a sound) its length.
 #[derive(Default)]
 struct Seen {
     texts: HashMap<PathBuf, String>,

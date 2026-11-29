@@ -136,7 +136,7 @@ my-song/
   graph            how the nodes are wired
   nodes/*.node     the instruments, as code
   score/*.pat      the patterns of commands; score/song.pat is the song
-  takes/*.wav      recorded sound (any folder inside the project will do)
+  sounds/*.wav      recorded sound (any folder inside the project will do)
   lib/*.lib        code shared by nodes: functions and objects (any folder will do)
 ```
 
@@ -174,8 +174,8 @@ a line, and up to two blocks of code:
   reads it.
 - `voices N`: how many notes it plays at once (1 to 64, 8 if not said). When all are busy, a new
   note takes the one that has sounded longest.
-- `take NAME "path/in/the/project.wav"`: recorded sound the code can read. Several as one:
-  `take piano ["takes/c3.wav", "takes/eb3.wav", "takes/gb3.wav"]` (the list may go over lines),
+- `sound NAME "path/in/the/project.wav"`: recorded sound the code can read. Several as one:
+  `sound piano ["sounds/c3.wav", "sounds/eb3.wav", "sounds/gb3.wav"]` (the list may go over lines),
   each read as `piano[k]` (k worked out as the sound plays, round past the end; one known when
   the code is read must be one of them), `piano.count` of them.
 - `side NAME`: a side input. The graph sends sound to it as `kick -> comp.NAME`; the sound code
@@ -204,7 +204,7 @@ A note starts a voice: its state (`var`, `delay`, `filter`, `env`) starts fresh,
 is 1 while the note is held and turns 0 after its length; the voice goes on sounding (a release)
 until it ends: with `end`, when all its `env`s have finished their release, or when it has been
 quiet (below -80 dB) for 50 ms after the gate closed. `play` starts a voice too, at pitch 60 (C4),
-with `from` set: that is how a take is played.
+with `from` set: that is how a sound is played.
 
 Built-in values in a voice:
 
@@ -304,15 +304,15 @@ like a value; only commands change it.
 
 Values are numbers. `+ - * / %` (the remainder never negative), `< <= > >= == !=` give 1 or 0,
 `&& || !`, `CONDITION ? A : B`; bits with `bitand`, `bitor`, `bitxor`, `bitnot`, `shl`, `shr`. A
-take's sound: `NAME.read(seconds)` (both sides mixed), `NAME.l(seconds)`, `NAME.r(seconds)`
+sound declared in the node: `NAME.read(seconds)` (both sides mixed), `NAME.l(seconds)`, `NAME.r(seconds)`
 (between samples by straight lines), `NAME.length` in seconds; and exactly, sample by sample:
 `NAME.l_at(i)`, `NAME.r_at(i)`, `NAME.frames`, `NAME.rate` (of several, `NAME[k].read(…)` and
-the rest). Every take also has a number: a node's takes are numbered from 0 in the order they
-are declared, each of several its own (`NAME.id`, `NAME[k].id`; `take_count()` how many); the
-functions `take_read(id, seconds)`, `take_l`, `take_r`, `take_l_at(id, i)`, `take_r_at`,
-`take_length(id)`, `take_frames(id)`, `take_rate(id)` read one by its number (round past the
-last), so that code handed numbers (a library's object: a sampler given the first take's number
-and how many) reads any node's takes.
+the rest). Every sound also has a number: a node's sounds are numbered from 0 in the order they
+are declared, each of several its own (`NAME.id`, `NAME[k].id`; `sound_count()` how many); the
+functions `sound_read(id, seconds)`, `sound_l`, `sound_r`, `sound_l_at(id, i)`, `sound_r_at`,
+`sound_length(id)`, `sound_frames(id)`, `sound_rate(id)` read one by its number (round past the
+last), so that code handed numbers (a library's object: a sampler given the first sound's number
+and how many) reads any node's sounds.
 
 Working on a window of samples at once (spectral processing, convolution with a long response):
 keep the samples in an array, and at the frame's time, `fft(re, im)` turns two arrays (the real
@@ -379,7 +379,7 @@ pattern `song`, played from beat 0.
 - `TIME NODE note PITCH [vel V] [len BEATS]`: a note. PITCH is a name, `C4`, `F#2`, `Bb3` (C4 is
   middle C, note number 60), or a note number. vel 0 to 1 ({note_vel} if not said); len {note_len} beat if not said.
 - `TIME NODE play [from SECONDS] [len BEATS] [vel V] [times N] [transpose N]`: starts a voice at
-  pitch 60 (or N from it), with `from` set (for a take); without `len` it sounds until it ends
+  pitch 60 (or N from it), with `from` set (for a sound); without `len` it sounds until it ends
   itself.
 - `TIME NODE set KNOB VALUE`: the knob takes the value at once.
 - `TIME NODE ramp KNOB [FROM] -> TO over BEATS [linear|exp|smooth]`: the knob moves from FROM
@@ -446,7 +446,7 @@ Examples:
 - `opendaw measure FOLDER [the same choices] [--json]`: renders and gives numbers: length, peak,
   level, pitch, brightness, and the cost: how much of the time the sound lasts it took to render,
   in all and for each node (below 100% it can play live; keep it well below). A WAV file can be
-  measured too: `opendaw measure take.wav`.
+  measured too: `opendaw measure sounds/voice.wav`.
   - `--over BEATS`: a row for each stretch of that many beats (peak, level, brightness, pitch).
   - `--notes`: the notes heard, one after another, with their beat, pitch, level and length. A
     note is heard where the sound rises sharply or its pitch moves and stays moved; one at a time
@@ -459,19 +459,19 @@ Examples:
     it is last 20, 40 and 60 dB below (for tails and reverbs).
   - `--bands`: each octave band's share of the energy, 31.5 Hz to 16 kHz.
   - `--samples FROM TO`: the samples from FROM to TO seconds as numbers (frame, left, right; 20000
-    at most at once): any analysis of your own, on a render or a take, as text.
+    at most at once): any analysis of your own, on a render or a sound, as text.
   `--over` takes any stretch (`--over 0.01`: 5 ms at 120 BPM). Each of these with `--json` too;
   through the linked file as well, on the song or on a favourite's sound file.
 - `opendaw compare A B`: where two versions differ, each a project folder (rendered now, with the
   same choices as render) or a WAV file: by beat, with the level and brightness on each side. To
   check an edit: `opendaw render song -o before.wav`, edit, `opendaw compare before.wav song`.
-- `opendaw tool normalize|reverse|cut|remove|silence|fade|gain TAKE.wav …`, `opendaw tool mix`, and `opendaw tool quantize
-  PATTERN.pat --grid BEATS [--strength 0..1]`: edits done once, offline. A take is written next
+- `opendaw tool normalize|reverse|cut|remove|silence|fade|gain SOUND.wav …`, `opendaw tool mix`, and `opendaw tool quantize
+  PATTERN.pat --grid BEATS [--strength 0..1]`: edits done once, offline. A sound is written next
   to the old one (`NAME-normalized.wav` and so on) unless `-o` says where; quantize rewrites the
   pattern's times in place and leaves the rest of each line as it was. `cut` keeps the part from
   `--from` to `--to` (seconds); `remove` takes that part out; `silence` makes it silent (what
-  follows staying where it is); `mix A.wav B.wav … [--at SECONDS…] -o OUT.wav` adds takes
-  together, each from its start (to comp: the good parts of several takes, as one); `fade` takes `--in SECONDS` (from
+  follows staying where it is); `mix A.wav B.wav … [--at SECONDS…] -o OUT.wav` adds sounds
+  together, each from its start (to comp: the good parts of several sounds, as one); `fade` takes `--in SECONDS` (from
   silence at the start) and `--out SECONDS` (to silence at the end); `gain` takes `--db DB`;
   `normalize` takes `--peak DB` (-1 if not said).
 - `opendaw sounds`: the person's favourite sound folders and files (made favourites on the
@@ -480,7 +480,7 @@ Examples:
   there whose names hold every word (`find kick 808`); `opendaw sounds list FOLDER` what a folder
   holds (folders, and sound files with their lengths); `opendaw measure FILE` hears one (WAV,
   AIFF, FLAC, MP3, OGG); `opendaw sounds add SONG FILE [--as NAME]` copies it into the song's
-  `takes/` (as WAV, under a name not taken: the answer says which), for a node's `take`.
+  `sounds/` (as WAV, under a name not taken: the answer says which), for a node's `sound`.
 - `opendaw play FOLDER [--pattern NAME] [--tempo BPM] [--node NAME] [--from BEAT] [--to BEAT] [--loop] [--watch] [--device NAME] [--null]`:
   plays through the sound card. `--watch` plays the new version whenever a file changes, from the
   beat it was at; while the files have a mistake, it says so and the last good version goes on.

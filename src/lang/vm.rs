@@ -9,18 +9,18 @@ pub const MOST_LOOP_PASSES: u64 = 4_000_000;
 
 /// Recorded sound, as an instrument reads it.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Take {
+pub struct Sound {
     pub left: Vec<f32>,
     pub right: Vec<f32>,
     pub rate: f64,
 }
 
-impl Take {
+impl Sound {
     pub fn seconds(&self) -> f64 {
         self.left.len() as f64 / self.rate
     }
 
-    /// Sample `i` exactly (the whole number below it); 0 outside the take.
+    /// Sample `i` exactly (the whole number below it); 0 outside the sound.
     pub fn at(&self, ch: Channel, i: f64) -> f64 {
         if !(i >= 0.0) || i >= self.left.len() as f64 {
             return 0.0;
@@ -357,21 +357,21 @@ pub(crate) fn place(i: f64, len: u32) -> usize {
 
 /// A program's `init` (when `init`) or its code: compiled to native code when it is and `native`
 /// is asked for, else interpreted. The two give the same sound, to the bit.
-pub fn exec(prog: &Program, init: bool, native: bool, ctx: &mut Ctx, takes: &[Take], rate: f64) {
+pub fn exec(prog: &Program, init: bool, native: bool, ctx: &mut Ctx, sounds: &[Sound], rate: f64) {
     if ctx.runaway {
         return;
     }
     if native {
         if let Some(n) = &prog.native {
-            n.run(init, ctx, takes, rate);
+            n.run(init, ctx, sounds, rate);
             return;
         }
     }
-    run(if init { &prog.init } else { &prog.code }, ctx, takes, rate)
+    run(if init { &prog.init } else { &prog.code }, ctx, sounds, rate)
 }
 
 /// Interprets code (the reference for what compiled code does).
-pub fn run(code: &[Instr], ctx: &mut Ctx, takes: &[Take], rate: f64) {
+pub fn run(code: &[Instr], ctx: &mut Ctx, sounds: &[Sound], rate: f64) {
     if ctx.runaway {
         return;
     }
@@ -414,9 +414,9 @@ pub fn run(code: &[Instr], ctx: &mut Ctx, takes: &[Take], rate: f64) {
                 continue;
             }
             Instr::Fft { re, im, len, inverse } => op_fft(ctx, re, im, len, inverse),
-            Instr::TakeAt { ch, d, t, i } => r[d as usize] = takes[which(t, r) as usize].at(ch, r[i as usize]),
-            Instr::TakeFrames { d, t } => r[d as usize] = takes[which(t, r) as usize].left.len() as f64,
-            Instr::TakeRate { d, t } => r[d as usize] = takes[which(t, r) as usize].rate,
+            Instr::SoundAt { ch, d, t, i } => r[d as usize] = sounds[which(t, r) as usize].at(ch, r[i as usize]),
+            Instr::SoundFrames { d, t } => r[d as usize] = sounds[which(t, r) as usize].left.len() as f64,
+            Instr::SoundRate { d, t } => r[d as usize] = sounds[which(t, r) as usize].rate,
             Instr::Jz { c, to } => {
                 if r[c as usize] == 0.0 {
                     pc = to as usize;
@@ -449,8 +449,8 @@ pub fn run(code: &[Instr], ctx: &mut Ctx, takes: &[Take], rate: f64) {
                 let o = which(o, r);
                 ctx.regs[d as usize] = op_env_done(ctx, o)
             }
-            Instr::Take { ch, d, t, at } => r[d as usize] = takes[which(t, r) as usize].read(ch, r[at as usize]),
-            Instr::TakeLen { d, t } => r[d as usize] = takes[which(t, r) as usize].seconds(),
+            Instr::Sound { ch, d, t, at } => r[d as usize] = sounds[which(t, r) as usize].read(ch, r[at as usize]),
+            Instr::SoundLen { d, t } => r[d as usize] = sounds[which(t, r) as usize].seconds(),
             Instr::End => {
                 ctx.ended = true;
                 return;
@@ -468,7 +468,8 @@ mod tests {
 
     fn process(src: &str, samples: usize) -> Vec<f64> {
         let n = parse_node(src).unwrap();
-        let decls = Decls { knobs: &n.knobs, exprs: &n.exprs, takes: &[], sides: &n.sides, fns: &n.fns, objects: &n.objects, notes: false };
+        let decls =
+            Decls { knobs: &n.knobs, exprs: &n.exprs, sounds: &[], sides: &n.sides, fns: &n.fns, objects: &n.objects, notes: false };
         let p = compile_block(Kind::Process, n.process.as_ref().unwrap(), decls, "t").unwrap();
         let mut ctx = Ctx::new(&p, 48000.0, 7);
         run(&p.init, &mut ctx, &[], 48000.0);
@@ -514,7 +515,7 @@ mod tests {
     #[test]
     fn a_filter_passes_what_it_should() {
         let n = parse_node("process {\n filter f\n out = f.lp(in, 500, 0.7)\n}").unwrap();
-        let decls = Decls { knobs: &[], exprs: &[], takes: &[], sides: &[], fns: &[], objects: &[], notes: false };
+        let decls = Decls { knobs: &[], exprs: &[], sounds: &[], sides: &[], fns: &[], objects: &[], notes: false };
         let p = compile_block(Kind::Process, n.process.as_ref().unwrap(), decls, "t").unwrap();
         let level = |hz: f64| {
             let mut ctx = Ctx::new(&p, 48000.0, 1);
@@ -537,7 +538,7 @@ mod tests {
         // The level a sine comes out at, through `out = <shape>` once it has settled.
         let level = |shape: &str, hz: f64| {
             let n = parse_node(&format!("process {{\n filter f\n out = f.{shape}\n}}")).unwrap();
-            let decls = Decls { knobs: &[], exprs: &[], takes: &[], sides: &[], fns: &[], objects: &[], notes: false };
+            let decls = Decls { knobs: &[], exprs: &[], sounds: &[], sides: &[], fns: &[], objects: &[], notes: false };
             let p = compile_block(Kind::Process, n.process.as_ref().unwrap(), decls, "t").unwrap();
             let mut ctx = Ctx::new(&p, 48000.0, 1);
             let mut peak: f64 = 0.0;
@@ -602,7 +603,7 @@ mod tests {
         assert_eq!(out[0], 100000.0);
         // A loop that does not end is stopped, and says so.
         let n = parse_node("process {\n while 1 {\n }\n out = 1\n}").unwrap();
-        let decls = Decls { knobs: &[], exprs: &[], takes: &[], sides: &[], fns: &[], objects: &[], notes: false };
+        let decls = Decls { knobs: &[], exprs: &[], sounds: &[], sides: &[], fns: &[], objects: &[], notes: false };
         let p = compile_block(Kind::Process, n.process.as_ref().unwrap(), decls, "t").unwrap();
         let mut ctx = Ctx::new(&p, 48000.0, 1);
         run(&p.code, &mut ctx, &[], 48000.0);
@@ -649,8 +650,8 @@ mod tests {
     }
 
     #[test]
-    fn takes_are_read_between_samples() {
-        let t = Take { left: vec![0.0, 1.0, 0.0], right: vec![0.0, -1.0, 0.0], rate: 2.0 };
+    fn sounds_are_read_between_samples() {
+        let t = Sound { left: vec![0.0, 1.0, 0.0], right: vec![0.0, -1.0, 0.0], rate: 2.0 };
         assert_eq!(t.read(Channel::Left, 0.25), 0.5);
         assert_eq!(t.read(Channel::Right, 0.5), -1.0);
         assert_eq!(t.read(Channel::Mono, 0.5), 0.0);

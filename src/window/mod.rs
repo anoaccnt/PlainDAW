@@ -33,15 +33,15 @@ pub enum Ask {
     Stop,
     /// Hear a sound file.
     Preview(PathBuf),
-    /// Copy a sound file into the song's `takes/`.
+    /// Copy a sound file into the song's `sounds/`.
     AddSound(PathBuf),
     /// Edit a sound file (in the sound editor, on the Files page).
     Edit(PathBuf),
-    /// Delete one of the song's takes (once the person is sure).
+    /// Delete one of the song's sounds (once the person is sure).
     DeleteSound(PathBuf),
     /// Hear a sound (one being edited).
     Hear(std::sync::Arc<crate::sounds::Sound>),
-    /// Show the sound editor (on the Files page); emptied first for a new take, unless it has
+    /// Show the sound editor (on the Files page); emptied first for a new sound, unless it has
     /// changes not saved.
     SoundEditor {
         empty: bool,
@@ -56,7 +56,7 @@ pub enum Page {
     /// The song: its sounds, instruments, commands, and the song along the bottom.
     #[default]
     Song,
-    /// The song's files: a text file edited as code, a take in the sound editor (with recording and
+    /// The song's files: a text file edited as code, a sound in the sound editor (with recording and
     /// the computer's sounds at its side); the song's log and a command line.
     Files,
 }

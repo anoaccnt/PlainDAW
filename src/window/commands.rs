@@ -1,5 +1,5 @@
 //! The commands of one pattern (the one picked in the song along the bottom), as code or drawn.
-//! As code: its file. Drawn: what it plays (other patterns, takes) at the top, its notes as a
+//! As code: its file. Drawn: what it plays (other patterns, sounds) at the top, its notes as a
 //! piano roll, and a lane for each knob it moves. Ctrl+wheel zooms; the wheel scrolls.
 
 use egui::{pos2, vec2, Align2, Rect, Sense, Stroke};

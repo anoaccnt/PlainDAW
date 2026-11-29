@@ -149,9 +149,9 @@ pub struct KnobDecl {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct TakeDecl {
+pub struct SoundDecl {
     pub name: String,
-    /// Its file, or (`take piano ["a.wav", "b.wav"]`) its files, in order.
+    /// Its file, or (`sound piano ["a.wav", "b.wav"]`) its files, in order.
     pub paths: Vec<String>,
     /// Declared as several (a list), read as `NAME[k]`.
     pub array: bool,
@@ -211,7 +211,7 @@ pub struct NodeAst {
     /// Values of each note's own (`expression press 0 .. 1 = 0`): commands to one note set them.
     pub exprs: Vec<KnobDecl>,
     pub voices: Option<(usize, Pos)>,
-    pub takes: Vec<TakeDecl>,
+    pub sounds: Vec<SoundDecl>,
     pub sides: Vec<SideDecl>,
     pub fns: Vec<FnDecl>,
     pub objects: Vec<ObjectDecl>,
@@ -335,7 +335,7 @@ impl Parser {
                 Tok::Ident(w) => w,
                 other => {
                     return self.fail(format!(
-                        "expected a declaration (`in`, `out`, `knob`, `expression`, `voices`, `take`, `side`, `legato`, `fn`, `object`, `use`) or a block \
+                        "expected a declaration (`in`, `out`, `knob`, `expression`, `voices`, `sound`, `side`, `legato`, `fn`, `object`, `use`) or a block \
                          (`voice {{ }}`, `process {{ }}`), found {}",
                         describe(&other)
                     ))
@@ -418,16 +418,16 @@ impl Parser {
                     }
                     node.voices = Some((n as usize, pos));
                 }
-                "take" => {
-                    let name = self.ident("the take's name")?;
+                "sound" => {
+                    let name = self.ident("the sound's name")?;
                     let file = |p: &mut Self| match p.peek().tok.clone() {
                         Tok::Str(s) => {
                             p.next();
                             Ok(s)
                         }
                         other => p.fail(format!(
-                            "expected the take's file, as in `take voice \"takes/voice.wav\"`, or several in brackets, as in \
-                             `take piano [\"takes/c3.wav\", \"takes/eb3.wav\"]`, found {}",
+                            "expected the sound's file, as in `sound voice \"sounds/voice.wav\"`, or several in brackets, as in \
+                             `sound piano [\"sounds/c3.wav\", \"sounds/eb3.wav\"]`, found {}",
                             describe(&other)
                         )),
                     };
@@ -447,10 +447,10 @@ impl Parser {
                     } else {
                         (vec![file(self)?], false)
                     };
-                    if node.takes.iter().any(|t| t.name == name) {
-                        return Err(Diag::at("", pos.line, pos.col, format!("take `{name}` is declared twice")));
+                    if node.sounds.iter().any(|t| t.name == name) {
+                        return Err(Diag::at("", pos.line, pos.col, format!("sound `{name}` is declared twice")));
                     }
-                    node.takes.push(TakeDecl { name, paths, array, pos });
+                    node.sounds.push(SoundDecl { name, paths, array, pos });
                 }
                 "side" => {
                     let name = self.ident("the side input's name, as in `side key`")?;
@@ -534,7 +534,7 @@ impl Parser {
                         pos.line,
                         pos.col,
                         format!(
-                            "`{other}` is not a declaration: a node is made of `in`, `out`, `knob`, `expression`, `voices`, `take`, \
+                            "`{other}` is not a declaration: a node is made of `in`, `out`, `knob`, `expression`, `voices`, `sound`, \
                              `side`, `legato`, `fn`, `object`, `use`, `voice {{ }}` and `process {{ }}`"
                         ),
                     ))
@@ -950,7 +950,7 @@ mod tests {
     fn a_whole_node() {
         let n = parse_node(
             "in notes\nout audio\nknob cutoff 20 .. 20000 = 1200 hz\nknob gain -24 .. 6 = 0\nvoices 4\n\
-             take kick \"takes/kick.wav\"\n\
+             sound kick \"sounds/kick.wav\"\n\
              voice {\n  var ph = 0\n  env e\n  ph = wrap(ph + freq / rate)\n  out = saw(ph) * e.adsr(0.01, 0.1, 0.5, 0.2)\n}\n\
              process {\n  filter f\n  out = f.lp(voices, cutoff, 0.7)\n  if out > 1 { out = 1 } else if out < -1 {\n out = -1\n }\n}\n",
         )
@@ -960,9 +960,9 @@ mod tests {
         assert_eq!(n.knobs[1].min, -24.0);
         assert_eq!(n.knobs[0].unit.as_deref(), Some("hz"));
         assert_eq!(n.voices.unwrap().0, 4);
-        assert_eq!(n.takes[0].paths, ["takes/kick.wav"]);
-        let m = parse_node("take piano [\"a.wav\",\n  \"b.wav\",\n]\nout audio\n").unwrap();
-        assert_eq!((m.takes[0].paths.len(), m.takes[0].array), (2, true));
+        assert_eq!(n.sounds[0].paths, ["sounds/kick.wav"]);
+        let m = parse_node("sound piano [\"a.wav\",\n  \"b.wav\",\n]\nout audio\n").unwrap();
+        assert_eq!((m.sounds[0].paths.len(), m.sounds[0].array), (2, true));
         assert_eq!(n.voice.as_ref().unwrap().stmts.len(), 4);
         assert!(matches!(n.process.as_ref().unwrap().stmts[2], Stmt::If(_, _, ref e, _) if e.len() == 1));
     }
@@ -1008,7 +1008,7 @@ mod tests {
         assert!(e.message.contains("lowest value must be below"));
         let e = parse_node("process {\n out = 1\n").unwrap_err();
         assert!(e.message.contains("never closed"));
-        let e = parse_node("sound {\n}").unwrap_err();
+        let e = parse_node("tone {\n}").unwrap_err();
         assert!(e.message.contains("not a declaration"));
         let e = parse_node("process {\n x + 1\n}").unwrap_err();
         assert!(e.message.contains("not used"));

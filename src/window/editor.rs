@@ -1,11 +1,11 @@
-//! The sound editor, on the Files page when a take is opened: rows of sound, added together. The
-//! take opened is the first row; a recording, or a sound dropped on it (from the computer or the
+//! The sound editor, on the Files page when a sound is opened: rows of sound, added together. The
+//! sound opened is the first row; a recording, or a sound dropped on it (from the computer or the
 //! song's files), is another, where it is dropped. A row's sound is moved by the bar along its top;
 //! dragging across it chooses a part of that row, and the part (or the whole row) is kept, taken
 //! out, made silent (what follows staying where it is: to keep the good part of each of several
-//! takes), faded, made louder or quieter, normalized, reversed. A row can be muted or soloed to
+//! sounds), faded, made louder or quieter, normalized, reversed. A row can be muted or soloed to
 //! hear it, or taken away. Hear plays the rows added; Save writes them added (the rows not muted)
-//! as one take, a new one or over the one opened (a take of the song only), and then it is one row.
+//! as one sound, a new one or over the one opened (a sound of the song only), and then it is one row.
 //! The same edits are `opendaw tool …`, and the adding is `opendaw tool mix`.
 
 use std::path::{Path, PathBuf};
@@ -86,7 +86,7 @@ impl Editor {
         self.file.as_deref()
     }
 
-    /// Opens a take: the first row. Not over rows not saved (it says so, and gives false).
+    /// Opens a sound: the first row. Not over rows not saved (it says so, and gives false).
     pub fn open(&mut self, path: &Path) -> bool {
         if self.changed {
             self.said = Some("the sound editor has changes not saved: Save them, or Close it, first".into());
@@ -124,7 +124,7 @@ impl Editor {
     }
 
     /// A sound just recorded: a new row (the first, when there are none), not saved until Save.
-    pub fn take_recording(&mut self, sound: Sound) {
+    pub fn add_recording(&mut self, sound: Sound) {
         let seconds = sound.0.len() as f64 / sound.2.max(1) as f64;
         self.add("recording", sound, 0);
         self.said = Some(format!("recorded {seconds:.2} s: a row here; Save keeps it"));
@@ -138,8 +138,8 @@ impl Editor {
                 let first = self.rows.is_empty();
                 self.add(&name, sound, at);
                 if first && path.starts_with(song) {
-                    // (a take of the song dropped on an empty editor is that take, opened; a sound
-                    // from elsewhere is a new take, saved under its own name)
+                    // (a sound of the song dropped on an empty editor is that sound, opened; one from
+                    // elsewhere is a new sound, saved under its own name)
                     self.file = Some(path.to_path_buf());
                     self.new_name = None;
                     self.changed = false;
@@ -150,7 +150,7 @@ impl Editor {
         }
     }
 
-    /// A take deleted: if it is the one opened here, its rows stay, as a sound not saved.
+    /// A sound deleted: if it is the one opened here, its rows stay, as a sound not saved.
     pub fn forget(&mut self, path: &Path) {
         if self.file.as_deref() == Some(path) {
             self.new_name = path.file_stem().map(|s| s.to_string_lossy().to_string());
@@ -159,12 +159,12 @@ impl Editor {
         }
     }
 
-    /// Emptied, for a new take: not over rows not saved (it says so).
+    /// Emptied, for a new sound: not over rows not saved (it says so).
     pub fn empty(&mut self) {
         if self.changed {
             self.said = Some("the sound editor has changes not saved: Save them, or Close it, first".into());
         } else {
-            *self = Editor { said: Some("a new take: record, or drop a sound here".into()), versions: self.versions, ..Editor::default() };
+            *self = Editor { said: Some("a new sound: record, or drop one here".into()), versions: self.versions, ..Editor::default() };
         }
     }
 
@@ -296,13 +296,13 @@ impl Editor {
         tools::mix(&parts)
     }
 
-    /// Saving: the rows added, as a new take or over the one opened.
+    /// Saving: the rows added, as a new sound or over the one opened.
     fn save_menu(&mut self, ui: &mut egui::Ui, song: &Path) {
-        if ui.add(theme::item("As a new take")).on_hover_text("the rows not muted, added").clicked() {
+        if ui.add(theme::item("As a new sound")).on_hover_text("the rows not muted, added").clicked() {
             self.save(song, false);
             ui.close();
         }
-        // (only a take of the song can be saved over)
+        // (only a sound of the song can be saved over)
         let Some(ours) =
             self.file.as_ref().filter(|f| f.starts_with(song)).map(|f| f.strip_prefix(song).unwrap_or(f).display().to_string())
         else {
@@ -328,16 +328,16 @@ impl Editor {
         let to = match (&self.file, over, &self.new_name) {
             (Some(file), true, _) => file.clone(),
             (None, true, _) => return,
-            // (one recorded, or a take deleted while here: under its own name)
-            (None, false, Some(name)) => crate::sounds::free_take(song, name),
+            // (one recorded, or a sound deleted while here: under its own name)
+            (None, false, Some(name)) => crate::sounds::free_sound(song, name),
             (file, false, _) => {
                 let stem = file.as_ref().and_then(|f| f.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
                 let stem = stem.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-').trim_end_matches("-edit").to_string();
-                crate::sounds::free_take(song, &format!("{}-edit", if stem.is_empty() { "sound" } else { &stem }))
+                crate::sounds::free_sound(song, &format!("{}-edit", if stem.is_empty() { "sound" } else { &stem }))
             }
         };
         let (l, r) = self.mixed(false);
-        let done = std::fs::create_dir_all(song.join("takes"))
+        let done = std::fs::create_dir_all(song.join("sounds"))
             .map_err(|e| e.to_string())
             .and_then(|_| crate::sounds::write(&to, l.clone(), r.clone(), self.rate));
         let rel = to.strip_prefix(song).unwrap_or(&to).to_string_lossy().replace('\\', "/");
