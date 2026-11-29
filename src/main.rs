@@ -36,6 +36,8 @@ const USAGE: &str = "opendaw: a minimal, AI-friendly DAW
 
 render and measure also take:
   --pattern NAME   a pattern instead of the song
+  --tempo BPM      the tempo until the first tempo command (120 if not said): a pattern played
+                   alone at the song's tempo
   --node NAME      only that node's sound
   --note PITCH     with --node: that node alone, playing one note (--len BEATS, --vel V)
   -o FILE          where the WAV goes (render)
@@ -65,6 +67,8 @@ struct Options {
     folder: PathBuf,
     output: Option<PathBuf>,
     pattern: Option<String>,
+    /// The tempo before the first tempo command.
+    tempo: Option<f64>,
     node: Option<String>,
     note: Option<f64>,
     len: f64,
@@ -90,6 +94,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         folder: PathBuf::new(),
         output: None,
         pattern: None,
+        tempo: None,
         node: None,
         note: None,
         len: 1.0,
@@ -120,6 +125,13 @@ fn options(args: &[String]) -> Result<Options, String> {
         match a {
             "-o" | "--output" => o.output = Some(PathBuf::from(value()?)),
             "--pattern" => o.pattern = Some(value()?),
+            "--tempo" => {
+                let v = number(value()?, "--tempo")?;
+                if !(1.0..=1000.0).contains(&v) {
+                    return Err("--tempo is from 1 to 1000 beats per minute".into());
+                }
+                o.tempo = Some(v);
+            }
             "--node" => o.node = Some(value()?),
             "--note" => {
                 let v = value()?;
@@ -194,8 +206,7 @@ fn load(folder: &Path) -> Result<project::Project, ExitCode> {
 fn request(o: &Options) -> Request {
     let start = match (o.note, &o.node, &o.pattern) {
         (Some(pitch), Some(node), _) => Start::Note { node: node.clone(), pitch, vel: o.vel, len: o.len },
-        (_, _, Some(p)) => Start::Pattern(p.clone()),
-        _ => Start::default(),
+        (_, _, p) => Start::Pattern { name: p.clone().unwrap_or_else(|| opendaw::project::SONG.to_string()), tempo: o.tempo },
     };
     let tap = if o.note.is_none() { o.node.clone() } else { None };
     Request { start, tap, rate: o.rate, interpret: o.interpret, ..Request::default() }

@@ -516,6 +516,35 @@ fn a_pattern_can_be_played_transposed() {
 }
 
 #[test]
+fn a_pattern_can_be_played_softer_and_alone_at_a_tempo() {
+    // The voice gives its velocity. `riff` at 0.8, played at vel 0.5 (0.4), and inside `up`
+    // played at 0.5 again (0.2).
+    let p = project(
+        "pattern-vel",
+        &[
+            ("graph", "keys -> out\n"),
+            ("nodes/keys.node", "in notes\nout audio\nvoice {\n out = gate * vel\n}\n"),
+            ("score/riff.pat", "length 1\n0 keys note A4 len 1 vel 0.8\n"),
+            ("score/up.pat", "length 1\n0 riff play vel 0.5\n"),
+            ("score/song.pat", "length 3\n0 riff play\n1 riff play vel 0.5\n2 up play vel 0.5\n"),
+        ],
+    );
+    let a = song(&p);
+    let at = |beat: f64| a.left[(beat * 24000.0) as usize + 100] as f64;
+    assert!(
+        (at(0.0) - 0.8).abs() < 1e-6 && (at(1.0) - 0.4).abs() < 1e-6 && (at(2.0) - 0.2).abs() < 1e-6,
+        "{} {} {}",
+        at(0.0),
+        at(1.0),
+        at(2.0)
+    );
+    // `up` alone, at 60 BPM: its one beat lasts a second.
+    let alone = render(&p, &Request { start: Start::Pattern { name: "up".into(), tempo: Some(60.0) }, ..Request::default() }).unwrap();
+    assert_eq!(alone.end_frame, 48000);
+    assert!((alone.left[40000] as f64 - 0.4).abs() < 1e-6);
+}
+
+#[test]
 fn the_bassline_is_heard_note_for_note() {
     let p = project("hear-bass", &starter::FILES);
     let r = render(&p, &Request { tap: Some("bass".into()), ..Request::default() }).unwrap();

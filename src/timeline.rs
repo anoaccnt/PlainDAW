@@ -125,13 +125,22 @@ pub struct Timeline {
 /// What is played: a pattern (the song is the pattern named `song`), or one note of a node.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Start {
-    Pattern(String),
-    Note { node: String, pitch: f64, vel: f64, len: f64 },
+    /// A pattern, at `tempo` until its first tempo command (120 if not said).
+    Pattern {
+        name: String,
+        tempo: Option<f64>,
+    },
+    Note {
+        node: String,
+        pitch: f64,
+        vel: f64,
+        len: f64,
+    },
 }
 
 impl Default for Start {
     fn default() -> Self {
-        Start::Pattern(SONG.to_string())
+        Start::Pattern { name: SONG.to_string(), tempo: None }
     }
 }
 
@@ -155,6 +164,7 @@ fn expand(
     instances: &mut u64,
     depth: usize,
     transpose: f64,
+    loud: f64,
 ) -> Result<(), Diag> {
     if depth > 64 {
         return Err(Diag::new(format!("patterns are nested more than 64 deep, at `{name}`")));
@@ -171,7 +181,7 @@ fn expand(
             out.push(Abs { beat, seq, target: ev.target.clone(), verb, instance, label: ev.label.as_ref().map(|l| l.0.clone()) });
         };
         match &ev.verb {
-            Verb::Play { len, times, transpose: by, .. } if project.patterns.contains_key(&ev.target) => {
+            Verb::Play { len, times, transpose: by, vel, .. } if project.patterns.contains_key(&ev.target) => {
                 let one = match len {
                     Some(l) => *l,
                     None => project.pattern_length(&ev.target, &mut Vec::new())?,
@@ -185,7 +195,8 @@ fn expand(
                     if let Some(c) = cut {
                         inner = Some(inner.map_or(c - start, |i| i.min(c - start)));
                     }
-                    expand(project, &ev.target, offset + start, inner, out, instances, depth + 1, transpose + by)?;
+                    let loud = loud * vel.unwrap_or(1.0);
+                    expand(project, &ev.target, offset + start, inner, out, instances, depth + 1, transpose + by, loud)?;
                 }
             }
             Verb::Play { from, len, vel, times, transpose: by } => {
@@ -199,12 +210,14 @@ fn expand(
                         (None, Some(c)) => Some(c - start),
                         (l, None) => *l,
                     };
-                    push(offset + start, Verb::Play { from: *from, len, vel: *vel, times: 1, transpose: transpose + by });
+                    // (a velocity said, or the one it plays at when not, scaled by the patterns' around it)
+                    let vel = if loud == 1.0 { *vel } else { Some(vel.unwrap_or(PLAY_VEL) * loud) };
+                    push(offset + start, Verb::Play { from: *from, len, vel, times: 1, transpose: transpose + by });
                 }
             }
             Verb::Note { pitch, vel, len } => {
                 let len = cut.map_or(*len, |c| len.min(c - ev.time));
-                push(offset + ev.time, Verb::Note { pitch: *pitch + transpose, vel: *vel, len });
+                push(offset + ev.time, Verb::Note { pitch: *pitch + transpose, vel: *vel * loud, len });
             }
             other => push(offset + ev.time, other.clone()),
         }
@@ -215,7 +228,7 @@ fn expand(
 pub fn build(project: &Project, start: &Start, rate: f64) -> Result<Timeline, Diag> {
     let mut abs = Vec::new();
     let end_beat = match start {
-        Start::Pattern(name) => {
+        Start::Pattern { name, .. } => {
             if !project.patterns.contains_key(name) {
                 let what = if name == SONG {
                     "there is no song: the song is the pattern score/song.pat".to_string()
@@ -224,7 +237,7 @@ pub fn build(project: &Project, start: &Start, rate: f64) -> Result<Timeline, Di
                 };
                 return Err(Diag::new(what));
             }
-            expand(project, name, 0.0, None, &mut abs, &mut 0, 0, 0.0)?;
+            expand(project, name, 0.0, None, &mut abs, &mut 0, 0, 0.0, 1.0)?;
             project.pattern_length(name, &mut Vec::new())?
         }
         Start::Note { node, pitch, vel, len } => {
@@ -245,8 +258,14 @@ pub fn build(project: &Project, start: &Start, rate: f64) -> Result<Timeline, Di
         }
     };
     abs.sort_by(|a, b| a.beat.total_cmp(&b.beat).then(a.seq.cmp(&b.seq)));
-    let changes: Vec<(f64, f64)> =
-        abs.iter().filter_map(|a| if let Verb::Tempo { bpm } = a.verb { Some((a.beat, bpm)) } else { None }).collect();
+    let first = match start {
+        Start::Pattern { tempo: Some(bpm), .. } => Some((0.0, *bpm)),
+        _ => None,
+    };
+    let changes: Vec<(f64, f64)> = first
+        .into_iter()
+        .chain(abs.iter().filter_map(|a| if let Verb::Tempo { bpm } = a.verb { Some((a.beat, bpm)) } else { None }))
+        .collect();
     let tempo = TempoMap::new(&changes);
     let frame = |beat: f64| (tempo.seconds(beat) * rate).round() as u64;
     let mut actions: BTreeMap<String, Vec<(u64, u64, Action)>> = BTreeMap::new();

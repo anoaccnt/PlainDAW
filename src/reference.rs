@@ -380,10 +380,10 @@ pattern `song`, played from beat 0.
   moment, and again at every tempo change, until a command gives it seconds again. So
   `0 echo set time 0.75 beat` keeps the echo a dotted eighth whatever the tempo does. It is held
   inside the knob's range (the render says when it was not).
-- `TIME PATTERN play [len BEATS] [times N] [transpose SEMITONES]`: plays another pattern there;
-  `times` repeats it, each repeat its length (or `len`) after the last; `transpose` moves every
-  note it plays, at any depth, that many semitones (transposes add up; `play` on a node starts its
-  voice that many from 60). `len` cuts it: commands from that beat on are
+- `TIME PATTERN play [len BEATS] [times N] [transpose SEMITONES] [vel V]`: plays another pattern
+  there; `times` repeats it, each repeat its length (or `len`) after the last; `transpose` moves
+  every note it plays, at any depth, that many semitones (transposes add up; `play` on a node
+  starts its voice that many from 60); `vel` scales every note's velocity (scales multiply). `len` cuts it: commands from that beat on are
   left out and notes are shortened to it.
 - `TIME clock tempo BPM`: the tempo from that beat on (120 until the first). Tempo commands count
   wherever they are, in any pattern.
@@ -427,10 +427,11 @@ Examples:
 
 - `opendaw new FOLDER`: a starter project (the examples above).
 - `opendaw check FOLDER`: reads every file and says what is wrong, every file's first mistake.
-- `opendaw render FOLDER [-o FILE.wav] [--pattern NAME] [--node NAME] [--note PITCH [--len BEATS] [--vel V]] [--bits 16|24|32] [--rate HZ]`:
+- `opendaw render FOLDER [-o FILE.wav] [--pattern NAME] [--tempo BPM] [--node NAME] [--note PITCH [--len BEATS] [--vel V]] [--bits 16|24|32] [--rate HZ]`:
   writes a WAV file (FOLDER/render.wav if not said; 32-bit float if not said). `--pattern` plays
-  one pattern instead of the song; `--node` gives only that node's sound (in the song, or with
-  `--note`, alone, playing one note).
+  one pattern instead of the song, with its own commands only (the song's tempo and settings are
+  in the song's commands: `--tempo` gives the tempo until a tempo command, 120 if not said);
+  `--node` gives only that node's sound (in the song, or with `--note`, alone, playing one note).
 - Instruments run compiled to native code. `--interpret` (for render, measure, compare, play)
   runs them interpreted instead: the same sound to the bit, slower (a check, and the reference).
 - `opendaw measure FOLDER [the same choices] [--json]`: renders and gives numbers: length, peak,
@@ -450,7 +451,7 @@ Examples:
   (`NAME-normalized.wav` and so on) unless `-o` says where; quantize rewrites the pattern's times
   in place and leaves the rest of each line as it was. `cut` takes `--from` and `--to` in seconds;
   `normalize` takes `--peak DB` (-1 if not said).
-- `opendaw play FOLDER [--pattern NAME] [--node NAME] [--from BEAT] [--to BEAT] [--loop] [--watch] [--device NAME] [--null]`:
+- `opendaw play FOLDER [--pattern NAME] [--tempo BPM] [--node NAME] [--from BEAT] [--to BEAT] [--loop] [--watch] [--device NAME] [--null]`:
   plays through the sound card. `--watch` plays the new version whenever a file changes, from the
   beat it was at; while the files have a mistake, it says so and the last good version goes on.
   `--null` plays nowhere (for a machine without a sound card). `opendaw devices` lists the outputs.

@@ -155,7 +155,10 @@ a file with a mistake is reported while the last good version goes on playing.
   value in beats and the code hears it in seconds, at the tempo of the moment and again at every
   tempo change, until a command gives it seconds again; held inside its range, with a warning.
   Instruments still see only seconds.
-- **`play … transpose N`** moves every note a pattern plays, at any depth (transposes add up). The
+- **`play … transpose N` and `play … vel V`** move every note a pattern plays, at any depth, and
+  scale its velocity (transposes add up, scales multiply). `--tempo BPM` (render, measure,
+  compare, play) is the tempo until the first tempo command: a pattern played alone, at the
+  song's tempo. The
   score stays a flat list of commands: loops, variables and generators belong to an AI's own
   scripts, so that every line can be edited in the views later.
 - **`check` points out a node that patterns play but no path brings to `out`**: not a mistake (a

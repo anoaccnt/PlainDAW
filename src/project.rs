@@ -460,8 +460,8 @@ impl Project {
         }
         if self.patterns.contains_key(t) {
             return match ev.verb {
-                Verb::Play { from: None, vel: None, .. } => Ok(()),
-                Verb::Play { .. } => Err(err(format!("`{t}` is a pattern: it takes `len`, `times` and `transpose`, not `from` or `vel`"))),
+                Verb::Play { from: None, .. } => Ok(()),
+                Verb::Play { .. } => Err(err(format!("`{t}` is a pattern: it takes `len`, `times`, `transpose` and `vel`, not `from`"))),
                 _ => Err(err(format!("`{t}` is a pattern: it can only be played (`{} {t} play`)", ev.time))),
             };
         }
