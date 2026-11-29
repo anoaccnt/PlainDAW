@@ -172,9 +172,10 @@ a file with a mistake is reported while the last good version goes on playing.
   commands, the song along the bottom) and Files. `open --page files` opens on Files. At the side
   of the Song page, the song's sounds: click to hear one; right-click one to hear, edit (in the
   sound editor) or delete it, or Delete with the pointer over them (deleting asks first, says
-  which nodes play it, and is for good).
-- **A take opens in the sound editor** (on the Files page): rows of sound, added together. The
-  take opened is the first row; a recording, or a sound dropped on it (from the computer's
+  which nodes play it, and is for good). More… there shows the sound editor.
+- **A take opens in the sound editor** (on the Files page): rows of sound, added together. New →
+  Take (on Files) empties it for a new take. The take opened is the first row, or the first
+  sound recorded or dropped in (one from elsewhere is a new take, saved under its own name); a recording, or a sound dropped on it (from the computer's
   browser or the song's files) is another, from where it is dropped (at the first row's rate,
   brought to it by straight lines). A row is moved by the bar along its top; dragging across it
   chooses a part of that row. The Edit menu (also a right-click on a row): Keep, Delete (what
@@ -183,7 +184,7 @@ a file with a mistake is reported while the last good version goes on playing.
   Each row can be muted (not heard, not saved), soloed (heard alone), or taken away. Hear plays
   the rows added; Undo; Save writes the rows not muted, added, as a new take (`NAME-edit.wav`)
   or over the one opened (a take of the song only, never a file elsewhere; a second click to be
-  sure), and then it is one row. The editor is a workshop: what it saves is one take, and mixing
+  sure; shown only for one), and then it is one row. The editor is a workshop: what it saves is one take, and mixing
   is the song's. Each row's drawing is worked out again only when it, the width or the length
   changes. At its side:
   - recording: an input, Record and Stop, a level meter, the song playing along when asked;
@@ -195,8 +196,8 @@ a file with a mistake is reported while the last good version goes on playing.
     double-click, the button, or dragging it onto the song's files copies it into `takes/`
     (a WAV as it is; AIFF, FLAC, MP3 and OGG decoded, with symphonia, and written as WAV);
     dragging it onto the editor makes it a row.
-- **The Files page is the song as code.** At its side every file of the song as a tree (New… for
-  a new one, any path inside the song; right-click to delete, asking first); a take opens in the
+- **The Files page is the song as code.** At its side every file of the song as a tree (New →
+  Take, or File… for any path inside the song, not a sound; right-click to delete, asking first); a take opens in the
   sound editor (above), any other text file in the code editor: line numbers, the languages' words,
   numbers, quoted text and comments in colour (Soft; Terminal stays one ink), the open file's
   mistakes above it and marked on their lines (`8!`). Ctrl+S saves (the tree marks a file not

@@ -146,9 +146,16 @@ impl FilesPage {
     pub fn show_tree(&mut self, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
         ui.horizontal(|ui| {
             ui.heading("Files");
-            if ui.small_button("New…").on_hover_text("a new file in the song (its path, as nodes/lead.node)").clicked() {
-                self.naming = Some(String::new());
-            }
+            ui.menu_button("New", |ui| {
+                if ui.add(theme::item("Take")).on_hover_text("in the sound editor: record, or drop sounds in").clicked() {
+                    asks.push(Ask::SoundEditor { empty: true });
+                    ui.close();
+                }
+                if ui.add(theme::item("File…")).on_hover_text("its path, as nodes/lead.node").clicked() {
+                    self.naming = Some(String::new());
+                    ui.close();
+                }
+            });
         });
         ui.separator();
         if let Some(typed) = &mut self.naming {
@@ -163,6 +170,8 @@ impl FilesPage {
                 let path = self.folder.join(&typed);
                 if typed.is_empty() || leaves {
                     self.said = Some(format!("`{typed}` is not a path inside the song"));
+                } else if crate::sounds::is_sound(&path) {
+                    self.said = Some("a take is made in the sound editor: New → Take".into());
                 } else if path.exists() {
                     self.said = Some(format!("{typed} is there already"));
                 } else {

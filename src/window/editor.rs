@@ -131,14 +131,15 @@ impl Editor {
     }
 
     /// A sound file dropped on the editor: a row from `at`.
-    fn add_file(&mut self, path: &Path, at: usize) {
+    fn add_file(&mut self, path: &Path, at: usize, song: &Path) {
         match crate::sounds::decode(path) {
             Ok(sound) => {
                 let name = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
                 let first = self.rows.is_empty();
                 self.add(&name, sound, at);
-                if first {
-                    // (a take of the song dropped on an empty editor is that take, opened)
+                if first && path.starts_with(song) {
+                    // (a take of the song dropped on an empty editor is that take, opened; a sound
+                    // from elsewhere is a new take, saved under its own name)
                     self.file = Some(path.to_path_buf());
                     self.new_name = None;
                     self.changed = false;
@@ -155,6 +156,15 @@ impl Editor {
             self.new_name = path.file_stem().map(|s| s.to_string_lossy().to_string());
             self.file = None;
             self.changed = true;
+        }
+    }
+
+    /// Emptied, for a new take: not over rows not saved (it says so).
+    pub fn empty(&mut self) {
+        if self.changed {
+            self.said = Some("the sound editor has changes not saved: Save them, or Close it, first".into());
+        } else {
+            *self = Editor { said: Some("a new take: record, or drop a sound here".into()), versions: self.versions, ..Editor::default() };
         }
     }
 
@@ -292,15 +302,15 @@ impl Editor {
             self.save(song, false);
             ui.close();
         }
-        let ours = self.file.as_ref().filter(|f| f.starts_with(song)).map(|f| f.strip_prefix(song).unwrap_or(f).display().to_string());
-        let armed = waiting(self.armed);
-        let label = match (&ours, armed) {
-            (Some(f), false) => format!("Over {f}"),
-            (Some(f), true) => format!("Sure? Over {f}"),
-            (None, _) => "Over the one opened".into(),
+        // (only a take of the song can be saved over)
+        let Some(ours) =
+            self.file.as_ref().filter(|f| f.starts_with(song)).map(|f| f.strip_prefix(song).unwrap_or(f).display().to_string())
+        else {
+            return;
         };
-        let hover = if ours.is_some() { "the nodes that play it hear the new one" } else { "only a take of the song can be saved over" };
-        if ui.add_enabled(ours.is_some() && self.changed, theme::item(label)).on_hover_text(hover).clicked() {
+        let armed = waiting(self.armed);
+        let label = if armed { format!("Sure? Over {ours}") } else { format!("Over {ours}") };
+        if ui.add_enabled(self.changed, theme::item(label)).on_hover_text("the nodes that play it hear the new one").clicked() {
             if armed {
                 self.armed = None;
                 self.save(song, true);
@@ -509,7 +519,7 @@ impl Editor {
             ui.painter().rect_stroke(area.shrink(2.0), t.round, egui::Stroke::new(2.0, t.pick), egui::StrokeKind::Inside);
         }
         if let Some(d) = zone.dnd_release_payload::<Dragged>() {
-            self.add_file(&d.0, drop_at);
+            self.add_file(&d.0, drop_at, song);
         }
     }
 

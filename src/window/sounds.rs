@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{theme, Ask, Cx, Dragged, Page, View};
+use super::{theme, Ask, Cx, Dragged, View};
 
 #[derive(Default)]
 pub struct Sounds {
@@ -57,7 +57,7 @@ impl View for Sounds {
         ui.horizontal(|ui| {
             ui.heading("Sounds");
             if ui.small_button("More…").on_hover_text("find, record and edit sounds: a take on the Files page").clicked() {
-                cx.asks.push(Ask::Page(Page::Files));
+                cx.asks.push(Ask::SoundEditor { empty: false });
             }
         });
         ui.separator();

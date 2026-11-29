@@ -669,6 +669,13 @@ impl eframe::App for App {
                         self.preview = Some(SoundPlayer::start(l, r, rate, out));
                     }
                 }
+                Ask::SoundEditor { empty } => {
+                    self.page = Page::Files;
+                    self.files.sound = true;
+                    if empty {
+                        self.editor.empty();
+                    }
+                }
                 Ask::Page(p) => self.page = p,
             }
         }

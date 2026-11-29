@@ -41,6 +41,11 @@ pub enum Ask {
     DeleteSound(PathBuf),
     /// Hear a sound (one being edited).
     Hear(std::sync::Arc<crate::sounds::Sound>),
+    /// Show the sound editor (on the Files page); emptied first for a new take, unless it has
+    /// changes not saved.
+    SoundEditor {
+        empty: bool,
+    },
     /// Show another page.
     Page(Page),
 }
