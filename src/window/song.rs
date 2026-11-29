@@ -68,7 +68,7 @@ impl View for Song {
             rows[b.row] = b.pattern.clone();
         }
         let length = project.patterns.get(SONG).map(|_| project.pattern_length(SONG, &mut Vec::new()).unwrap_or(0.0)).unwrap_or(0.0);
-        let area = self.zoom.area(ui, NAMES, egui::ScrollArea::both().id_salt("song").auto_shrink([false, true]));
+        let area = self.zoom.area(ui, NAMES, egui::ScrollArea::both().id_salt("song").auto_shrink([false, false]));
         let beat_width = self.zoom.beat_width;
         let width = NAMES + length.max(1.0) as f32 * beat_width + 40.0;
         let height = RULER + rows.len().max(1) as f32 * ROW + 6.0;

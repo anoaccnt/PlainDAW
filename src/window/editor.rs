@@ -299,7 +299,10 @@ impl Editor {
                 .on_hover_text("drag across the sound to choose a part; a click lets it go");
             });
             // The sound: the left side above, the right below; the part chosen inverted.
-            let height = (ui.available_height() - 4.0).max(60.0);
+            // (all the room there is, to the pixel: egui sizes a bottom panel by what is drawn in it,
+            // so a sound drawn a little shorter than its room would make the panel shrink, a little
+            // each time it is drawn)
+            let height = ui.available_height().max(60.0);
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click_and_drag());
             let at = |x: f32| (((x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64 * n as f64) as usize;
             if resp.drag_started() {
