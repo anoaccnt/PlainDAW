@@ -16,7 +16,6 @@ use crate::score::Verb;
 
 const NAMES: f32 = 84.0;
 const RULER: f32 = 16.0;
-const ROW: f32 = 20.0;
 
 pub struct Song {
     mode: Mode,
@@ -31,7 +30,7 @@ impl Song {
     pub fn new() -> Self {
         Song {
             mode: Mode::View,
-            zoom: TimeZoom::new(14.0, (2.0, 120.0)),
+            zoom: TimeZoom::new(14.0, (2.0, 120.0), 20.0, (12.0, 64.0)),
             text: FileText::default(),
             drag: None,
             menu: None,
@@ -83,10 +82,11 @@ impl View for Song {
             rows[b.row] = b.pattern.clone();
         }
         let length = project.patterns.get(SONG).map(|_| project.pattern_length(SONG, &mut Vec::new()).unwrap_or(0.0)).unwrap_or(0.0);
-        let area = self.zoom.area(ui, NAMES, egui::ScrollArea::both().id_salt("song").auto_shrink([false, false]));
+        let area = self.zoom.area(ui, NAMES, RULER, egui::ScrollArea::both().id_salt("song").auto_shrink([false, false]));
+        let row = self.zoom.row;
         let beat_width = self.zoom.beat_width;
         let width = NAMES + length.max(1.0) as f32 * beat_width + 40.0;
-        let height = RULER + rows.len().max(1) as f32 * ROW + 6.0;
+        let height = RULER + rows.len().max(1) as f32 * row + 6.0;
         let shown = area.show(ui, |ui| {
             let (response, painter) =
                 ui.allocate_painter(vec2(width.max(ui.available_width()), height.max(ui.available_height())), Sense::click_and_drag());
@@ -121,14 +121,14 @@ impl View for Song {
             // shown above, inverted. The names are drawn last, in a column that stays at the left
             // when the song is scrolled along.
             let left = o.x.max(ui.clip_rect().left());
-            let row_rect = |row: usize| Rect::from_min_size(pos2(left, o.y + RULER + row as f32 * ROW + 2.0), vec2(NAMES - 6.0, ROW - 4.0));
+            let row_rect = |k: usize| Rect::from_min_size(pos2(left, o.y + RULER + k as f32 * row + 2.0), vec2(NAMES - 6.0, row - 4.0));
             let mut clicked = None;
             // (edits snap to bars, or to beats when a beat is drawn wide enough to aim at one)
             let step = if beat_width >= 24.0 { 1.0 } else { 4.0 };
             let mut hits: Vec<(Rect, Hit)> = Vec::new();
             for b in cx.blocks {
-                let y = o.y + RULER + b.row as f32 * ROW;
-                let r = Rect::from_min_max(pos2(x(b.beat) + 1.0, y + 3.0), pos2(x(b.beat + b.beats) - 1.0, y + ROW - 3.0));
+                let y = o.y + RULER + b.row as f32 * row;
+                let r = Rect::from_min_max(pos2(x(b.beat) + 1.0, y + 3.0), pos2(x(b.beat + b.beats) - 1.0, y + row - 3.0));
                 let hit = |end: bool| Hit::Play {
                     line: b.line,
                     beat: b.start,
@@ -180,14 +180,14 @@ impl View for Song {
             if let (Some((Hit::Play { line, one, target, .. }, from)), Some(q)) = (&self.drag, response.interact_pointer_pos()) {
                 let hit = self.drag.as_ref().map(|d| d.0.clone()).unwrap();
                 let dx = ((q.x - from.x) / beat_width) as f64;
-                if let Some(change) = dragged(project, SONG, &hit, dx, 0.0, step) {
+                if let Some(change) = dragged(project, SONG, &hit, dx, 0.0, step, true) {
                     let after = change.files[0].to.as_deref().unwrap_or("");
                     if let Ok(new) = crate::score::parse_pattern(SONG, &file, after) {
                         if let Some((ev, Verb::Play { times, .. })) = new.events.iter().find(|e| e.line == *line).map(|e| (e, &e.verb)) {
-                            let row = rows.iter().position(|r| r == target).unwrap_or(0) as f32;
-                            let y = o.y + RULER + row * ROW;
+                            let k = rows.iter().position(|r| r == target).unwrap_or(0) as f32;
+                            let y = o.y + RULER + k * row;
                             let end = ev.time + one.unwrap_or(0.0) * *times as f64;
-                            let g = Rect::from_min_max(pos2(x(ev.time), y + 2.0), pos2(x(end), y + ROW - 2.0));
+                            let g = Rect::from_min_max(pos2(x(ev.time), y + 2.0), pos2(x(end), y + row - 2.0));
                             painter.rect_stroke(g, t.round.min(4.0), Stroke::new(2.0, t.fg), StrokeKind::Inside);
                         }
                     }
@@ -195,7 +195,7 @@ impl View for Song {
             }
             if response.drag_stopped() {
                 if let (Some((hit, from)), Some(q)) = (self.drag.take(), response.interact_pointer_pos()) {
-                    if let Some(change) = dragged(project, SONG, &hit, ((q.x - from.x) / beat_width) as f64, 0.0, step) {
+                    if let Some(change) = dragged(project, SONG, &hit, ((q.x - from.x) / beat_width) as f64, 0.0, step, true) {
                         cx.asks.push(Ask::Write(change));
                     }
                 }

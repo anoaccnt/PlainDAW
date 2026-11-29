@@ -1,5 +1,6 @@
 //! The instruments: the graph as the `graph` file wires it, sound going left to right into `out`
-//! (or the file itself, as code); a node's right-click menu duplicates it. Below it, the picked
+//! (or the file itself, as code); a node's right-click menu duplicates it. Ctrl+wheel (or a pinch)
+//! zooms it, the point under the pointer staying where it is. Below it, the picked
 //! node: its knobs (dragged up or down, they are heard as they turn, and their starting value is
 //! written into the node's file when the drag ends), or its file as code.
 
@@ -26,6 +27,9 @@ pub struct Graph {
     turning: Option<(String, String, f64, f64)>,
     /// The node a right-click menu is for.
     menu: Option<String>,
+    /// How large the graph is drawn, and where its scroll area was and was on screen last frame.
+    scale: f32,
+    last: Option<(egui::Vec2, Rect)>,
 }
 
 /// A knob's value along its range, 0 to 1: by ratios when the range spans a hundredfold or
@@ -55,7 +59,16 @@ fn at_along(k: &crate::lang::parser::KnobDecl, f: f64) -> f64 {
 
 impl Graph {
     pub fn new() -> Self {
-        Graph { mode: Mode::View, graph: FileText::default(), node: FileText::default(), node_mode: Mode::View, turning: None, menu: None }
+        Graph {
+            mode: Mode::View,
+            graph: FileText::default(),
+            node: FileText::default(),
+            node_mode: Mode::View,
+            turning: None,
+            menu: None,
+            scale: 1.0,
+            last: None,
+        }
     }
 
     /// The picked node's knobs: a row each, its name, the knob (its starting value; while the song
@@ -132,19 +145,28 @@ impl Graph {
     }
 
     /// The graph, drawn: a box for each node, wires between them; click a node to pick it.
-    #[allow(clippy::too_many_arguments)]
-    fn drawn(
-        ui: &mut egui::Ui,
-        cx: &mut Cx,
-        project: &crate::project::Project,
-        placed: &[Placed],
-        size: egui::Vec2,
-        height: f32,
-        menu: &mut Option<String>,
-    ) {
-        egui::ScrollArea::both().id_salt("graph").max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+    fn drawn(&mut self, ui: &mut egui::Ui, cx: &mut Cx, project: &crate::project::Project, placed: &[Placed], height: f32) {
+        // Ctrl+wheel or a pinch over it: larger or smaller, the point under the pointer kept there.
+        let mut area = egui::ScrollArea::both().id_salt("graph").max_height(height).auto_shrink([false, true]);
+        let (zoom, pointer) = ui.input(|i| (i.zoom_delta(), i.pointer.hover_pos()));
+        if let (Some(q), Some((offset, inside))) = (pointer, self.last) {
+            if zoom != 1.0 && inside.contains(q) {
+                let old = self.scale;
+                self.scale = (old * zoom).clamp(0.4, 2.5);
+                let rel = q - inside.min;
+                area = area.scroll_offset(((offset + rel) * (self.scale / old) - rel).max(egui::Vec2::ZERO));
+            }
+        }
+        let s = self.scale;
+        let columns = placed.iter().map(|p| p.column + 1).max().unwrap_or(1);
+        let rows = placed.iter().map(|p| p.row + 1).max().unwrap_or(1);
+        let size = vec2(columns as f32 * (BOX.x + GAP_X) * s + 16.0, rows as f32 * (BOX.y + GAP_Y) * s + 28.0);
+        let menu = &mut self.menu;
+        let shown = area.show(ui, |ui| {
             let (response, painter) = ui.allocate_painter(size.max(vec2(ui.available_width(), 120.0)), Sense::click());
             let origin = response.rect.min + vec2(8.0, 20.0);
+            let rect_of = |p: &Placed, origin: egui::Pos2| rect_of(p, origin, s);
+            let (body, small) = (theme::mono(theme::BODY * s), theme::mono(theme::SMALL * s));
             let at = |name: &str| placed.iter().find(|p| p.name == name).map(|p| rect_of(p, origin));
             let t = theme::palette(ui);
             // Wires: thin; those of the picked node, thicker. Into a side input: dotted, the input's
@@ -166,7 +188,7 @@ impl Graph {
                     }
                     Some(port) => {
                         theme::dotted(&painter, &curve.flatten(Some(0.5)), if lit { t.fg } else { t.faint });
-                        painter.text(to + vec2(-4.0, -3.0), Align2::RIGHT_BOTTOM, port, theme::mono(theme::SMALL), t.fg);
+                        painter.text(to + vec2(-4.0, -3.0), Align2::RIGHT_BOTTOM, port, small.clone(), t.fg);
                     }
                 }
             }
@@ -197,14 +219,14 @@ impl Graph {
                 }
                 if p.name == OUT {
                     painter.rect_stroke(
-                        r.shrink(3.0),
+                        r.shrink(3.0 * s),
                         (t.round - 2.0).max(0.0),
                         Stroke::new(1.0, if picked { ink } else { t.content }),
                         StrokeKind::Inside,
                     );
                 }
-                painter.text(r.left_top() + vec2(8.0, 7.0), Align2::LEFT_TOP, name, theme::mono(theme::BODY), ink);
-                painter.text(r.left_bottom() + vec2(8.0, -6.0), Align2::LEFT_BOTTOM, kind, theme::mono(theme::SMALL), ink);
+                painter.text(r.left_top() + vec2(8.0, 7.0) * s, Align2::LEFT_TOP, name, body.clone(), ink);
+                painter.text(r.left_bottom() + vec2(8.0, -6.0) * s, Align2::LEFT_BOTTOM, kind, small.clone(), ink);
                 if response.clicked() && response.interact_pointer_pos().is_some_and(|q| r.contains(q)) && p.name != OUT {
                     clicked = Some(p.name.clone());
                 }
@@ -215,7 +237,7 @@ impl Graph {
             // (over the first of those not in the graph, in the gap above it)
             if let Some(first) = placed.iter().find(|p| !p.wired) {
                 let at = rect_of(first, origin).left_top() - vec2(0.0, 3.0);
-                painter.text(at, Align2::LEFT_BOTTOM, "dotted: not in the graph", theme::mono(theme::SMALL), t.faint);
+                painter.text(at, Align2::LEFT_BOTTOM, "dotted: not in the graph", small.clone(), t.faint);
             }
             if response.secondary_clicked()
                 && !placed.iter().any(|p| p.name != OUT && response.interact_pointer_pos().is_some_and(|q| rect_of(p, origin).contains(q)))
@@ -244,11 +266,13 @@ impl Graph {
                 *cx.node = Some(name);
             }
         });
+        self.last = Some((shown.state.clamped_offset(), shown.inner_rect));
     }
 }
 
-fn rect_of(p: &Placed, origin: egui::Pos2) -> Rect {
-    Rect::from_min_size(origin + vec2(p.column as f32 * (BOX.x + GAP_X), p.row as f32 * (BOX.y + GAP_Y)), BOX)
+/// Where a node's box is drawn, `s` times as large as it is at first.
+fn rect_of(p: &Placed, origin: egui::Pos2, s: f32) -> Rect {
+    Rect::from_min_size(origin + vec2(p.column as f32 * (BOX.x + GAP_X), p.row as f32 * (BOX.y + GAP_Y)) * s, BOX * s)
 }
 
 impl View for Graph {
@@ -260,14 +284,11 @@ impl View for Graph {
         };
         header(ui, "Instruments", "graph", &mut self.mode);
         let placed = graph(project);
-        let columns = placed.iter().map(|p| p.column + 1).max().unwrap_or(1);
-        let rows = placed.iter().map(|p| p.row + 1).max().unwrap_or(1);
-        let size = vec2(columns as f32 * (BOX.x + GAP_X) + 16.0, rows as f32 * (BOX.y + GAP_Y) + 28.0);
         let height = (ui.available_height() * 0.5).max(160.0);
         if self.mode == Mode::Code {
             show_code(ui, "graph code", self.graph.read(ui, project.root.join("graph")), height, "graph");
         } else {
-            Self::drawn(ui, cx, project, &placed, size, height, &mut self.menu);
+            self.drawn(ui, cx, project, &placed, height);
         }
         ui.separator();
         let Some(name) = cx.node.clone() else {

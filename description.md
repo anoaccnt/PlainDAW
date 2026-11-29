@@ -59,14 +59,18 @@ The window, as the vision draws it:
   is there for it even in an empty pattern), a grid step long; a note dragged moves in time and
   pitch, its right end lengthens it; a block of what it plays dragged moves its `play`, the end of
   its last time plays it more or fewer times. The grid is quarter beats, half beats or beats, by
-  the zoom. Delete (the pointer over one) or the right-click menu deletes a note or a block; the
+  the zoom, or one picked in the right-click menu's Grid (1 beat to 1/16, thirds and sixths too:
+  its ticks on the ruler), where Snap is turned off too (then to a hundredth of a beat). Delete (the pointer over one) or the right-click menu deletes a note or a block; the
   menu also copies its place (`score/bass.pat:12`), and a block's opens its pattern. A right-click
   on an empty spot plays a pattern there, or a new one (its name typed in the menu, Enter: four
   beats, empty). The roll's pitches only grow while a pattern is shown, so a note added or moved
   does not move the rows under the pointer.
 - **Zoom**, in the commands and the song alike: Ctrl+wheel or a trackpad's pinch, about a fifth a
-  wheel notch, the beat under the pointer staying where it is; the names at the left stay there
-  when the view is scrolled along.
+  wheel notch, the beat under the pointer staying where it is; Ctrl+Shift+wheel stretches the rows
+  instead (the roll's semitones, the song's patterns), the row under the pointer staying where it
+  is (by the modifiers the wheel turned with, through the frames egui smooths it over); the names
+  at the left stay there when the view is scrolled along. The graph zooms too (Ctrl+wheel or a
+  pinch: its boxes, gaps and words, the point under the pointer staying where it is).
 - **The song** along the bottom: `song.pat`, and only there. Drawn: a row for each pattern the
   song plays, a block for every time it plays it. Click a block or a name to see that pattern in
   the commands, the ruler to play from there. The other patterns (played inside another, or by

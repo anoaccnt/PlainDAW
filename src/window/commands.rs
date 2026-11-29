@@ -1,12 +1,15 @@
 //! The commands of one pattern (the one picked in the song along the bottom), as code or drawn.
 //! As code: its file. Drawn: what it plays (other patterns, sounds) at the top, its notes as a
-//! piano roll, and a lane for each knob it moves. Ctrl+wheel zooms; the wheel scrolls.
+//! piano roll, and a lane for each knob it moves. Ctrl+wheel zooms along time, Ctrl+Shift+wheel
+//! stretches the roll's rows; the wheel scrolls.
 //!
 //! A few edits, each written into the pattern's file at once: a click on an empty spot of the
 //! roll adds a note for the instrument picked (a grid step long); a note dragged moves (in time and
 //! pitch), its right end lengthens it; a block of what it plays dragged moves, the end of its last
 //! time plays it more or fewer times; Delete (the pointer over one) or the right-click menu deletes
-//! either. A right-click on an empty spot plays a pattern there, or a new one.
+//! either. A right-click on an empty spot plays a pattern there, or a new one. The edits snap to a
+//! grid (by the zoom, or one picked), or (snap off, in the right-click menu's Grid) to a hundredth
+//! of a beat.
 
 use egui::{pos2, vec2, Align2, Rect, Sense, Stroke};
 
@@ -17,7 +20,6 @@ use crate::project::{Project, SONG};
 use crate::score::note_name;
 
 const KEYS: f32 = 64.0; // the column of names at the left
-const ROW: f32 = 11.0; // a semitone
 const LANE: f32 = 54.0; // a knob's lane
 const PLAYS: f32 = 22.0; // a row of what the pattern plays
 
@@ -35,6 +37,29 @@ pub struct Commands {
     /// The pitches the roll shows, for the pattern shown: they only grow while it is shown, so a
     /// note added or moved does not move the rows under the pointer.
     range: Option<(String, f64, f64)>,
+    /// The grid the edits snap to (none: by the zoom), and whether they snap.
+    grid: Option<f64>,
+    snap: bool,
+}
+
+/// The grids a pattern's edits can snap to, in beats.
+const GRIDS: [(f64, &str); 7] = [
+    (1.0, "1 beat"),
+    (0.5, "1/2 beat"),
+    (1.0 / 3.0, "1/3 beat"),
+    (0.25, "1/4 beat"),
+    (1.0 / 6.0, "1/6 beat"),
+    (0.125, "1/8 beat"),
+    (0.0625, "1/16 beat"),
+];
+
+/// A grid, said.
+fn grid_name(step: f64) -> String {
+    GRIDS
+        .iter()
+        .find(|(g, _)| (g - step).abs() < 1e-9)
+        .map(|(_, n)| n.to_string())
+        .unwrap_or_else(|| format!("{} beat", crate::edit::number(step)))
 }
 
 /// What is under the pointer: a note (its end: to lengthen it), a block of what the pattern plays
@@ -58,8 +83,9 @@ pub(crate) fn grid(beat_width: f32) -> f64 {
 }
 
 /// A drag's end, as the change it makes (none: nothing changed). `dx` in beats, `dy` in
-/// semitones (up is more).
-pub(crate) fn dragged(p: &Project, pattern: &str, hit: &Hit, dx: f64, dy: f64, step: f64) -> Option<editing::Change> {
+/// semitones (up is more). Times snap to `step`, or (not `snapping`) to a hundredth of a beat.
+pub(crate) fn dragged(p: &Project, pattern: &str, hit: &Hit, dx: f64, dy: f64, step: f64, snapping: bool) -> Option<editing::Change> {
+    let step = if snapping { step } else { 0.01 };
     let snap = |v: f64| (v / step).round() * step;
     let moved = dx.abs() >= step / 2.0;
     match hit {
@@ -140,13 +166,15 @@ impl Commands {
     pub fn new() -> Self {
         Commands {
             mode: Mode::Code,
-            zoom: TimeZoom::new(48.0, (6.0, 400.0)),
+            zoom: TimeZoom::new(48.0, (6.0, 400.0), 11.0, (4.0, 40.0)),
             fitted: None,
             text: FileText::default(),
             drag: None,
             menu: None,
             naming: String::new(),
             range: None,
+            grid: None,
+            snap: true,
         }
     }
 
@@ -187,9 +215,6 @@ impl View for Commands {
             let room = ui.available_width() - KEYS - 40.0;
             self.zoom.beat_width = (room / d.length.max(1.0) as f32).clamp(6.0, 120.0);
         }
-        let area = self.zoom.area(ui, KEYS, egui::ScrollArea::both().id_salt("commands").auto_shrink([false, false]));
-        let beat_width = self.zoom.beat_width;
-        let step = grid(beat_width);
         let play_rows: Vec<String> = {
             let mut rows: Vec<String> = Vec::new();
             for p in &d.plays {
@@ -210,7 +235,12 @@ impl View for Commands {
         self.range = Some((cx.pattern.clone(), lowest, highest));
         let pitches = (highest - lowest).max(1.0) as usize + 1;
         let roll_top = play_rows.len() as f32 * PLAYS + if play_rows.is_empty() { 0.0 } else { 6.0 };
-        let roll_h = if roll { pitches as f32 * ROW } else { 0.0 };
+        let area = self.zoom.area(ui, KEYS, 18.0 + roll_top, egui::ScrollArea::both().id_salt("commands").auto_shrink([false, false]));
+        let (beat_width, row) = (self.zoom.beat_width, self.zoom.row);
+        let (step, snapping) = (self.grid.unwrap_or(grid(beat_width)), self.snap);
+        // (where a click lands: on the grid, below it, or to a hundredth of a beat)
+        let place = move |b: f64| if snapping { (b / step + 1e-9).floor() * step } else { (b * 100.0).floor() / 100.0 };
+        let roll_h = if roll { pitches as f32 * row } else { 0.0 };
         let lanes_top = roll_top + roll_h + 6.0;
         let tempo_h = if d.tempos.is_empty() { 0.0 } else { 24.0 };
         let height = lanes_top + d.lanes.len() as f32 * LANE + tempo_h + 20.0;
@@ -247,6 +277,14 @@ impl View for Commands {
                 }
             }
             painter.line_segment([pos2(x(d.length), o.y - 17.0), pos2(x(d.length), bottom)], Stroke::new(2.0, t.line));
+            // (the grid, as short ticks between the beats', when it snaps finer than a beat)
+            if snapping && step < 1.0 && step as f32 * beat_width >= 6.0 {
+                let n = (d.length / step).round() as usize;
+                for k in (1..n).filter(|k| ((*k as f64 * step).fract()).abs() > 1e-6) {
+                    let at = x(k as f64 * step);
+                    painter.line_segment([pos2(at, o.y - 3.0), pos2(at, o.y - 1.0)], Stroke::new(1.0, t.line));
+                }
+            }
             // What it plays: a box for each time, with what it is.
             let plays_rect = Rect::from_min_max(pos2(x(0.0), o.y), pos2(x(d.length.max(1.0)), o.y + roll_top));
             for (row, target) in play_rows.iter().enumerate() {
@@ -294,7 +332,7 @@ impl View for Commands {
             }
             // The piano roll: a dotted line under each C. The picked node's notes solid (all of
             // them, when none is picked), the others' in outline; the louder, the taller.
-            let y_of = |pitch: f64| o.y + roll_top + (highest - pitch) as f32 * ROW;
+            let y_of = |pitch: f64| o.y + roll_top + (highest - pitch) as f32 * row;
             let roll_rect = Rect::from_min_max(pos2(x(0.0), o.y + roll_top), pos2(x(d.length.max(1.0)), o.y + roll_top + roll_h));
             if roll {
                 for k in 0..pitches {
@@ -302,15 +340,15 @@ impl View for Commands {
                     let y = y_of(pitch);
                     let c = (pitch.round() as i64).rem_euclid(12) == 0;
                     if c {
-                        theme::dotted(&painter, &[pos2(o.x + KEYS, y + ROW), pos2(x(d.length), y + ROW)], t.faint);
+                        theme::dotted(&painter, &[pos2(o.x + KEYS, y + row), pos2(x(d.length), y + row)], t.faint);
                     }
-                    if c || pitches <= 16 {
-                        labels.push((KEYS - 6.0, y + ROW / 2.0, Align2::RIGHT_CENTER, note_name(pitch)));
+                    if c || row >= 13.0 || (pitches <= 16 && row >= 9.0) {
+                        labels.push((KEYS - 6.0, y + row / 2.0, Align2::RIGHT_CENTER, note_name(pitch)));
                     }
                 }
                 for n in &d.notes {
-                    let y = y_of(n.pitch.round()) + ROW / 2.0;
-                    let half = (ROW / 2.0 - 1.0) * (0.4 + 0.6 * n.vel.clamp(0.0, 1.0) as f32);
+                    let y = y_of(n.pitch.round()) + row / 2.0;
+                    let half = (row / 2.0 - 1.0) * (0.4 + 0.6 * n.vel.clamp(0.0, 1.0) as f32);
                     let r =
                         Rect::from_min_max(pos2(x(n.beat) + 1.0, y - half), pos2(x(n.beat + n.beats).max(x(n.beat) + 3.0) - 1.0, y + half));
                     let own = cx.node.as_deref().is_none_or(|picked| picked == n.node || !project.nodes.contains_key(picked));
@@ -321,7 +359,7 @@ impl View for Commands {
                         painter.rect_stroke(r, round, Stroke::new(1.0, t.content), egui::StrokeKind::Inside);
                     }
                     // (grabbed a row high, whatever its loudness)
-                    let grab = Rect::from_min_max(pos2(r.left(), y - ROW / 2.0), pos2(r.right(), y + ROW / 2.0));
+                    let grab = Rect::from_min_max(pos2(r.left(), y - row / 2.0), pos2(r.right(), y + row / 2.0));
                     let hit = |end: bool| Hit::Note { line: n.line, beat: n.beat, beats: n.beats, pitch: n.pitch, end };
                     hits.push((
                         Rect::from_min_max(pos2(grab.right() - 4.0, grab.top()), pos2(grab.right() + 3.0, grab.bottom())),
@@ -353,9 +391,9 @@ impl View for Commands {
                 if let Some((_, h)) = hits.iter().find(|(r, _)| r.contains(q)) {
                     return Some(h.clone());
                 }
-                let beat = ((beat_at(q.x) / step).floor() * step).max(0.0);
+                let beat = place(beat_at(q.x)).max(0.0);
                 if roll && roll_rect.contains(q) {
-                    let pitch = highest - ((q.y - o.y - roll_top) / ROW).floor() as f64;
+                    let pitch = highest - ((q.y - o.y - roll_top) / row).floor() as f64;
                     return Some(Hit::Empty { beat, pitch: Some(pitch) });
                 }
                 (plays_rect.contains(q) || (q.x >= x(0.0) && q.y >= o.y)).then_some(Hit::Empty { beat, pitch: None })
@@ -374,8 +412,8 @@ impl View for Commands {
                 self.drag = from.and_then(|q| hit_at(q).filter(|h| !matches!(h, Hit::Empty { .. })).map(|h| (h, q)));
             }
             if let (Some((hit, from)), Some(q)) = (&self.drag, response.interact_pointer_pos()) {
-                let (dx, dy) = (((q.x - from.x) / beat_width) as f64, -((q.y - from.y) / ROW) as f64);
-                if let Some(change) = dragged(project, cx.pattern, hit, dx, dy, step) {
+                let (dx, dy) = (((q.x - from.x) / beat_width) as f64, -((q.y - from.y) / row) as f64);
+                if let Some(change) = dragged(project, cx.pattern, hit, dx, dy, step, snapping) {
                     // (where it goes: the change, drawn from what it would make)
                     let after = change.files[0].to.as_deref().unwrap_or("");
                     if let Ok(new) = crate::score::parse_pattern(cx.pattern, &file, after) {
@@ -386,15 +424,15 @@ impl View for Commands {
                         if let Some(ev) = new.events.iter().find(|e| e.line == line) {
                             let ghost = match (&ev.verb, hit) {
                                 (crate::score::Verb::Note { pitch, len, .. }, _) => {
-                                    let y = y_of(pitch.round()) + ROW / 2.0;
+                                    let y = y_of(pitch.round()) + row / 2.0;
                                     Some(Rect::from_min_max(
-                                        pos2(x(ev.time), y - ROW / 2.0 + 1.0),
-                                        pos2(x(ev.time + len), y + ROW / 2.0 - 1.0),
+                                        pos2(x(ev.time), y - row / 2.0 + 1.0),
+                                        pos2(x(ev.time + len), y + row / 2.0 - 1.0),
                                     ))
                                 }
                                 (crate::score::Verb::Play { times, .. }, Hit::Play { one, target, .. }) => {
-                                    let row = play_rows.iter().position(|r| r == target).unwrap_or(0) as f32;
-                                    let y = o.y + row * PLAYS;
+                                    let k = play_rows.iter().position(|r| r == target).unwrap_or(0) as f32;
+                                    let y = o.y + k * PLAYS;
                                     let long = one.unwrap_or(0.5) * *times as f64;
                                     Some(Rect::from_min_max(pos2(x(ev.time), y + 2.0), pos2(x(ev.time + long), y + PLAYS - 2.0)))
                                 }
@@ -409,8 +447,8 @@ impl View for Commands {
             }
             if response.drag_stopped() {
                 if let (Some((hit, from)), Some(q)) = (self.drag.take(), response.interact_pointer_pos()) {
-                    let (dx, dy) = (((q.x - from.x) / beat_width) as f64, -((q.y - from.y) / ROW) as f64);
-                    if let Some(change) = dragged(project, cx.pattern, &hit, dx, dy, step) {
+                    let (dx, dy) = (((q.x - from.x) / beat_width) as f64, -((q.y - from.y) / row) as f64);
+                    if let Some(change) = dragged(project, cx.pattern, &hit, dx, dy, step, snapping) {
                         cx.asks.push(Ask::Write(change));
                     }
                 }
@@ -447,6 +485,27 @@ impl View for Commands {
                 if let Some(open) = menu(ui, project, cx.pattern, &hit, &mut self.naming, cx.asks) {
                     pick = Some(open);
                 }
+                // The roll's own: what its edits snap to.
+                ui.separator();
+                let said = match self.grid {
+                    None => format!("Grid: {} (by the zoom)", grid_name(step)),
+                    Some(g) => format!("Grid: {}", grid_name(g)),
+                };
+                ui.menu_button(said, |ui| {
+                    if ui.selectable_label(self.grid.is_none(), "By the zoom").clicked() {
+                        self.grid = None;
+                        ui.close();
+                    }
+                    for (g, name) in GRIDS {
+                        if ui.selectable_label(self.grid == Some(g), name).clicked() {
+                            self.grid = Some(g);
+                            self.snap = true;
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    ui.checkbox(&mut self.snap, "Snap").on_hover_text("off: to a hundredth of a beat");
+                });
             });
             if let Some(b) = playhead {
                 painter.line_segment([pos2(x(b), o.y - 17.0), pos2(x(b), o.y + height)], Stroke::new(2.0, t.accent));

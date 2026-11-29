@@ -151,38 +151,66 @@ pub(crate) fn header_with(ui: &mut egui::Ui, title: &str, file: &str, mode: &mut
 
 /// Zoom along time, the same in every view that has a timeline: Ctrl+wheel, or a pinch on a
 /// trackpad (egui gives both as one zoom factor, not as a scroll), while the pointer is over the
-/// view. The beat under the pointer stays where it is.
+/// view. The beat under the pointer stays where it is. With Shift too, its rows are stretched
+/// instead (a semitone of the roll, a pattern's row in the song), the row under the pointer
+/// staying where it is.
 #[derive(Debug)]
 pub(crate) struct TimeZoom {
     pub beat_width: f32,
     range: (f32, f32),
+    /// How tall a row is drawn, and how tall it may be.
+    pub row: f32,
+    rows: (f32, f32),
     /// Where the view's scroll area was scrolled to, and where its inside was on screen, last
     /// frame.
-    last: Option<(f32, egui::Rect)>,
+    last: Option<(egui::Vec2, egui::Rect)>,
+    /// Until when a zoom stretches the rows: egui smooths a wheel's turn over the next frames,
+    /// which go by the modifiers the wheel turned with.
+    stretching: f64,
 }
 
 impl TimeZoom {
-    pub fn new(beat_width: f32, range: (f32, f32)) -> Self {
-        TimeZoom { beat_width, range, last: None }
+    pub fn new(beat_width: f32, range: (f32, f32), row: f32, rows: (f32, f32)) -> Self {
+        TimeZoom { beat_width, range, row, rows, last: None, stretching: 0.0 }
     }
 
-    /// Zooms when asked; the scroll area to show this frame (scrolled to keep the beat under the
-    /// pointer in place, when it zoomed). `before` is the room before beat 0 (the names).
-    pub fn area(&mut self, ui: &egui::Ui, before: f32, area: egui::ScrollArea) -> egui::ScrollArea {
-        let (zoom, pointer) = ui.input(|i| (i.zoom_delta(), i.pointer.hover_pos()));
+    /// Zooms when asked; the scroll area to show this frame (scrolled to keep the beat, or the
+    /// row, under the pointer in place, when it zoomed). `before` is the room before beat 0 (the
+    /// names), `above` the room above the rows (the ruler).
+    pub fn area(&mut self, ui: &egui::Ui, before: f32, above: f32, area: egui::ScrollArea) -> egui::ScrollArea {
+        // (Shift as it was when the wheel turned, through the frames its turn is smoothed over)
+        let (zoom, pointer, now, wheel) = ui.input(|i| {
+            let wheel = i.events.iter().rev().find_map(|e| match e {
+                egui::Event::MouseWheel { modifiers, .. } if modifiers.command => Some(modifiers.shift),
+                _ => None,
+            });
+            (i.zoom_delta(), i.pointer.hover_pos(), i.time, wheel)
+        });
+        match wheel {
+            Some(true) => self.stretching = now + 0.5,
+            Some(false) => self.stretching = 0.0,
+            None => {}
+        }
+        let shift = now < self.stretching || ui.input(|i| i.modifiers.shift && i.multi_touch().is_none());
         let (Some(pointer), Some((offset, inside))) = (pointer, self.last) else { return area };
         if zoom == 1.0 || !inside.contains(pointer) {
             return area;
         }
+        if shift {
+            let old = self.row;
+            self.row = (old * zoom).clamp(self.rows.0, self.rows.1);
+            let rows = ((offset.y + pointer.y - inside.top() - above) / old).max(0.0);
+            return area.vertical_scroll_offset((offset.y + rows * (self.row - old)).max(0.0));
+        }
         let old = self.beat_width;
         self.beat_width = (old * zoom).clamp(self.range.0, self.range.1);
-        let beat = ((offset + pointer.x - inside.left() - before) / old).max(0.0);
-        area.horizontal_scroll_offset((offset + beat * (self.beat_width - old)).max(0.0))
+        let beat = ((offset.x + pointer.x - inside.left() - before) / old).max(0.0);
+        area.horizontal_scroll_offset((offset.x + beat * (self.beat_width - old)).max(0.0))
     }
 
     /// After the scroll area is shown: where it is, for the next frame.
     pub fn shown<R>(&mut self, output: &egui::scroll_area::ScrollAreaOutput<R>) {
-        self.last = Some((output.state.clamped_offset().x, output.inner_rect));
+        self.last = Some((output.state.clamped_offset(), output.inner_rect));
     }
 }
 
