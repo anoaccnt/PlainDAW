@@ -24,7 +24,7 @@ const USAGE: &str = "opendaw: a minimal, AI-friendly DAW
                             --code or --view: every panel on its file as code, or drawn;
                             --page song|files: the page it opens on;
                             --link FILE: link a file, an AI's terminal in the song's folder;
-                            --theme sharp|sharp-dark|sharp-light|soft|soft-dark|soft-light)
+                            --theme soft|soft-dark|soft-light|sharp|sharp-dark|sharp-light)
   opendaw new FOLDER        a starter project
   opendaw check FOLDER      what is wrong in it, if anything
   opendaw render FOLDER     the song as a WAV file (FOLDER/render.wav)
@@ -499,7 +499,7 @@ fn main() -> ExitCode {
                     "--theme" => match value().as_deref().and_then(opendaw::window::theme::Choice::parse) {
                         Some(c) => w.theme = Some(c),
                         None => return usage(
-                            "--theme is sharp, sharp-dark, sharp-light, soft, soft-dark or soft-light (without it, the one picked in the window)"
+                            "--theme is soft, soft-dark, soft-light, sharp, sharp-dark or sharp-light (without it, the one picked in the window)"
                                 .into(),
                         ),
                     },

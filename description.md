@@ -58,8 +58,8 @@ The window, as the vision draws it:
   and mistakes are listed while the last version that worked stays.
 - `--screenshot FILE.png` draws the window to a file and closes, so the views can be checked
   without a screen (and seen by an AI).
-- Sharp: white on black, or black on white when the system is light (`--theme sharp-dark|sharp-light`
-  to choose). Text and every line are the one ink; buttons are blocks of ink, inverted under the
+- Two looks: Soft, the default (below), and Sharp: white on black, or black on white when the
+  system is light (`--theme sharp`, `sharp-dark`, `sharp-light`). Text and every line are the one ink; buttons are blocks of ink, inverted under the
   pointer; what matters less is thinner, dotted or slanted (a hint, what is not there yet), never
   grey, and nothing fades. A few vivid colours, each at least 7:1 on the ground: cyan (dark) or
   blue (light) for what is picked, with the ground's colour on it; green for what sounds; amber
@@ -288,14 +288,14 @@ a file with a mistake is reported while the last good version goes on playing.
 - **The look is one file** (`window/theme.rs`): the palettes, the type, egui's style for both
   shades, and how a button and a text field are drawn (egui's widget themes, behind its
   `experimental` feature: if a later egui changes them, only this file follows). Two looks, each
-  dark or light (or as the system has it): Sharp, high contrast (the default), and Soft, rounder
-  and gentler on the eyes (charcoal or warm paper, boxes a shade off the ground, quieter lines,
-  muted blue for what is picked, green for what sounds). Views take colours by role (text, line,
+  dark or light (or as the system has it): Soft, rounder and gentler on the eyes (the default:
+  charcoal or warm paper, boxes a shade off the ground, quieter lines,
+  muted blue for what is picked, green for what sounds), and Sharp, high contrast. Views take colours by role (text, line,
   faint, boxes, pick, button, content, code, roundness), never from a look. What cannot be used
   now is not shown, rather than greyed out (Save without changes, the part's edits without a
   part, Copy with nothing picked); a submenu is an item like the others. Picked in the bar or on
-  the start page, kept in `settings.txt` next to the program; `--theme` names one (`sharp`,
-  `sharp-dark`, `sharp-light`, `soft`, `soft-dark`, `soft-light`). A test holds the contrast
+  the start page, kept in `settings.txt` next to the program; `--theme` names one (`soft`,
+  `soft-dark`, `soft-light`, `sharp`, `sharp-dark`, `sharp-light`). A test holds the contrast
   (21:1 for Sharp's ink, 7:1 for its colours and on what is picked; Soft's text between 7:1 and
   15:1, its colours and what is picked readable).
 - **Tools are not instruments or commands**: edits done once, over the files. A sound is written

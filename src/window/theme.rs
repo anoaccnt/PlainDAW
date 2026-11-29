@@ -159,8 +159,8 @@ pub const SOFT_LIGHT: Palette = Palette {
 /// The two looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Look {
-    #[default]
     Sharp,
+    #[default]
     Soft,
 }
 
@@ -182,16 +182,16 @@ pub struct Choice {
 
 impl Choice {
     pub const ALL: [Choice; 6] = [
-        Choice { look: Look::Sharp, shade: Shade::System },
-        Choice { look: Look::Sharp, shade: Shade::Dark },
-        Choice { look: Look::Sharp, shade: Shade::Light },
         Choice { look: Look::Soft, shade: Shade::System },
         Choice { look: Look::Soft, shade: Shade::Dark },
         Choice { look: Look::Soft, shade: Shade::Light },
+        Choice { look: Look::Sharp, shade: Shade::System },
+        Choice { look: Look::Sharp, shade: Shade::Dark },
+        Choice { look: Look::Sharp, shade: Shade::Light },
     ];
 
-    /// As it is written (in `settings.txt`, after `--theme`): `sharp`, `sharp-dark`,
-    /// `sharp-light`, `soft`, `soft-dark`, `soft-light`.
+    /// As it is written (in `settings.txt`, after `--theme`): `soft`, `soft-dark`, `soft-light`,
+    /// `sharp`, `sharp-dark`, `sharp-light`.
     pub fn name(self) -> &'static str {
         match (self.look, self.shade) {
             (Look::Sharp, Shade::System) => "sharp",
@@ -221,7 +221,7 @@ impl Choice {
 }
 
 /// The look shown now (one for the whole window).
-static LOOK: AtomicU8 = AtomicU8::new(0);
+static LOOK: AtomicU8 = AtomicU8::new(1);
 
 fn look() -> Look {
     if LOOK.load(Ordering::Relaxed) == 1 {
@@ -274,7 +274,7 @@ pub fn set_setting(name: &str, value: &str) -> Result<(), String> {
     std::fs::write(&file, lines.join("\n") + "\n").map_err(|e| format!("{} could not be written: {e}", file.display()))
 }
 
-/// The theme kept (sharp, as the system, when none).
+/// The theme kept (soft, as the system, when none).
 pub fn kept() -> Choice {
     setting("theme").and_then(|v| Choice::parse(&v)).unwrap_or_default()
 }
