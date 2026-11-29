@@ -153,7 +153,8 @@ pub(crate) fn header_with(ui: &mut egui::Ui, title: &str, file: &str, mode: &mut
 /// trackpad (egui gives both as one zoom factor, not as a scroll), while the pointer is over the
 /// view. The beat under the pointer stays where it is. With Shift too, its rows are stretched
 /// instead (a semitone of the roll, a pattern's row in the song), the row under the pointer
-/// staying where it is.
+/// staying where it is. A pinch (where the system gives one: not on Linux, and on Windows it
+/// comes as Ctrl+wheel) zooms both ways.
 #[derive(Debug)]
 pub(crate) struct TimeZoom {
     pub beat_width: f32,
@@ -179,22 +180,35 @@ impl TimeZoom {
     /// names), `above` the room above the rows (the ruler).
     pub fn area(&mut self, ui: &egui::Ui, before: f32, above: f32, area: egui::ScrollArea) -> egui::ScrollArea {
         // (Shift as it was when the wheel turned, through the frames its turn is smoothed over)
-        let (zoom, pointer, now, wheel) = ui.input(|i| {
+        let (zoom, pointer, now, wheel, pinch) = ui.input(|i| {
             let wheel = i.events.iter().rev().find_map(|e| match e {
                 egui::Event::MouseWheel { modifiers, .. } if modifiers.command => Some(modifiers.shift),
                 _ => None,
             });
-            (i.zoom_delta(), i.pointer.hover_pos(), i.time, wheel)
+            let pinch = i.multi_touch().is_some() || i.events.iter().any(|e| matches!(e, egui::Event::Zoom(_)));
+            (i.zoom_delta(), i.pointer.hover_pos(), i.time, wheel, pinch)
         });
         match wheel {
             Some(true) => self.stretching = now + 0.5,
             Some(false) => self.stretching = 0.0,
             None => {}
         }
-        let shift = now < self.stretching || ui.input(|i| i.modifiers.shift && i.multi_touch().is_none());
+        let shift = now < self.stretching || ui.input(|i| i.modifiers.shift);
         let (Some(pointer), Some((offset, inside))) = (pointer, self.last) else { return area };
         if zoom == 1.0 || !inside.contains(pointer) {
             return area;
+        }
+        if pinch {
+            // (both ways, the point under the pointer kept where it is)
+            let (old_w, old_r) = (self.beat_width, self.row);
+            self.beat_width = (old_w * zoom).clamp(self.range.0, self.range.1);
+            self.row = (old_r * zoom).clamp(self.rows.0, self.rows.1);
+            let beat = ((offset.x + pointer.x - inside.left() - before) / old_w).max(0.0);
+            let rows = ((offset.y + pointer.y - inside.top() - above) / old_r).max(0.0);
+            return area.scroll_offset(egui::vec2(
+                (offset.x + beat * (self.beat_width - old_w)).max(0.0),
+                (offset.y + rows * (self.row - old_r)).max(0.0),
+            ));
         }
         if shift {
             let old = self.row;

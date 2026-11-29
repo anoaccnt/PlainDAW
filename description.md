@@ -65,8 +65,10 @@ The window, as the vision draws it:
   on an empty spot plays a pattern there, or a new one (its name typed in the menu, Enter: four
   beats, empty). The roll's pitches only grow while a pattern is shown, so a note added or moved
   does not move the rows under the pointer.
-- **Zoom**, in the commands and the song alike: Ctrl+wheel or a trackpad's pinch, about a fifth a
-  wheel notch, the beat under the pointer staying where it is; Ctrl+Shift+wheel stretches the rows
+- **Zoom**, in the commands and the song alike: Ctrl+wheel, about a fifth a wheel notch, the beat
+  under the pointer staying where it is; a pinch zooms both ways (where one reaches the program:
+  winit 0.30 gives a touchpad's only on macOS, Windows sends it as Ctrl+wheel, Linux not at all;
+  a touch screen's, everywhere); Ctrl+Shift+wheel stretches the rows
   instead (the roll's semitones, the song's patterns), the row under the pointer staying where it
   is (by the modifiers the wheel turned with, through the frames egui smooths it over); the names
   at the left stay there when the view is scrolled along. The graph zooms too (Ctrl+wheel or a
