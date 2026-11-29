@@ -2,9 +2,14 @@
 //! pattern the song plays, a block for every time it plays it. Click a block or a name to see that
 //! pattern in the commands; click the ruler to play from there. The other patterns (played inside
 //! another, or not at all) are in its Patterns menu.
+//!
+//! Its blocks are edited as a pattern's (in the commands) are, written into song.pat at once: one
+//! dragged moves its `play`, the end of its last time plays it more or fewer times; Delete or the
+//! right-click menu deletes it; a right-click on an empty spot plays a pattern there, or a new one.
 
 use egui::{pos2, vec2, Align2, Rect, Sense, Stroke, StrokeKind};
 
+use super::commands::{dragged, menu, Hit};
 use super::{header_with, show_code, theme, Ask, Cx, FileText, Mode, TimeZoom, View};
 use crate::project::SONG;
 use crate::score::Verb;
@@ -17,11 +22,21 @@ pub struct Song {
     mode: Mode,
     zoom: TimeZoom,
     text: FileText,
+    drag: Option<(Hit, egui::Pos2)>,
+    menu: Option<Hit>,
+    naming: String,
 }
 
 impl Song {
     pub fn new() -> Self {
-        Song { mode: Mode::View, zoom: TimeZoom::new(14.0, (2.0, 120.0)), text: FileText::default() }
+        Song {
+            mode: Mode::View,
+            zoom: TimeZoom::new(14.0, (2.0, 120.0)),
+            text: FileText::default(),
+            drag: None,
+            menu: None,
+            naming: String::new(),
+        }
     }
 
     pub fn showing(mut self, mode: Mode) -> Self {
@@ -73,7 +88,8 @@ impl View for Song {
         let width = NAMES + length.max(1.0) as f32 * beat_width + 40.0;
         let height = RULER + rows.len().max(1) as f32 * ROW + 6.0;
         let shown = area.show(ui, |ui| {
-            let (response, painter) = ui.allocate_painter(vec2(width.max(ui.available_width()), height), Sense::click());
+            let (response, painter) =
+                ui.allocate_painter(vec2(width.max(ui.available_width()), height.max(ui.available_height())), Sense::click_and_drag());
             let o = response.rect.min;
             let x = |beat: f64| o.x + NAMES + beat as f32 * beat_width;
             let t = theme::palette(ui);
@@ -107,9 +123,25 @@ impl View for Song {
             let left = o.x.max(ui.clip_rect().left());
             let row_rect = |row: usize| Rect::from_min_size(pos2(left, o.y + RULER + row as f32 * ROW + 2.0), vec2(NAMES - 6.0, ROW - 4.0));
             let mut clicked = None;
+            // (edits snap to bars, or to beats when a beat is drawn wide enough to aim at one)
+            let step = if beat_width >= 24.0 { 1.0 } else { 4.0 };
+            let mut hits: Vec<(Rect, Hit)> = Vec::new();
             for b in cx.blocks {
                 let y = o.y + RULER + b.row as f32 * ROW;
                 let r = Rect::from_min_max(pos2(x(b.beat) + 1.0, y + 3.0), pos2(x(b.beat + b.beats) - 1.0, y + ROW - 3.0));
+                let hit = |end: bool| Hit::Play {
+                    line: b.line,
+                    beat: b.start,
+                    one: Some(b.beats),
+                    times: b.times,
+                    end,
+                    target: b.pattern.clone(),
+                    is_pattern: true,
+                };
+                if b.k + 1 == b.times {
+                    hits.push((Rect::from_min_max(pos2(r.right() - 5.0, r.top()), pos2(r.right() + 3.0, r.bottom())), hit(true)));
+                }
+                hits.push((r, hit(false)));
                 let picked = b.pattern == *cx.pattern;
                 let round = t.round.min(r.height() / 2.0);
                 painter.rect_filled(r, round, if picked { t.pick } else { t.boxes });
@@ -127,6 +159,69 @@ impl View for Song {
                     clicked = Some(b.pattern.clone());
                 }
             }
+            let hit_at = |q: egui::Pos2| -> Option<Hit> {
+                if let Some((_, h)) = hits.iter().find(|(r, _)| r.contains(q)) {
+                    return Some(h.clone());
+                }
+                let beat = ((((q.x - x(0.0)) / beat_width) as f64 / step).floor() * step).max(0.0);
+                (q.y > o.y + RULER && q.x >= x(0.0)).then_some(Hit::Empty { beat, pitch: None })
+            };
+            let hover = response.hover_pos().and_then(hit_at);
+            match &hover {
+                Some(Hit::Play { end: true, .. }) => ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal),
+                Some(Hit::Play { .. }) => ui.ctx().set_cursor_icon(egui::CursorIcon::Grab),
+                _ => {}
+            }
+            if response.drag_started() {
+                let from = ui.input(|i| i.pointer.press_origin()).or(response.interact_pointer_pos());
+                self.drag = from.and_then(|q| hit_at(q).filter(|h| matches!(h, Hit::Play { .. })).map(|h| (h, q)));
+            }
+            // A block dragged: drawn where it goes; written when the drag ends.
+            if let (Some((Hit::Play { line, one, target, .. }, from)), Some(q)) = (&self.drag, response.interact_pointer_pos()) {
+                let hit = self.drag.as_ref().map(|d| d.0.clone()).unwrap();
+                let dx = ((q.x - from.x) / beat_width) as f64;
+                if let Some(change) = dragged(project, SONG, &hit, dx, 0.0, step) {
+                    let after = change.files[0].to.as_deref().unwrap_or("");
+                    if let Ok(new) = crate::score::parse_pattern(SONG, &file, after) {
+                        if let Some((ev, Verb::Play { times, .. })) = new.events.iter().find(|e| e.line == *line).map(|e| (e, &e.verb)) {
+                            let row = rows.iter().position(|r| r == target).unwrap_or(0) as f32;
+                            let y = o.y + RULER + row * ROW;
+                            let end = ev.time + one.unwrap_or(0.0) * *times as f64;
+                            let g = Rect::from_min_max(pos2(x(ev.time), y + 2.0), pos2(x(end), y + ROW - 2.0));
+                            painter.rect_stroke(g, t.round.min(4.0), Stroke::new(2.0, t.fg), StrokeKind::Inside);
+                        }
+                    }
+                }
+            }
+            if response.drag_stopped() {
+                if let (Some((hit, from)), Some(q)) = (self.drag.take(), response.interact_pointer_pos()) {
+                    if let Some(change) = dragged(project, SONG, &hit, ((q.x - from.x) / beat_width) as f64, 0.0, step) {
+                        cx.asks.push(Ask::Write(change));
+                    }
+                }
+            }
+            if !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
+                if let Some(Hit::Play { line, .. }) = &hover {
+                    if let Some(c) = super::editing::delete_command(project, SONG, *line) {
+                        cx.asks.push(Ask::Write(c));
+                    }
+                }
+            }
+            if response.secondary_clicked() {
+                self.menu = response.interact_pointer_pos().and_then(hit_at);
+                self.naming.clear();
+            }
+            // (open until a click outside: a new pattern's name is typed in it)
+            let stays = egui::Popup::context_menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+            stays.show(|ui| {
+                let Some(hit) = self.menu.clone() else {
+                    ui.close();
+                    return;
+                };
+                if let Some(open) = menu(ui, project, SONG, &hit, &mut self.naming, cx.asks) {
+                    clicked = Some(open);
+                }
+            });
             if let Some(b) = cx.playhead {
                 painter.line_segment([pos2(x(b), o.y), pos2(x(b), o.y + height)], Stroke::new(2.0, t.accent));
             }
@@ -145,10 +240,14 @@ impl View for Song {
                         cx.asks.push(Ask::Play { from: beat.floor() });
                     } else if let Some(row) = (0..rows.len()).find(|r| row_rect(*r).contains(q)) {
                         *cx.pattern = rows[row].clone();
-                    } else if let Some(name) = clicked {
+                    } else if let Some(name) = clicked.take() {
                         *cx.pattern = name;
                     }
                 }
+            }
+            // (a block's Open, from its menu)
+            if let Some(name) = clicked {
+                *cx.pattern = name;
             }
         });
         self.zoom.shown(&shown);

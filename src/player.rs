@@ -265,6 +265,12 @@ pub struct Range {
 pub enum Control {
     /// A new version of the song takes over at the beat being played.
     Swap(Box<Song>),
+    /// A knob turned in the window: heard at once, and where the song starts from now on.
+    Turn {
+        node: String,
+        knob: String,
+        value: f64,
+    },
     Stop,
 }
 
@@ -282,6 +288,8 @@ pub struct Player {
     control: Sender<Control>,
     pub events: Receiver<Event>,
     beat: Arc<AtomicU64>,
+    /// A node whose knobs the window shows, and their values as its code hears them now.
+    watched: Arc<Mutex<(String, Vec<f64>)>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -293,6 +301,8 @@ impl Player {
         let (tell, events) = channel::<Event>();
         let beat = Arc::new(AtomicU64::new(range.from.to_bits()));
         let (ring, underruns, beat_out) = (out.ring.clone(), out.underruns.clone(), beat.clone());
+        let watched = Arc::new(Mutex::new((String::new(), Vec::new())));
+        let watching = watched.clone();
         let thread = std::thread::spawn(move || {
             let bounds = |s: &Song| (s.frame_at(range.from), range.to.map(|b| s.frame_at(b)).unwrap_or(s.end()).max(1));
             let (mut lo, mut hi) = bounds(&song);
@@ -314,6 +324,10 @@ impl Player {
                         let previous = std::mem::replace(&mut song, *new);
                         old = Some((Box::new(previous), FADE));
                         quiet = 0;
+                    }
+                    Ok(Control::Turn { node, knob, value }) => {
+                        song.turn(&node, &knob, value);
+                        continue;
                     }
                     Ok(Control::Stop) | Err(TryRecvError::Disconnected) => return,
                     Err(TryRecvError::Empty) => {}
@@ -349,6 +363,11 @@ impl Player {
                     ring.push([l[j], r[j]]);
                 }
                 beat_out.store(song.beat_at(song.position()).to_bits(), Ordering::Relaxed);
+                if let Ok(mut w) = watching.try_lock() {
+                    if !w.0.is_empty() {
+                        w.1 = song.knob_values(&w.0).unwrap_or_default();
+                    }
+                }
                 since_told += n as u64;
                 if since_told >= rate as u64 / 2 && last_told.is_none_or(|t| t.elapsed() >= Duration::from_secs(3)) {
                     since_told = 0;
@@ -381,7 +400,21 @@ impl Player {
                 }
             }
         });
-        Player { control, events, beat, thread: Some(thread) }
+        Player { control, events, beat, watched, thread: Some(thread) }
+    }
+
+    /// A knob turned: heard at once (until a command moves it), and the song starts with it.
+    pub fn turn(&self, node: &str, knob: &str, value: f64) {
+        let _ = self.control.send(Control::Turn { node: node.into(), knob: knob.into(), value });
+    }
+
+    /// The knobs of `node` as its code hears them now (asked for from now on; none the first time).
+    pub fn knobs(&self, node: &str) -> Option<Vec<f64>> {
+        let mut w = self.watched.lock().ok()?;
+        if w.0 != node {
+            *w = (node.to_string(), Vec::new());
+        }
+        (!w.1.is_empty()).then(|| w.1.clone())
     }
 
     /// The beat being rendered (heard about a tenth of a second later).

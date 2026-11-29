@@ -167,3 +167,31 @@ fn a_sound_says_where_it_is_until_its_end_is_heard() {
     assert!(start.elapsed() >= Duration::from_millis(230), "{:?}", start.elapsed());
     assert!(sound.heard() >= n as f64 - 1.0);
 }
+
+#[test]
+fn a_knob_turned_is_heard_at_once_and_kept_through_a_jump() {
+    let dir = folder(
+        "turn",
+        &[
+            ("graph", "src -> amp -> out\n"),
+            ("nodes/src.node", "out audio\nprocess {\n out = 1\n}\n"),
+            ("nodes/amp.node", "in audio\nout audio\nknob gain 0 .. 1 = 0.25\nprocess {\n out = in * gain\n}\n"),
+            ("score/song.pat", "length 4\n"),
+        ],
+    );
+    let p = project(&dir);
+    let mut s = song(&p);
+    s.seek(0);
+    let (mut l, mut r) = ([0f32; 64], [0f32; 64]);
+    s.render_block(&mut l, &mut r);
+    assert_eq!(l[10], 0.25);
+    assert!(s.turn("amp", "gain", 0.5));
+    s.render_block(&mut l, &mut r);
+    assert_eq!(l[10], 0.5);
+    // (a jump starts it where it was turned to, not where its code says)
+    s.seek(0);
+    s.render_block(&mut l, &mut r);
+    assert_eq!(l[10], 0.5);
+    assert_eq!(s.knob_values("amp"), Some(vec![0.5]));
+    assert!(!s.turn("amp", "nope", 1.0) && !s.turn("nobody", "gain", 1.0));
+}

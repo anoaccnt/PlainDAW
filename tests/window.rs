@@ -46,6 +46,7 @@ fn draw(dir: &Path) {
                         pattern: &mut pattern,
                         playhead,
                         heard: None,
+                        knobs: None,
                         asks: &mut asks,
                     };
                     draw_all(ui, &mut cx, dir);

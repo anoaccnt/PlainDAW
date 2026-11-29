@@ -9,6 +9,7 @@ mod app;
 mod browser;
 mod commands;
 mod drafts;
+mod editing;
 mod editor;
 mod files;
 mod graph;
@@ -52,6 +53,14 @@ pub enum Ask {
     },
     /// Show another page.
     Page(Page),
+    /// An edit made in a view: its files rewritten (if they still hold what was drawn).
+    Write(editing::Change),
+    /// A knob being turned: heard at once while the song plays (written when the turn ends).
+    Turn {
+        node: String,
+        knob: String,
+        value: f64,
+    },
 }
 
 /// The window's pages, switched in its bar.
@@ -79,6 +88,8 @@ pub struct Cx<'a> {
     pub playhead: Option<f64>,
     /// The sound file playing on its own, if one is.
     pub heard: Option<&'a std::path::Path>,
+    /// The picked node's knobs as its code hears them now, while the song plays.
+    pub knobs: Option<Vec<f64>>,
     pub asks: &'a mut Vec<Ask>,
 }
 

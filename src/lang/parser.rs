@@ -146,6 +146,8 @@ pub struct KnobDecl {
     pub default: f64,
     pub unit: Option<String>,
     pub pos: Pos,
+    /// Where the value it starts at is written (the window rewrites it there).
+    pub start: Pos,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -378,6 +380,7 @@ impl Parser {
                     self.expect_sym("..", "between the lowest and the highest value, as in `knob cutoff 20 .. 20000 = 1000`")?;
                     let max = self.number("its highest value")?;
                     self.expect_sym("=", "before the value it starts at")?;
+                    let start = Pos { line: self.peek().line, col: self.peek().col };
                     let default = self.number("the value it starts at")?;
                     let unit = match self.peek().tok.clone() {
                         Tok::Ident(u) => {
@@ -406,7 +409,7 @@ impl Parser {
                         return Err(Diag::at("", pos.line, pos.col, format!("`{name}` is declared twice")));
                     }
                     let list = if word == "knob" { &mut node.knobs } else { &mut node.exprs };
-                    list.push(KnobDecl { name, min, max, default, unit, pos });
+                    list.push(KnobDecl { name, min, max, default, unit, pos, start });
                 }
                 "voices" => {
                     if node.voices.is_some() {

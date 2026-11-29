@@ -177,6 +177,25 @@ impl Log {
         self.seen.texts.insert(path.to_path_buf(), new.to_string());
     }
 
+    /// An edit the person made in a view: said as the AI would read it, with the lines of each
+    /// file it changed (a file made or deleted, whole).
+    pub fn edited(&mut self, said: &str, files: &[(PathBuf, Option<&str>, Option<&str>)]) {
+        let mut more = Vec::new();
+        for (path, old, new) in files {
+            let (_, lines) = difference(old.unwrap_or(""), new.unwrap_or(""));
+            more.push(format!("{}\n{lines}", self.rel(path)));
+            match new {
+                Some(t) => {
+                    self.seen.texts.insert(path.clone(), t.to_string());
+                }
+                None => {
+                    self.seen.texts.remove(path);
+                }
+            }
+        }
+        self.add(Who::You, said, more.join("\n"));
+    }
+
     /// The mistakes, when they are not what they were.
     pub fn mistakes(&mut self, now: &[Diag]) {
         let list: Vec<String> = now.iter().map(|d| d.to_string()).collect();

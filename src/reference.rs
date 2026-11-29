@@ -41,7 +41,7 @@ fn whereabouts(program: &Path, song: Option<&Path>, songs: &Path) -> String {
 
 {the_song} If these paths do not exist where you are (a container, another machine), the song is the folder you were given.
 
-- **If you can run commands**, work in the song's folder: write its files, then `{run} check {check}` says what is wrong, if anything, and `{run} help` lists every command (to render the song, to measure it, to hear which notes come out). The person may have the window open on the song: it plays each file as soon as it is saved.
+- **If you can run commands**, work in the song's folder: write its files, then `{run} check {check}` says what is wrong, if anything, and `{run} help` lists every command (to render the song, to measure it, to hear which notes come out). The person may have the window open on the song: it plays each file as soon as it is saved. The person can also change a few things there (a note drawn, moved or deleted, a knob's starting value, a pattern played somewhere, a new pattern, a node's file copied), written into the files at once: read a file again before you write it whole, or you write over what they did.
 - **If you have only a file the person linked** (in a container, say), that file is your terminal in the song's folder: it says at its top how it works.
 - **If you cannot** (in a chat), answer with each file you write or change, whole, under its path in the song (`nodes/pad.node`, `score/verse.pat`), for the person to save in the song's folder.
 "#,

@@ -5,6 +5,7 @@
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
 pub mod analyse;
+pub mod edit;
 pub mod engine;
 pub mod error;
 pub mod lang;

@@ -5,8 +5,9 @@ What has been done. What is next is in [plan.md](plan.md); the direction is in [
 ## Where it stands
 
 A project is a folder of plain files, and one program, `opendaw`, that checks, renders, measures
-and plays it, and opens a window where the files are drawn. The views show; they do not edit yet:
-the files are written by hand or by an AI, and the window follows them. An agent given only the
+and plays it, and opens a window where the files are drawn. The files are written by hand or by
+an AI, and the window follows them; a few edits made in its views (notes, knobs, blocks) write
+them too, at once, not to compose there but to show an AI the details. An agent given only the
 files and `opendaw reference` makes songs with it start to end: what got in its way was put right
 until nothing did.
 
@@ -43,10 +44,26 @@ The window, as the vision draws it:
   as it is written, lines numbered) or **view** (the file drawn). `--code` or `--view` opens every
   panel one way; otherwise the graph and the song open drawn, the pattern as code.
 - **Instruments**: the `graph` file; drawn, the graph as it wires the nodes, left to right into
-  `out`, nodes in no path dotted, in rows under it (as wide as it, no wider). Below it the picked node: its knobs, and its file.
+  `out`, nodes in no path dotted, in rows under it (as wide as it, no wider). A node's right-click
+  menu: Duplicate (its file copied under a name of its own, dotted until it is wired), Copy its
+  place (`nodes/bass.node`, to tell an AI). Below it the picked node, view or code: its knobs, or
+  its file. A knob is a ring drawn up to its starting value; dragged up or down (Shift: finely,
+  the wheel never turning it; by ratios over a range of a hundredfold or more) it is heard as it
+  turns, and its starting value is written into the node's file when the drag ends (only that
+  number: `= 900 hz` becomes `= 3968 hz`); while the song plays, a dot shows where its commands
+  have it.
 - **Commands**: the pattern picked in the song below (the first it plays, at first). Drawn: what
   it plays (patterns, sounds) at the top, its notes as a piano roll, a lane for each knob it moves
-  (ramps drawn in their shape), its tempo. The playhead follows the song into the pattern.
+  (ramps drawn in their shape), its tempo. The playhead follows the song into the pattern. A click
+  on an empty spot of the roll adds a note for the instrument picked (when it plays notes: the roll
+  is there for it even in an empty pattern), a grid step long; a note dragged moves in time and
+  pitch, its right end lengthens it; a block of what it plays dragged moves its `play`, the end of
+  its last time plays it more or fewer times. The grid is quarter beats, half beats or beats, by
+  the zoom. Delete (the pointer over one) or the right-click menu deletes a note or a block; the
+  menu also copies its place (`score/bass.pat:12`), and a block's opens its pattern. A right-click
+  on an empty spot plays a pattern there, or a new one (its name typed in the menu, Enter: four
+  beats, empty). The roll's pitches only grow while a pattern is shown, so a note added or moved
+  does not move the rows under the pointer.
 - **Zoom**, in the commands and the song alike: Ctrl+wheel or a trackpad's pinch, about a fifth a
   wheel notch, the beat under the pointer staying where it is; the names at the left stay there
   when the view is scrolled along.
@@ -55,7 +72,8 @@ The window, as the vision draws it:
   the commands, the ruler to play from there. The other patterns (played inside another, or by
   none) have no row, which would stay empty: they are in its Patterns menu (each saying which
   pattern plays it), and a pattern's own play boxes open them too. Its tempo and knob ramps are
-  in its code.
+  in its code. Its blocks are edited as a pattern's are, snapping to bars (to beats when a beat is
+  drawn wide enough); a right-click on an empty spot plays a pattern there, or a new one.
 - A bar at the top: play and stop (Space), from which beat, loop, where it is, where the sound
   goes. The files are read again a few times a second; a new version takes over while playing,
   and mistakes are listed while the last version that worked stays.
@@ -161,6 +179,21 @@ a file with a mistake is reported while the last good version goes on playing.
 - **Libraries:** `use "lib/NAME.lib"` in a node: a file of `fn`s and `object`s (and `use`s)
   inside the project becomes the node's; a mistake in it is given at its own line. The window and
   `--watch` see a library change.
+- **The views' edits are written at once, as in any DAW, and kept safe by a few rules.** The files
+  are the only truth: an edit rewrites a file and the window draws it again from there, keeping no
+  model of its own. An edit is made on the text the view was drawn from (the project keeps each
+  file's text) and written only if the file still holds it, whole (a new text next to it, then in
+  its place): else it is not made, and the bar says why. Only the words that change are
+  rewritten, the lines staying where their writer put them (a moved note keeps its line; a new one
+  goes among its instrument's, by time), numbers as short as they read. A drag writes once, when
+  it ends. Ctrl+Z takes the views' edits back and Ctrl+Shift+Z (or Ctrl+Y) makes them again, on
+  the Song page, refused when a file changed since. An edit goes through as an AI's does: a file
+  with code changes not saved asks at its Save (Keep mine or Take theirs). The log says each edit
+  as the AI would read it (`score/beat.pat:3: kick's note moved, beat 1 → 1.5`), with its lines;
+  the linked file's next answer ends with them; the reference and the linked file tell the AI to
+  read a file again before writing it whole. A knob turned while the song plays is heard at once
+  (the player is told; the song keeps where it starts), and its written start does not make a new
+  version take over: the notes sounding go on.
 - **Each node is a file of its own.** Several alike are copies of the file, what they share in a
   library. (Copies in the graph, `send2 is send`, were tried and taken out: one node, one file,
   keeps every node a file to open, and its knobs its own to turn.)
@@ -355,6 +388,7 @@ transposed), `set` and `ramp` (linear, exponential or smooth; values in beats or
 | `src/lang/vm.rs` | runs the instructions a sample at a time; delay lines, filters (state-variable, trapezoidal), envelopes, sounds |
 | `src/node.rs` | a whole node: its parts checked against each other, its sounds loaded |
 | `src/score.rs` | pattern files; note names |
+| `src/edit.rs` | edits of a file's text that touch only what changes: a word, an option, a line, a knob's starting value |
 | `src/project.rs` | the folder: every file loaded, the graph and every command checked against what it is sent to |
 | `src/timeline.rs` | patterns expanded into each other, the tempo map, what each node is told at which sample |
 | `src/engine.rs` | a `Song`: nodes in the graph's order, a block at a time; voices (allocation, stealing, ending), knobs and ramps, jumps that chase, the guard against invalid numbers, the cost of each node; `render` to a buffer, with its tail |
@@ -362,7 +396,7 @@ transposed), `set` and `ramp` (linear, exponential or smooth; values in beats or
 | `src/measure.rs` | peak, level, sound length, pitch (YIN, by FFT), brightness (spectral centroid) |
 | `src/listen.rs` | over time: stretches of beats, the notes heard, where two versions differ |
 | `src/tools.rs` | normalize, reverse, cut; quantize a pattern's text |
-| `src/window/` | the window: `app.rs` (reading the files again, playing, previews, the screenshot), `start.rs` (the start page), `layout.rs` (what the views draw), and a file per view: `sounds.rs`, `graph.rs`, `commands.rs`, `song.rs`; the Files page: `files.rs` (the tree, the code editor), `editor.rs` (the sound editor), `recorder.rs`, `browser.rs`, `log.rs`, `drafts.rs` (what is not saved yet); `theme.rs` (the look) |
+| `src/window/` | the window: `app.rs` (reading the files again, playing, previews, the screenshot), `start.rs` (the start page), `layout.rs` (what the views draw), `editing.rs` (the views' edits, as changes to the files' text), and a file per view: `sounds.rs`, `graph.rs`, `commands.rs`, `song.rs`; the Files page: `files.rs` (the tree, the code editor), `editor.rs` (the sound editor), `recorder.rs`, `browser.rs`, `log.rs`, `drafts.rs` (what is not saved yet); `theme.rs` (the look) |
 | `src/platform.rs` | what differs between systems: the program's folder, showing a folder, a display, the console a double-click brings on Windows |
 | `src/reference.rs`, `src/starter.rs` | the reference text; the starter project |
 | `src/link.rs` | the linked file: a terminal in the song's folder, for an AI |

@@ -51,7 +51,7 @@ The commands:
     opendaw sounds add . FILE          a sound copied into the song's sounds/, as WAV (a .node, .pat or .lib into its folder)
     opendaw help                       every command of the program
 
-Paths are inside the song's folder; `opendaw sounds`, `measure` and `compare` also read the favourite folders and files. The window plays every change to the song's files as soon as it is made.
+Paths are inside the song's folder; `opendaw sounds`, `measure` and `compare` also read the favourite folders and files. The window plays every change to the song's files as soon as it is made. The person changes a few things in the window too (notes, knobs, blocks): an answer ends by saying what they changed since the one before. Read a file again before you write it whole.
 
 "#
     )
@@ -397,6 +397,20 @@ fn answer(said: &str) -> String {
     format!("{ANSWER}\n{}\n{END}\n", if said.is_empty() { "(done)" } else { said })
 }
 
+/// An answer, with what the person changed in the window since the last (the files it says are
+/// not as the AI last read them).
+fn with_told(said: String, told: &[String]) -> String {
+    if told.is_empty() {
+        return said;
+    }
+    let list: Vec<String> = told.iter().map(|t| format!("- {t}")).collect();
+    format!(
+        "{}\n\nThe person changed in the window meanwhile (read these files again before writing them):\n{}",
+        said.trim_end(),
+        list.join("\n")
+    )
+}
+
 /// The window's side of the link: looks at the file now and then, clears away what was answered
 /// when new commands come, runs them one at a time, and puts each answer under its command.
 pub struct Follower {
@@ -409,6 +423,8 @@ pub struct Follower {
     running: Option<(Asked, mpsc::Receiver<String>)>,
     /// The commands run since the window last looked, each with what it printed (for its log).
     pub done: Vec<(String, String)>,
+    /// What the person changed in the window since the AI's last answer: said with the next.
+    pub told: Vec<String>,
 }
 
 impl Follower {
@@ -428,6 +444,7 @@ impl Follower {
             wrote: None,
             running: None,
             done: Vec::new(),
+            told: Vec::new(),
         };
         Ok(f)
     }
@@ -469,6 +486,7 @@ impl Follower {
             let asked = asked.clone();
             self.running = None;
             self.done.push((asked.line.clone(), said.clone()));
+            let said = with_told(said, &std::mem::take(&mut self.told));
             let text = self.read()?;
             if let Some(new) = with_answer(&text, &asked, &said) {
                 self.write(&text, new)?;
@@ -502,6 +520,13 @@ impl Follower {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_answer_says_what_the_person_changed_meanwhile() {
+        assert_eq!(super::with_told("ok\n".into(), &[]), "ok\n");
+        let said = super::with_told("ok\n".into(), &["score/a.pat:3: a note added".into()]);
+        assert!(said.starts_with("ok\n\nThe person changed") && said.ends_with("- score/a.pat:3: a note added"), "{said}");
+    }
+
     #[test]
     fn favourite_sounds_are_read_and_nothing_else_outside() {
         let d = std::env::temp_dir().join(format!("opendaw-link-fav-{}", std::process::id()));

@@ -1,11 +1,13 @@
 //! The instruments: the graph as the `graph` file wires it, sound going left to right into `out`
-//! (or the file itself, as code). Below it, the picked node as its file says it: its knobs, and
-//! the file itself.
+//! (or the file itself, as code); a node's right-click menu duplicates it. Below it, the picked
+//! node: its knobs (dragged up or down, they are heard as they turn, and their starting value is
+//! written into the node's file when the drag ends), or its file as code.
 
 use egui::{vec2, Align2, Color32, Rect, Sense, Stroke, StrokeKind};
 
+use super::editing;
 use super::layout::{graph, Placed};
-use super::{header, show_code, theme, Cx, FileText, Mode, View};
+use super::{header, show_code, theme, Ask, Cx, FileText, Mode, View};
 use crate::lang::parser::InKind;
 use crate::project::OUT;
 
@@ -17,11 +19,111 @@ pub struct Graph {
     mode: Mode,
     graph: FileText,
     node: FileText,
+    /// The picked node shown as its knobs (view) or its file (code).
+    node_mode: Mode,
+    /// A knob being turned: its node and name, where its drag is (0 to 1 along its range), and
+    /// its value now.
+    turning: Option<(String, String, f64, f64)>,
+    /// The node a right-click menu is for.
+    menu: Option<String>,
+}
+
+/// A knob's value along its range, 0 to 1: by ratios when the range spans a hundredfold or
+/// more (frequencies, times), else in steps alike.
+fn along(k: &crate::lang::parser::KnobDecl, v: f64) -> f64 {
+    if k.min > 0.0 && k.max / k.min >= 100.0 {
+        ((v / k.min).ln() / (k.max / k.min).ln()).clamp(0.0, 1.0)
+    } else {
+        ((v - k.min) / (k.max - k.min)).clamp(0.0, 1.0)
+    }
+}
+
+/// The value at `f` (0 to 1) along a knob's range, to as many decimals as a step of a thousandth
+/// of it shows.
+fn at_along(k: &crate::lang::parser::KnobDecl, f: f64) -> f64 {
+    let f = f.clamp(0.0, 1.0);
+    let (v, step) = if k.min > 0.0 && k.max / k.min >= 100.0 {
+        let v = k.min * (k.max / k.min).powf(f);
+        (v, v * (k.max / k.min).ln() / 1000.0)
+    } else {
+        (k.min + (k.max - k.min) * f, (k.max - k.min) / 1000.0)
+    };
+    let decimals = (-step.log10()).ceil().clamp(0.0, 6.0) as i32;
+    let scale = 10f64.powi(decimals);
+    ((v * scale).round() / scale).clamp(k.min, k.max)
 }
 
 impl Graph {
     pub fn new() -> Self {
-        Graph { mode: Mode::View, graph: FileText::default(), node: FileText::default() }
+        Graph { mode: Mode::View, graph: FileText::default(), node: FileText::default(), node_mode: Mode::View, turning: None, menu: None }
+    }
+
+    /// The picked node's knobs: a row each, its name, the knob (its starting value; while the song
+    /// plays, a dot where the commands have it now), its value.
+    fn knobs(&mut self, ui: &mut egui::Ui, cx: &mut Cx, project: &crate::project::Project, name: &str) {
+        let Some(node) = project.nodes.get(name) else { return };
+        if node.knobs.is_empty() {
+            ui.label(theme::quiet("no knobs"));
+            return;
+        }
+        let t = theme::palette(ui);
+        let live = cx.knobs.clone();
+        egui::ScrollArea::vertical().id_salt("knobs").auto_shrink([false, true]).show(ui, |ui| {
+            egui::Grid::new("knobs").spacing(vec2(12.0, 4.0)).show(ui, |ui| {
+                for (i, k) in node.knobs.iter().enumerate() {
+                    let turning = self.turning.as_ref().filter(|(n, kn, _, _)| n == name && kn == &k.name);
+                    let value = turning.map(|t| t.3).unwrap_or(k.default);
+                    ui.label(&k.name);
+                    let (resp, painter) = ui.allocate_painter(vec2(26.0, 26.0), Sense::click_and_drag());
+                    let resp = resp.on_hover_text(format!(
+                        "{} .. {}{}: drag up or down (Shift: finely)",
+                        k.min,
+                        k.max,
+                        k.unit.as_ref().map(|u| format!(" {u}")).unwrap_or_default()
+                    ));
+                    // The knob: a ring, the part up to its value drawn over it, a line to it.
+                    let c = resp.rect.center();
+                    let r = 11.0;
+                    let angle = |f: f64| std::f32::consts::PI * (0.75 + 1.5 * f as f32);
+                    let on = |f: f64, rr: f32| c + vec2(angle(f).cos(), angle(f).sin()) * rr;
+                    let ring = |to: f64| (0..=24).map(|s| on(to * s as f64 / 24.0, r)).collect::<Vec<_>>();
+                    painter.add(egui::Shape::line(ring(1.0), Stroke::new(1.0, t.line)));
+                    let f = along(k, value);
+                    let ink = if resp.hovered() || resp.dragged() { t.pick } else { t.content };
+                    painter.add(egui::Shape::line(ring(f), Stroke::new(3.0, ink)));
+                    painter.line_segment([c, on(f, r)], Stroke::new(2.0, t.fg));
+                    if let Some(now) = live.as_ref().and_then(|v| v.get(i)) {
+                        if (along(k, *now) - f).abs() > 0.004 {
+                            painter.circle_filled(on(along(k, *now), r), 3.0, t.accent);
+                        }
+                    }
+                    if resp.drag_started() {
+                        self.turning = Some((name.to_string(), k.name.clone(), f, k.default));
+                    }
+                    if resp.dragged() {
+                        if let Some(turn) = self.turning.as_mut().filter(|(n, kn, _, _)| n == name && kn == &k.name) {
+                            let fine = ui.input(|i| i.modifiers.shift);
+                            turn.2 = (turn.2 - resp.drag_delta().y as f64 / if fine { 2000.0 } else { 200.0 }).clamp(0.0, 1.0);
+                            let v = at_along(k, turn.2);
+                            if v != turn.3 {
+                                turn.3 = v;
+                                cx.asks.push(Ask::Turn { node: name.to_string(), knob: k.name.clone(), value: v });
+                            }
+                        }
+                    }
+                    if resp.drag_stopped() {
+                        if let Some((_, _, _, v)) = self.turning.take() {
+                            if let Some(change) = editing::knob_start(project, name, &k.name, v) {
+                                cx.asks.push(Ask::Write(change));
+                            }
+                        }
+                    }
+                    let shown = crate::edit::number(value);
+                    ui.label(format!("{shown}{}", k.unit.as_ref().map(|u| format!(" {u}")).unwrap_or_default()));
+                    ui.end_row();
+                }
+            });
+        });
     }
 
     pub fn showing(mut self, mode: Mode) -> Self {
@@ -30,7 +132,16 @@ impl Graph {
     }
 
     /// The graph, drawn: a box for each node, wires between them; click a node to pick it.
-    fn drawn(ui: &mut egui::Ui, cx: &mut Cx, project: &crate::project::Project, placed: &[Placed], size: egui::Vec2, height: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn drawn(
+        ui: &mut egui::Ui,
+        cx: &mut Cx,
+        project: &crate::project::Project,
+        placed: &[Placed],
+        size: egui::Vec2,
+        height: f32,
+        menu: &mut Option<String>,
+    ) {
         egui::ScrollArea::both().id_salt("graph").max_height(height).auto_shrink([false, true]).show(ui, |ui| {
             let (response, painter) = ui.allocate_painter(size.max(vec2(ui.available_width(), 120.0)), Sense::click());
             let origin = response.rect.min + vec2(8.0, 20.0);
@@ -97,12 +208,38 @@ impl Graph {
                 if response.clicked() && response.interact_pointer_pos().is_some_and(|q| r.contains(q)) && p.name != OUT {
                     clicked = Some(p.name.clone());
                 }
+                if response.secondary_clicked() && response.interact_pointer_pos().is_some_and(|q| r.contains(q)) && p.name != OUT {
+                    *menu = Some(p.name.clone());
+                }
             }
             // (over the first of those not in the graph, in the gap above it)
             if let Some(first) = placed.iter().find(|p| !p.wired) {
                 let at = rect_of(first, origin).left_top() - vec2(0.0, 3.0);
                 painter.text(at, Align2::LEFT_BOTTOM, "dotted: not in the graph", theme::mono(theme::SMALL), t.faint);
             }
+            if response.secondary_clicked()
+                && !placed.iter().any(|p| p.name != OUT && response.interact_pointer_pos().is_some_and(|q| rect_of(p, origin).contains(q)))
+            {
+                *menu = None;
+            }
+            // A node's menu: a copy of it (its file), where it is (for the AI).
+            response.context_menu(|ui| {
+                let Some(name) = menu.clone() else {
+                    ui.close();
+                    return;
+                };
+                let file = project.nodes.get(&name).map(|n| n.file.clone()).unwrap_or_default();
+                if ui.add(theme::item("Duplicate")).on_hover_text("its file copied, under a name of its own").clicked() {
+                    if let Some(change) = editing::duplicate_node(project, &name) {
+                        cx.asks.push(Ask::Write(change));
+                    }
+                    ui.close();
+                }
+                if ui.add(theme::item("Copy its place")).on_hover_text(format!("{file}: to tell your AI")).clicked() {
+                    ui.ctx().copy_text(file);
+                    ui.close();
+                }
+            });
             if let Some(name) = clicked {
                 *cx.node = Some(name);
             }
@@ -130,7 +267,7 @@ impl View for Graph {
         if self.mode == Mode::Code {
             show_code(ui, "graph code", self.graph.read(ui, project.root.join("graph")), height, "graph");
         } else {
-            Self::drawn(ui, cx, project, &placed, size, height);
+            Self::drawn(ui, cx, project, &placed, size, height, &mut self.menu);
         }
         ui.separator();
         let Some(name) = cx.node.clone() else {
@@ -141,23 +278,12 @@ impl View for Graph {
             *cx.node = None;
             return;
         };
-        ui.horizontal(|ui| {
-            ui.strong(&name);
-            ui.label(&node.file);
-        });
-        egui::Grid::new("knobs").spacing(egui::vec2(16.0, 4.0)).show(ui, |ui| {
-            for k in &node.knobs {
-                ui.label(&k.name);
-                ui.label(format!("{} .. {}", k.min, k.max));
-                ui.label(format!("starts at {}{}", k.default, k.unit.as_ref().map(|u| format!(" {u}")).unwrap_or_default()));
-                ui.end_row();
-            }
-        });
-        if node.knobs.is_empty() {
-            ui.label("no knobs");
+        let file = node.file.clone();
+        header(ui, &name, &file, &mut self.node_mode);
+        if self.node_mode == Mode::Code {
+            show_code(ui, "source", self.node.read(ui, project.root.join(&file)), f32::INFINITY, &file);
+        } else {
+            self.knobs(ui, cx, project, &name);
         }
-        // The file itself: the node is what it says.
-        ui.separator();
-        show_code(ui, "source", self.node.read(ui, project.root.join(&node.file)), f32::INFINITY, &node.file);
     }
 }

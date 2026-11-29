@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use super::browser::Browser;
 use super::commands::Commands;
+use super::editing::Change;
 use super::editor::Editor;
 use super::files::FilesPage;
 use super::graph::Graph;
@@ -72,6 +73,12 @@ pub struct App {
     /// last one linked.
     link_typed: Option<String>,
     link_last: String,
+    /// The person's edits in the views, to take back (Ctrl+Z) and to make again (Ctrl+Shift+Z).
+    undo: Vec<Change>,
+    redo: Vec<Change>,
+    /// A knob's new start was just written, already heard: the song playing keeps going (its
+    /// notes not starting again) instead of the new version taking over.
+    turned: bool,
 }
 
 impl App {
@@ -133,6 +140,9 @@ impl App {
             link: None,
             link_typed: None,
             link_last: String::new(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            turned: false,
             options,
         };
         if app.has_song() {
@@ -281,6 +291,8 @@ impl App {
             return;
         }
         self.signature = player::signature(&self.options.folder);
+        // (only the reload right after a knob's start was written keeps the song playing as it is)
+        let turned = std::mem::take(&mut self.turned);
         match project::load(&self.options.folder) {
             Ok(p) => {
                 self.mistakes.clear();
@@ -295,7 +307,9 @@ impl App {
                     self.pattern = first.or(other).unwrap_or_else(|| SONG.into());
                 }
                 let p = Arc::new(p);
-                if let (Some(player), Some(out)) = (&self.player, &self.output) {
+                if turned {
+                    // (the song playing has the knob's new start already)
+                } else if let (Some(player), Some(out)) = (&self.player, &self.output) {
                     match Song::new(&p, &Start::default(), None, out.rate) {
                         Ok(song) => {
                             player.swap(song);
@@ -326,6 +340,62 @@ impl App {
                 self.status = format!("playing from beat {from}");
             }
             Err(e) => self.status = e.to_string(),
+        }
+    }
+
+    /// A change made in a view, written if every file it touches still holds the text it was made
+    /// on (else not made: the files changed since they were drawn). Said in the log, and to the AI
+    /// with its next answer.
+    fn write(&mut self, change: &Change) -> bool {
+        let root = self.options.folder.clone();
+        for f in &change.files {
+            let now = std::fs::read_to_string(root.join(&f.file)).ok();
+            if now.as_deref() != f.from.as_deref() {
+                self.status = format!("{} changed since it was drawn: not made, look again", f.file);
+                return false;
+            }
+        }
+        for f in &change.files {
+            let path = root.join(&f.file);
+            let done = match &f.to {
+                Some(text) => write_whole(&path, text),
+                None => std::fs::remove_file(&path).map_err(|e| format!("{} could not be deleted: {e}", f.file)),
+            };
+            if let Err(e) = done {
+                self.status = e;
+                return false;
+            }
+        }
+        let files: Vec<(PathBuf, Option<&str>, Option<&str>)> =
+            change.files.iter().map(|f| (root.join(&f.file), f.from.as_deref(), f.to.as_deref())).collect();
+        self.log.edited(&change.said, &files);
+        if let Some(f) = &mut self.link {
+            f.told.push(change.said.clone());
+        }
+        if let Some((node, knob, _, value)) = &change.knob {
+            if let Some(player) = &self.player {
+                player.turn(node, knob, *value);
+                self.turned = true;
+            }
+        }
+        self.reload();
+        self.status = change.said.clone();
+        true
+    }
+
+    /// The last edit taken back (`back`), or the last taken back made again.
+    fn undo(&mut self, back: bool) {
+        let popped = if back { self.undo.pop() } else { self.redo.pop() };
+        let Some(change) = popped else {
+            self.status = if back { "nothing to undo".into() } else { "nothing to redo".into() };
+            return;
+        };
+        if back {
+            if self.write(&change.undone()) {
+                self.redo.push(change);
+            }
+        } else if self.write(&change) {
+            self.undo.push(change);
         }
     }
 
@@ -642,10 +712,26 @@ impl eframe::App for App {
         let heard = self.heard_file();
         self.editor.heard = self.heard_rows();
         let mut asks = Vec::new();
-        if ui.input(|i| i.key_pressed(egui::Key::Space)) && !ui.ctx().egui_wants_keyboard_input() {
+        let typing = ui.ctx().egui_wants_keyboard_input();
+        if ui.input(|i| i.key_pressed(egui::Key::Space)) && !typing {
             asks.push(if self.player.is_some() { Ask::Stop } else { Ask::Play { from: self.from } });
         }
+        // The views' edits taken back, and made again (on the Song page: the Files page's editors
+        // have their own).
+        if self.page == Page::Song && !typing {
+            let (z, y, shift) = ui.input(|i| {
+                let c = i.modifiers.command;
+                (c && i.key_pressed(egui::Key::Z), c && i.key_pressed(egui::Key::Y), i.modifiers.shift)
+            });
+            if z || y {
+                self.undo(z && !shift);
+            }
+        }
         let playhead = self.player.as_ref().map(|p| p.beat());
+        let knobs = match (&self.player, &self.node) {
+            (Some(p), Some(n)) => p.knobs(n),
+            _ => None,
+        };
         let back = egui::Panel::top("bar").show(ui, |ui| self.bar(ui, &mut asks)).inner;
         self.ask_link(&ui.ctx().clone());
         let project = self.project.clone();
@@ -656,6 +742,7 @@ impl eframe::App for App {
             pattern: &mut self.pattern,
             playhead,
             heard: heard.as_deref(),
+            knobs,
             asks: &mut asks,
         };
         if self.page == Page::Files {
@@ -762,6 +849,17 @@ impl eframe::App for App {
                     }
                 }
                 Ask::Page(p) => self.page = p,
+                Ask::Write(change) => {
+                    if self.write(&change) {
+                        self.undo.push(change);
+                        self.redo.clear();
+                    }
+                }
+                Ask::Turn { node, knob, value } => {
+                    if let Some(p) = &self.player {
+                        p.turn(&node, &knob, value);
+                    }
+                }
             }
         }
         self.ask_delete(&ui.ctx().clone());
@@ -772,6 +870,21 @@ impl eframe::App for App {
         }
         self.after_frame(ui);
     }
+}
+
+/// A file written whole, or not at all: its new text goes next to it first, then takes its place
+/// (so the player, and an AI, never read half of it).
+fn write_whole(path: &std::path::Path, text: &str) -> Result<(), String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let temp = path.with_file_name(format!(".{name}.{}.new", std::process::id()));
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made: {e}", dir.display()))?;
+    }
+    std::fs::write(&temp, text).map_err(|e| format!("{} could not be written: {e}", path.display()))?;
+    std::fs::rename(&temp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&temp);
+        format!("{} could not be written: {e}", path.display())
+    })
 }
 
 /// Whether the screenshot asked for was written (the window closes after it).

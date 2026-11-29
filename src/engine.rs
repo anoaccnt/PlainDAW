@@ -186,6 +186,8 @@ struct NodeRun {
     lanes: Vec<Ctx>,
     voices: Vec<Voice>,
     knobs: Vec<f64>,
+    /// What each knob starts at: as its code says, or as the window turned it since.
+    starts: Vec<f64>,
     ramps: Vec<Option<Ramp>>,
     actions: Vec<Timed>,
     next: usize,
@@ -271,6 +273,7 @@ impl NodeRun {
             heard: knobs.clone(),
             beat: vec![None; knobs.len()],
             past_end: None,
+            starts: knobs.clone(),
             knobs,
             lanes,
             voices,
@@ -347,8 +350,8 @@ impl NodeRun {
     fn chase(&mut self, frame: u64, rate: f64) {
         self.chased.clear();
         self.held.clear();
-        for (k, knob) in self.def.knobs.iter().enumerate() {
-            self.knobs[k] = knob.default;
+        for k in 0..self.knobs.len() {
+            self.knobs[k] = self.starts[k];
             self.ramps[k] = None;
             self.beat[k] = None;
         }
@@ -782,6 +785,26 @@ impl Song {
 
     pub fn beat_at(&self, frame: u64) -> f64 {
         self.tempo.beat(frame as f64 / self.rate)
+    }
+
+    /// A knob turned (in the window): it starts at `value` from now on, and has it now (until a
+    /// command moves it). False when there is no such node or knob.
+    pub fn turn(&mut self, node: &str, knob: &str, value: f64) -> bool {
+        let pos = self.pos;
+        let Some(run) = self.runs.iter_mut().find(|r| r.def.name == node) else { return false };
+        let Some(k) = run.def.knob(knob) else { return false };
+        let value = value.clamp(run.def.knobs[k].min, run.def.knobs[k].max);
+        run.starts[k] = value;
+        run.knobs[k] = value;
+        run.ramps[k] = None;
+        run.beat[k] = None;
+        run.hear(pos);
+        true
+    }
+
+    /// A node's knobs as its code hears them now (in their range).
+    pub fn knob_values(&self, node: &str) -> Option<Vec<f64>> {
+        self.runs.iter().find(|r| r.def.name == node).map(|r| r.heard.clone())
     }
 
     /// Every node's code interpreted from now on (the reference), not run compiled.

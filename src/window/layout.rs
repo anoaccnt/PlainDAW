@@ -76,6 +76,12 @@ pub struct Block {
     pub beats: f64,
     /// The row it is drawn on: one for each pattern, in the order they first play.
     pub row: usize,
+    /// Its `play` line in the song, where that starts, how many times it plays, and which time
+    /// this is (from 0).
+    pub line: usize,
+    pub start: f64,
+    pub times: u32,
+    pub k: u32,
 }
 
 /// The patterns the song plays, each repeat a block of its own.
@@ -99,7 +105,16 @@ pub fn song_blocks(p: &Project) -> Vec<Block> {
             }
         };
         for k in 0..*times {
-            out.push(Block { pattern: ev.target.clone(), beat: ev.time + k as f64 * one, beats: one, row });
+            out.push(Block {
+                pattern: ev.target.clone(),
+                beat: ev.time + k as f64 * one,
+                beats: one,
+                row,
+                line: ev.line,
+                start: ev.time,
+                times: *times,
+                k,
+            });
         }
     }
     out

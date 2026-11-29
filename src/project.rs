@@ -28,6 +28,9 @@ pub struct Project {
     pub nodes: BTreeMap<String, Arc<NodeDef>>,
     pub patterns: BTreeMap<String, Pattern>,
     pub edges: Vec<Edge>,
+    /// The text each file was read from (`graph`, `nodes/…`, `score/…`): what the window draws,
+    /// and edits.
+    pub texts: BTreeMap<String, Arc<str>>,
 }
 
 fn valid_name(name: &str) -> bool {
@@ -75,9 +78,12 @@ pub fn load(root: &Path) -> Result<Project, Vec<Diag>> {
         return Err(vec![Diag::new(format!("{} is not a project folder", root.display()))]);
     }
     let mut nodes = BTreeMap::new();
+    let mut texts: BTreeMap<String, Arc<str>> = BTreeMap::new();
     for (name, rel, path) in files(root, "nodes", "node", &mut errors) {
         match std::fs::read_to_string(&path) {
-            Ok(src) => match compile_node(&name, &rel, &src, Some(root)) {
+            Ok(src) => match compile_node(&name, &rel, &src, Some(root)).inspect(|_| {
+                texts.insert(rel.clone(), src.as_str().into());
+            }) {
                 Ok(node) => {
                     nodes.insert(name, Arc::new(node));
                 }
@@ -101,6 +107,7 @@ pub fn load(root: &Path) -> Result<Project, Vec<Diag>> {
         match std::fs::read_to_string(&path) {
             Ok(src) => match parse_pattern(&name, &rel, &src) {
                 Ok(p) => {
+                    texts.insert(rel.clone(), src.as_str().into());
                     patterns.insert(name, p);
                 }
                 Err(d) => errors.push(d),
@@ -118,7 +125,10 @@ pub fn load(root: &Path) -> Result<Project, Vec<Diag>> {
         },
         None => Vec::new(), // (no graph: nothing is heard, but the project can still be checked)
     };
-    let project = Project { root: root.to_path_buf(), nodes, patterns, edges };
+    if let Some(src) = &graph {
+        texts.insert("graph".into(), src.as_str().into());
+    }
+    let project = Project { root: root.to_path_buf(), nodes, patterns, edges, texts };
     if errors.is_empty() {
         errors.extend(project.check_graph());
         errors.extend(project.check_patterns());
