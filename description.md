@@ -195,7 +195,9 @@ a file with a mistake is reported while the last good version goes on playing.
   Sounds page's editing, any other text file in the editor: line numbers, the languages' words,
   numbers, quoted text and comments in colour (Soft; Terminal stays one ink), the open file's
   mistakes above it and marked on their lines (`8!`). Ctrl+S saves (the tree marks a file not
-  saved with `*`); the window plays it at once. A file changed outside while open is taken in
+  saved with `*`); the window plays it at once. Ctrl+wheel (or a pinch) over the code makes it
+  larger or smaller, about a point a notch, as a code editor does; the size is kept in
+  `settings.txt` next to the program (`code_size`) once it stays put. A file changed outside while open is taken in
   when it was not edited here; when it was, the person keeps theirs or takes the other. The
   main page stays read-only.
 - **The song's log**, at the bottom of the Files page: what the AI runs through the linked file

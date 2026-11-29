@@ -222,24 +222,30 @@ pub fn choose(ctx: &egui::Context, choice: Choice) {
     });
 }
 
-/// The theme kept in `settings.txt` next to the program (terminal, as the system, when none).
-pub fn kept() -> Choice {
+/// A setting kept in `settings.txt` next to the program (`name = value`, one a line).
+pub fn setting(name: &str) -> Option<String> {
     let text = std::fs::read_to_string(crate::platform::program_folder().join("settings.txt")).unwrap_or_default();
-    text.lines()
-        .filter_map(|l| l.split_once('='))
-        .find(|(k, _)| k.trim() == "theme")
-        .and_then(|(_, v)| Choice::parse(v))
-        .unwrap_or_default()
+    text.lines().filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == name).map(|(_, v)| v.trim().to_string())
 }
 
-/// Keeps a theme in `settings.txt` next to the program (its other lines left as they are).
-pub fn keep(choice: Choice) -> Result<(), String> {
+/// Keeps a setting in `settings.txt` next to the program (its other lines left as they are).
+pub fn set_setting(name: &str, value: &str) -> Result<(), String> {
     let file = crate::platform::program_folder().join("settings.txt");
     let text = std::fs::read_to_string(&file).unwrap_or_else(|_| "# openDAW's settings, one a line: name = value.\n".into());
     let mut lines: Vec<String> =
-        text.lines().filter(|l| l.split_once('=').is_none_or(|(k, _)| k.trim() != "theme")).map(String::from).collect();
-    lines.push(format!("theme = {}", choice.name()));
+        text.lines().filter(|l| l.split_once('=').is_none_or(|(k, _)| k.trim() != name)).map(String::from).collect();
+    lines.push(format!("{name} = {value}"));
     std::fs::write(&file, lines.join("\n") + "\n").map_err(|e| format!("{} could not be written: {e}", file.display()))
+}
+
+/// The theme kept (terminal, as the system, when none).
+pub fn kept() -> Choice {
+    setting("theme").and_then(|v| Choice::parse(&v)).unwrap_or_default()
+}
+
+/// Keeps a theme.
+pub fn keep(choice: Choice) -> Result<(), String> {
+    set_setting("theme", choice.name())
 }
 
 /// An item of a menu: its text alone, framed only under the pointer.

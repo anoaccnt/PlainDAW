@@ -12,6 +12,10 @@ use egui::text::{LayoutJob, TextFormat};
 use super::{theme, Ask};
 use crate::error::Diag;
 
+/// How small and how large the code can be made.
+const MIN_SIZE: f32 = 7.0;
+const MAX_SIZE: f32 = 40.0;
+
 /// A file open in the editor.
 struct Open {
     path: PathBuf,
@@ -32,6 +36,10 @@ pub struct FilesPage {
     open: Option<Open>,
     /// A new file's path being typed (from the song's folder).
     naming: Option<String>,
+    /// The code's size (Ctrl+wheel, or a pinch, over it), and when it last changed (it is kept
+    /// once it has stayed put a moment).
+    size: f32,
+    sized: Option<std::time::Instant>,
     /// What it has to say (taken by the app into its bar), and the files saved here (for the log).
     pub said: Option<String>,
     pub saved: Vec<(PathBuf, String, String)>,
@@ -45,7 +53,8 @@ fn read_text(path: &Path) -> Result<String, String> {
 
 impl FilesPage {
     pub fn new(folder: &Path) -> Self {
-        FilesPage { folder: folder.to_path_buf(), ..Default::default() }
+        let size = theme::setting("code_size").and_then(|v| v.parse::<f32>().ok()).filter(|s| (MIN_SIZE..=MAX_SIZE).contains(s));
+        FilesPage { folder: folder.to_path_buf(), size: size.unwrap_or(theme::BODY), ..Default::default() }
     }
 
     pub fn open(&mut self, path: &Path) {
@@ -239,7 +248,20 @@ impl FilesPage {
             ui.colored_label(t.bad, format!("{}:{}: {}", d.line, d.col, d.message));
         }
         let bad_lines: Vec<usize> = own.iter().map(|d| d.line).collect();
-        let font = theme::mono(theme::BODY);
+        // Ctrl+wheel (or a pinch) over the code: larger or smaller, as in a code editor.
+        if ui.rect_contains_pointer(ui.available_rect_before_wrap()) {
+            let zoom = ui.input(|i| i.zoom_delta());
+            if zoom != 1.0 {
+                // (about a point a notch, as a code editor does; a pinch, smoothly)
+                self.size = (self.size + 5.5 * zoom.ln()).clamp(MIN_SIZE, MAX_SIZE);
+                self.sized = Some(std::time::Instant::now());
+            }
+        }
+        if self.sized.is_some_and(|t| t.elapsed().as_secs_f32() > 0.5) {
+            self.sized = None;
+            let _ = theme::set_setting("code_size", &format!("{:.1}", self.size));
+        }
+        let font = theme::mono(self.size);
         let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _wrap: f32| -> Arc<egui::Galley> {
             let job = colour(text.as_str(), &font, &theme::palette(ui), &rel);
             ui.fonts_mut(|f| f.layout_job(job))
@@ -247,7 +269,7 @@ impl FilesPage {
         egui::ScrollArea::both().id_salt("file").auto_shrink([false, false]).show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 let lines = o.text.lines().count().max(1);
-                let gutter = 10.0 + 8.0 * (lines.to_string().len() as f32);
+                let gutter = 10.0 + 0.62 * font.size * (lines.to_string().len() as f32 + 1.0);
                 let (gutter_rect, _) = ui.allocate_exact_size(egui::vec2(gutter, 0.0), egui::Sense::hover());
                 let out = egui::TextEdit::multiline(&mut o.text)
                     .code_editor()
