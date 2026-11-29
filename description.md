@@ -161,6 +161,27 @@ a file with a mistake is reported while the last good version goes on playing.
   song's tempo. The
   score stays a flat list of commands: loops, variables and generators belong to an AI's own
   scripts, so that every line can be edited in the views later.
+- **The window has pages**, switched in its bar: Song (the sounds, the instruments, the commands,
+  the song along the bottom) and Sounds. `open --page sounds` opens on it.
+- **The Sounds page fills the song's sounds.** At its side, the song's sounds (click to hear one,
+  drag one to Editing, drop a sound from the computer on them to copy it in). The rest:
+  - a browser of the computer's sound files, as svGUI's: folders that hold none hidden (found
+    out in the background), a path to type, Up, favourite folders and files (`[*]`, kept in
+    `favourites.txt` next to the program); a click hears a sound (read in the background); a
+    double-click, the button, or dragging it onto the song's sounds copies it into `takes/`
+    (a WAV as it is; AIFF, FLAC, MP3 and OGG decoded, with symphonia, and written as WAV);
+  - recording: an input, Record and Stop, a level meter, the song playing along when asked;
+    what is recorded goes into `takes/recording.wav` (then `recording-2.wav` …), kept in memory
+    until it stops, so that the files do not change while it records;
+  - editing: a sound dragged in is drawn (both sides); dragging across it chooses a part; Keep,
+    Delete, Fade in, Fade out, ±3 dB, Normalize, Reverse (the part, or the whole sound), Undo;
+    saved as a new take (`NAME-edit.wav`), or over the old one (a take of the song only, never
+    a file elsewhere; a second click to be sure).
+- **The AI does what the Sounds page does, through commands:** `opendaw sounds` (the
+  favourites), `sounds list`, `sounds find`, `measure FILE` (any of the kinds), `sounds add SONG
+  FILE`, and `tool cut|remove|fade|gain|normalize|reverse`. Through the linked file it reads the
+  favourite folders and files (only with those commands, which only read) and nothing else of
+  the computer; a sound is copied into its song, nowhere else.
 - **`check` points out a node that patterns play but no path brings to `out`**: not a mistake (a
   node can be listened to alone), but most likely one. Names suggested for a typo count two
   letters swapped as one slip (`kye` → `key`).

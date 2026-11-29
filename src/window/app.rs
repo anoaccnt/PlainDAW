@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use super::browser::Browser;
 use super::commands::Commands;
+use super::editor::Editor;
 use super::graph::Graph;
 use super::layout::{song_blocks, Block};
 use super::recorder::RecordPanel;
@@ -41,6 +42,7 @@ pub struct App {
     /// The Sounds page's browser, made the first time the page is shown.
     browser: Option<Browser>,
     recorder: RecordPanel,
+    editor: Editor,
     from: f64,
     looping: bool,
     status: String,
@@ -105,6 +107,7 @@ impl App {
             page: options.page,
             browser: None,
             recorder: RecordPanel::default(),
+            editor: Editor::default(),
             from: 0.0,
             looping: false,
             status: String::new(),
@@ -490,7 +493,8 @@ impl eframe::App for App {
             }
             Page::Sounds => {
                 let (folder, from) = (self.options.folder.clone(), self.from);
-                let recorder = &mut self.recorder;
+                let (recorder, editor) = (&mut self.recorder, &mut self.editor);
+                egui::Panel::bottom("editing").resizable(true).default_size(260.0).show(ui, |ui| editor.show(ui, &folder, cx.asks));
                 egui::Panel::bottom("recording").show(ui, |ui| recorder.show(ui, &folder, from, cx.asks));
                 let browser = self.browser.get_or_insert_with(Browser::new);
                 egui::CentralPanel::default().show(ui, |ui| browser.show(ui, cx.asks));
@@ -506,7 +510,7 @@ impl eframe::App for App {
             painter.rect_filled(rect, 0.0, t.fg);
             painter.galley(rect.min + egui::vec2(6.0, 3.0), galley, t.bg);
         }
-        if let Some(said) = self.recorder.said.take() {
+        if let Some(said) = self.recorder.said.take().or_else(|| self.editor.said.take()) {
             self.status = said;
         }
         for ask in asks {
@@ -519,6 +523,14 @@ impl eframe::App for App {
                 }
                 Ask::Preview(path) => self.preview(path),
                 Ask::AddSound(path) => self.add_sound(&path),
+                Ask::Hear(sound) => {
+                    self.player = None;
+                    self.preview = None;
+                    if let Some(out) = &self.output {
+                        let (l, r, rate) = (*sound).clone();
+                        self.preview = Some(SoundPlayer::start(l, r, rate, out));
+                    }
+                }
                 Ask::Page(p) => self.page = p,
             }
         }

@@ -453,8 +453,9 @@ Examples:
   `--from` to `--to` (seconds); `remove` takes that part out; `fade` takes `--in SECONDS` (from
   silence at the start) and `--out SECONDS` (to silence at the end); `gain` takes `--db DB`;
   `normalize` takes `--peak DB` (-1 if not said).
-- `opendaw sounds`: the person's favourite sound folders and files (kept on the Sounds page): the
-  sounds you may pick from, outside the song. `opendaw sounds find WORD…` gives the sound files
+- `opendaw sounds`: the person's favourite sound folders and files (made favourites on the
+  window's Sounds page, where the person also records and edits): the sounds you may pick from,
+  outside the song. When there are none, ask the person to make their sample folders favourites. `opendaw sounds find WORD…` gives the sound files
   there whose names hold every word (`find kick 808`); `opendaw sounds list FOLDER` what a folder
   holds (folders, and sound files with their lengths); `opendaw measure FILE` hears one (WAV,
   AIFF, FLAC, MP3, OGG); `opendaw sounds add SONG FILE [--as NAME]` copies it into the song's

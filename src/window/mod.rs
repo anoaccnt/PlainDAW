@@ -8,6 +8,7 @@
 mod app;
 mod browser;
 mod commands;
+mod editor;
 mod graph;
 pub mod layout;
 mod recorder;
@@ -32,6 +33,8 @@ pub enum Ask {
     Preview(PathBuf),
     /// Copy a sound file into the song's `takes/`.
     AddSound(PathBuf),
+    /// Hear a sound (one being edited).
+    Hear(std::sync::Arc<crate::sounds::Sound>),
     /// Show another page.
     Page(Page),
 }
@@ -78,6 +81,10 @@ pub fn draw_all(ui: &mut egui::Ui, cx: &mut Cx, folder: &std::path::Path) {
     for v in &mut views {
         v.show(ui, cx);
     }
+    // The Sounds page's own (not recording: it asks the sound card for its inputs).
+    let favourites = crate::sounds::Favourites::load(&folder.join("no-favourites.txt"));
+    browser::Browser::with(favourites).show(ui, cx.asks);
+    editor::Editor::default().show(ui, folder, cx.asks);
 }
 
 /// How a panel shows its file: every panel that draws a file can show the file itself instead.

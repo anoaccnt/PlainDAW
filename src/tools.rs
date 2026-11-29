@@ -33,6 +33,13 @@ pub fn cut(left: &[f32], right: &[f32], rate: u32, from: f64, to: Option<f64>) -
             n as f64 / rate as f64
         ));
     }
+    Ok(keep(left, right, rate, a, b))
+}
+
+/// The samples from `a` to `b` kept, with 5 ms fades at the edges that were cut.
+pub fn keep(left: &[f32], right: &[f32], rate: u32, a: usize, b: usize) -> (Vec<f32>, Vec<f32>) {
+    let n = left.len();
+    let (a, b) = (a.min(n), b.min(n));
     let (mut l, mut r) = (left[a..b].to_vec(), right[a..b].to_vec());
     let fade = ((0.005 * rate as f64) as usize).min((b - a) / 2);
     for i in 0..fade {
@@ -47,7 +54,7 @@ pub fn cut(left: &[f32], right: &[f32], rate: u32, from: f64, to: Option<f64>) -
             r[k] *= g;
         }
     }
-    Ok((l, r))
+    (l, r)
 }
 
 /// The part from `from` to `to` seconds taken out, what was on either side joined (with 5 ms
@@ -62,6 +69,13 @@ pub fn remove(left: &[f32], right: &[f32], rate: u32, from: f64, to: f64) -> Res
     if a == 0 && b == n {
         return Err("that is the whole take: nothing would be left".into());
     }
+    Ok(take_out(left, right, rate, a, b))
+}
+
+/// The samples from `a` to `b` taken out, with 5 ms fades on either side of the join.
+pub fn take_out(left: &[f32], right: &[f32], rate: u32, a: usize, b: usize) -> (Vec<f32>, Vec<f32>) {
+    let n = left.len();
+    let (a, b) = (a.min(n), b.min(n).max(a.min(n)));
     let (mut l, mut r) = ([&left[..a], &left[b..]].concat(), [&right[..a], &right[b..]].concat());
     let fade = (0.005 * rate as f64) as usize;
     let (before, after) = (fade.min(a), fade.min(n - b));
@@ -75,7 +89,7 @@ pub fn remove(left: &[f32], right: &[f32], rate: u32, from: f64, to: f64) -> Res
         l[a + i] *= g;
         r[a + i] *= g;
     }
-    Ok((l, r))
+    (l, r)
 }
 
 /// The samples from `a` to `b` (a range of the take) faded in (`rising`: from silence to the
