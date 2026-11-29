@@ -1,11 +1,13 @@
-//! The song along the bottom: song.pat, laid out (or the file itself, as code). Each pattern a
-//! row, every time the song plays it a block. Click a block or a name to see that pattern in the
-//! commands; click the ruler to play from there.
+//! The song along the bottom: song.pat, laid out (or the file itself, as code). A row for each
+//! pattern the song plays, a block for every time it plays it. Click a block or a name to see that
+//! pattern in the commands; click the ruler to play from there. The other patterns (played inside
+//! another, or not at all) are in its Patterns menu.
 
 use egui::{pos2, vec2, Align2, Rect, Sense, Stroke, StrokeKind};
 
-use super::{header, show_code, theme, Ask, Cx, FileText, Mode, TimeZoom, View};
+use super::{header_with, show_code, theme, Ask, Cx, FileText, Mode, TimeZoom, View};
 use crate::project::SONG;
+use crate::score::Verb;
 
 const NAMES: f32 = 84.0;
 const RULER: f32 = 16.0;
@@ -32,24 +34,38 @@ impl View for Song {
     fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let Some(project) = cx.project else { return };
         let file = project.patterns.get(SONG).map(|p| p.file.clone()).unwrap_or_else(|| format!("score/{SONG}.pat"));
-        header(ui, "Song", &file, &mut self.mode);
+        let picked = &mut *cx.pattern;
+        header_with(ui, "Song", &file, &mut self.mode, |ui| {
+            ui.menu_button("Patterns", |ui| {
+                for name in project.patterns.keys().filter(|n| n.as_str() != SONG) {
+                    let by: Vec<&str> = project
+                        .patterns
+                        .iter()
+                        .filter(|(_, p)| p.events.iter().any(|e| matches!(e.verb, Verb::Play { .. }) && &e.target == name))
+                        .map(|(n, _)| n.as_str())
+                        .collect();
+                    let said = if by.is_empty() { "played by no pattern".to_string() } else { format!("played by {}", by.join(", ")) };
+                    if ui.add(theme::item(name.as_str())).on_hover_text(said).clicked() {
+                        *picked = name.clone();
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_hover_text("every pattern: those inside another, or played by none, too");
+        });
         if self.mode == Mode::Code {
             show_code(ui, "song code", self.text.read(ui, project.root.join(&file)), f32::INFINITY);
             return;
         }
-        // A row for each pattern: first those the song plays, in the order they first play; then
-        // the others (no blocks: the song does not play them), so that every pattern can be opened.
+        // A row for each pattern the song plays, in the order they first play (the others are in
+        // the Patterns menu: a row would stay empty).
         let mut rows: Vec<String> = Vec::new();
         for b in cx.blocks {
             if rows.len() <= b.row {
                 rows.resize(b.row + 1, String::new());
             }
             rows[b.row] = b.pattern.clone();
-        }
-        for name in project.patterns.keys() {
-            if name != SONG && !rows.contains(name) {
-                rows.push(name.clone());
-            }
         }
         let length = project.patterns.get(SONG).map(|_| project.pattern_length(SONG, &mut Vec::new()).unwrap_or(0.0)).unwrap_or(0.0);
         let area = self.zoom.area(ui, NAMES, egui::ScrollArea::both().id_salt("song").auto_shrink([false, true]));

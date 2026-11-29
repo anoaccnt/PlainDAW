@@ -47,10 +47,12 @@ The window, as the vision draws it:
 - **Zoom**, in the commands and the song alike: Ctrl+wheel or a trackpad's pinch, about a fifth a
   wheel notch, the beat under the pointer staying where it is; the names at the left stay there
   when the view is scrolled along.
-- **The song** along the bottom: `song.pat`, and only there. Drawn: a row for each pattern, every
-  time the song plays it a block (patterns it does not play get a row with no blocks). Click a
-  block or a name to see that pattern in the commands, the ruler to play from there. Its tempo
-  and knob ramps are in its code.
+- **The song** along the bottom: `song.pat`, and only there. Drawn: a row for each pattern the
+  song plays, a block for every time it plays it. Click a block or a name to see that pattern in
+  the commands, the ruler to play from there. The other patterns (played inside another, or by
+  none) have no row, which would stay empty: they are in its Patterns menu (each saying which
+  pattern plays it), and a pattern's own play boxes open them too. Its tempo and knob ramps are
+  in its code.
 - A bar at the top: play and stop (Space), from which beat, loop, where it is, where the sound
   goes. The files are read again a few times a second; a new version takes over while playing,
   and mistakes are listed while the last version that worked stays.

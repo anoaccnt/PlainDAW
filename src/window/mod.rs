@@ -103,9 +103,15 @@ pub enum Mode {
 /// A panel's first line: what it is, its file, and at the right the switch between the file as
 /// code and drawn (the one shown, inverted). The same in every panel.
 pub(crate) fn header(ui: &mut egui::Ui, title: &str, file: &str, mode: &mut Mode) {
+    header_with(ui, title, file, mode, |_| {});
+}
+
+/// The same, with something of the panel's own after its file (a menu).
+pub(crate) fn header_with(ui: &mut egui::Ui, title: &str, file: &str, mode: &mut Mode, extra: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         ui.heading(title);
         ui.label(file);
+        extra(ui);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.selectable_value(mode, Mode::View, "view").on_hover_text("the file, drawn");
             ui.selectable_value(mode, Mode::Code, "code").on_hover_text("the file, as it is written");
