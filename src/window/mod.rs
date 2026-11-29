@@ -34,8 +34,9 @@ pub enum Ask {
     Stop,
     /// Hear a sound file.
     Preview(PathBuf),
-    /// Copy a sound file into the song's `sounds/`.
-    AddSound(PathBuf),
+    /// Copy a file from the computer into the song: a sound into `sounds/`, an openDAW file into
+    /// its own folder.
+    CopyIn(PathBuf),
     /// Edit a sound file (in the sound editor, on the Files page).
     Edit(PathBuf),
     /// Drop a file's changes not saved, its draft (once the person is sure).

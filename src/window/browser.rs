@@ -1,8 +1,11 @@
-//! The browser of the computer's sound files, beside the sound editor, as svGUI's. Folders that hold none are
-//! hidden (found out in the background); a path can be typed; folders and files can be made
-//! favourites (kept next to the program: an AI sees them, and nothing else of the computer). A
-//! click hears a sound; a double-click, the button, or dragging it onto the song's sounds copies it
-//! into the song's `sounds/`. It only reads: the one thing it writes is the copy, in the song.
+//! The browser of the computer's sound files and openDAW files (`.node`, `.pat`, `.lib`: from
+//! other songs), at the side of the Files page, as svGUI's. Folders that hold none are hidden
+//! (found out in the background); a path can be typed, Songs goes to the songs' folder; folders and
+//! files can be made favourites (kept next to the program: an AI sees them, and nothing else of the
+//! computer). A click hears a sound; a double-click, the button, or dragging it onto the song's
+//! files copies it into the song (a sound into `sounds/`, an openDAW file into its own folder, only
+//! the file); a sound dragged onto the sound editor is a row. It only reads: the one thing it
+//! writes is the copy, in the song.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -13,7 +16,7 @@ use crate::sounds::{self, Entry, Favourites};
 
 /// What the background finds out about a folder's entries.
 enum Found {
-    /// Whether a folder holds a sound somewhere below it.
+    /// Whether a folder holds a sound or an openDAW file somewhere below it.
     Holds(PathBuf, bool),
     /// How long a sound file lasts.
     Lasts(PathBuf, f64),
@@ -93,7 +96,7 @@ impl Browser {
                     continue;
                 }
                 let answer = if folder {
-                    Found::Holds(path.clone(), sounds::holds_sounds(&path, &mut 2000))
+                    Found::Holds(path.clone(), sounds::holds_files(&path, &mut 2000))
                 } else {
                     match sounds::seconds(&path) {
                         Some(s) => Found::Lasts(path.clone(), s),
@@ -135,7 +138,7 @@ impl Browser {
         }
     }
 
-    /// One row: a star, then a folder to go into or a sound to hear, copy or drag.
+    /// One row: a star, then a folder to go into, or a file to copy or drag (a sound, also to hear).
     fn row(&mut self, ui: &mut egui::Ui, entry: &Entry, full_name: bool, asks: &mut Vec<Ask>) {
         ui.horizontal(|ui| {
             self.star(ui, &entry.path);
@@ -148,18 +151,25 @@ impl Browser {
             }
             let lasts = self.lasts.get(&entry.path).map(|s| format!("   {s:.2} s")).unwrap_or_default();
             let picked = self.picked.as_deref() == Some(entry.path.as_path());
+            let sound = sounds::is_sound(&entry.path);
             let r = ui
                 .add(egui::Button::selectable(picked, format!("{name}{lasts}")).truncate())
                 .interact(egui::Sense::click_and_drag())
-                .on_hover_text("click: hear · double-click, or drag onto the song's sounds: copy into the song");
+                .on_hover_text(if sound {
+                    "click: hear · double-click, or drag onto the song's files: copy into the song"
+                } else {
+                    "double-click, or drag onto the song's files: copy into the song (only this file)"
+                });
             if r.drag_started() {
                 egui::DragAndDrop::set_payload(ui.ctx(), Dragged(entry.path.clone()));
             }
             if r.double_clicked() {
-                asks.push(Ask::AddSound(entry.path.clone()));
+                asks.push(Ask::CopyIn(entry.path.clone()));
             } else if r.clicked() {
                 self.picked = Some(entry.path.clone());
-                asks.push(Ask::Preview(entry.path.clone()));
+                if sound {
+                    asks.push(Ask::Preview(entry.path.clone()));
+                }
             }
         });
     }
@@ -170,6 +180,9 @@ impl Browser {
         ui.horizontal(|ui| {
             if ui.selectable_label(self.only_favourites, "Favourites").on_hover_text("the favourite folders and files").clicked() {
                 self.only_favourites = !self.only_favourites;
+            }
+            if ui.button("Songs").on_hover_text("the songs' folder: files from another song").clicked() {
+                self.go(&crate::platform::songs_folder());
             }
             if ui.button("Up").on_hover_text("the folder this one is in").clicked() {
                 if let Some(up) = self.at.parent().map(Path::to_path_buf) {
@@ -231,7 +244,7 @@ impl Browser {
                 self.row(ui, e, false, asks);
             }
             if shown == 0 && self.trouble.is_none() {
-                ui.weak("no sound files here");
+                ui.weak("nothing to copy here");
             }
         });
         ui.horizontal(|ui| {
@@ -242,10 +255,10 @@ impl Browser {
             };
             if ui
                 .add_enabled(picked.is_some(), egui::Button::new(label))
-                .on_hover_text("WAV, AIFF, FLAC, MP3 or OGG: copied as WAV")
+                .on_hover_text("a sound (WAV, AIFF, FLAC, MP3, OGG: as WAV) into sounds/; a .node, .pat or .lib into its folder")
                 .clicked()
             {
-                asks.push(Ask::AddSound(picked.unwrap()));
+                asks.push(Ask::CopyIn(picked.unwrap()));
             }
         });
     }

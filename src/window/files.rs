@@ -331,7 +331,7 @@ impl FilesPage {
         }
         if let Some(d) = zone.dnd_release_payload::<Dragged>() {
             if !d.0.starts_with(&self.folder) {
-                asks.push(Ask::AddSound(d.0.clone()));
+                asks.push(Ask::CopyIn(d.0.clone()));
             }
         }
     }

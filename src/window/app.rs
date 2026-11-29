@@ -495,10 +495,12 @@ impl App {
         }
     }
 
-    /// A sound from the computer copied into the song's sounds.
-    fn add_sound(&mut self, path: &std::path::Path) {
+    /// A file from the computer copied into the song: a sound into its sounds, an openDAW file
+    /// into its folder (only the file).
+    fn copy_in(&mut self, path: &std::path::Path) {
         self.status = match crate::sounds::add(&self.options.folder, path, None) {
-            Ok(to) => format!("copied into {to}: a node plays it with sound NAME \"{to}\""),
+            Ok(to) if crate::sounds::is_sound(path) => format!("copied into {to}: a node plays it with sound NAME \"{to}\""),
+            Ok(to) => format!("copied into {to}"),
             Err(e) => e,
         };
     }
@@ -656,16 +658,17 @@ impl eframe::App for App {
                 let (files, diags) = (&mut self.files, &self.diags);
                 (files.showing, files.editing) = (self.editor.shown(), self.editor.unsaved());
                 egui::Panel::left("files").resizable(true).default_size(240.0).show(ui, |ui| files.show_tree(ui, cx.asks));
+                // At the side, whatever is open: recording, and the computer's files to copy in.
+                let from = self.from;
+                let browser = self.browser.get_or_insert_with(Browser::new);
+                let recorder = &mut self.recorder;
+                egui::Panel::right("browser").resizable(true).default_size(360.0).show(ui, |ui| {
+                    recorder.show(ui, from, cx.asks);
+                    ui.separator();
+                    browser.show(ui, cx.asks);
+                });
                 if files.sound {
-                    // A sound open: the sound editor; at its side, recording and the computer's sounds.
-                    let (folder, from) = (self.options.folder.clone(), self.from);
-                    let (recorder, editor) = (&mut self.recorder, &mut self.editor);
-                    let browser = self.browser.get_or_insert_with(Browser::new);
-                    egui::Panel::right("browser").resizable(true).default_size(360.0).show(ui, |ui| {
-                        recorder.show(ui, from, cx.asks);
-                        ui.separator();
-                        browser.show(ui, cx.asks);
-                    });
+                    let (folder, editor) = (self.options.folder.clone(), &mut self.editor);
                     egui::CentralPanel::default().show(ui, |ui| editor.show(ui, &folder, cx.asks));
                 } else {
                     egui::CentralPanel::default().show(ui, |ui| files.show_editor(ui, diags));
@@ -689,6 +692,7 @@ impl eframe::App for App {
         }
         if let Some(sound) = self.recorder.recorded.take() {
             self.editor.add_recording(sound);
+            self.files.sound = true;
         }
         if let Some(said) = self.recorder.said.take().or_else(|| self.editor.said.take()).or_else(|| self.files.said.take()) {
             self.status = said;
@@ -702,7 +706,7 @@ impl eframe::App for App {
                     self.status = "stopped".into();
                 }
                 Ask::Preview(path) => self.preview(path),
-                Ask::AddSound(path) => self.add_sound(&path),
+                Ask::CopyIn(path) => self.copy_in(&path),
                 Ask::Edit(path) => {
                     // A sound: in the sound editor, on the Files page.
                     self.page = Page::Files;

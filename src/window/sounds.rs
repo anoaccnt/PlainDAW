@@ -112,7 +112,7 @@ impl View for Sounds {
         }
         if let Some(d) = zone.dnd_release_payload::<Dragged>() {
             if !d.0.starts_with(&self.folder) {
-                cx.asks.push(Ask::AddSound(d.0.clone()));
+                cx.asks.push(Ask::CopyIn(d.0.clone()));
             }
         }
     }

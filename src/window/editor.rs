@@ -719,10 +719,11 @@ impl Editor {
         }
         // A sound dropped here: a row, from where it is dropped.
         let zone = ui.interact(area, ui.scope_id().with("edit-drop"), egui::Sense::hover());
-        if zone.dnd_hover_payload::<Dragged>().is_some() {
+        // (only a sound: an openDAW file is copied onto the song's files)
+        if zone.dnd_hover_payload::<Dragged>().is_some_and(|d| crate::sounds::is_sound(&d.0)) {
             ui.painter().rect_stroke(area.shrink(2.0), t.round, egui::Stroke::new(2.0, t.pick), egui::StrokeKind::Inside);
         }
-        if let Some(d) = zone.dnd_release_payload::<Dragged>() {
+        if let Some(d) = zone.dnd_release_payload::<Dragged>().filter(|d| crate::sounds::is_sound(&d.0)) {
             self.add_file(&d.0, drop_at, song);
         }
     }

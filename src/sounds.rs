@@ -1,6 +1,8 @@
-//! Sound files on the computer: what a folder holds, a search, a sound copied into a song's
-//! `sounds/`, and the favourite folders and files the person keeps (in a file next to the program,
-//! one path a line). An AI that has only the linked file sees the favourites and nothing else.
+//! Sound files on the computer, and openDAW's own files (`.node`, `.pat`, `.lib`, as from another
+//! song): what a folder holds, a search, a file copied into a song (a sound into `sounds/`, the
+//! others into their own folders), and the favourite folders and files the person keeps (in a file
+//! next to the program, one path a line). An AI that has only the linked file sees the favourites
+//! and nothing else.
 
 use std::path::{Path, PathBuf};
 
@@ -12,6 +14,20 @@ pub const KINDS: [&str; 6] = ["wav", "aif", "aiff", "flac", "mp3", "ogg"];
 
 pub fn is_sound(path: &Path) -> bool {
     path.extension().and_then(|x| x.to_str()).is_some_and(|x| KINDS.iter().any(|k| x.eq_ignore_ascii_case(k)))
+}
+
+/// openDAW's own files, and the song's folder each kind goes in.
+pub const OWN: [(&str, &str); 3] = [("node", "nodes"), ("pat", "score"), ("lib", "lib")];
+
+/// The song's folder an openDAW file goes in, when it is one.
+pub fn own_folder(path: &Path) -> Option<&'static str> {
+    let x = path.extension()?.to_str()?;
+    OWN.iter().find(|(k, _)| x.eq_ignore_ascii_case(k)).map(|(_, f)| *f)
+}
+
+/// What is shown and copied from the computer: sounds, and openDAW's own files.
+pub fn is_wanted(path: &Path) -> bool {
+    is_sound(path) || own_folder(path).is_some()
 }
 
 fn is_wav(path: &Path) -> bool {
@@ -108,8 +124,8 @@ pub struct Entry {
     pub folder: bool,
 }
 
-/// What a folder holds of interest: its folders, then its sound files, each by name (hidden ones
-/// left out).
+/// What a folder holds of interest: its folders, then its sound files and openDAW files, each by
+/// name (hidden ones left out).
 pub fn list(dir: &Path) -> Result<Vec<Entry>, String> {
     let entries = std::fs::read_dir(dir).map_err(|e| format!("{} could not be read: {e}", dir.display()))?;
     let mut out: Vec<Entry> = entries
@@ -121,16 +137,17 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>, String> {
                 return None;
             }
             let folder = path.is_dir();
-            (folder || is_sound(&path)).then_some(Entry { name, path, folder })
+            (folder || is_wanted(&path)).then_some(Entry { name, path, folder })
         })
         .collect();
     out.sort_by(|a, b| b.folder.cmp(&a.folder).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     Ok(out)
 }
 
-/// Whether a sound file lies somewhere below `dir`, looking at `budget` folders' contents at most
-/// (when it runs out, it says yes: a folder is hidden only when it is known to hold none).
-pub fn holds_sounds(dir: &Path, budget: &mut usize) -> bool {
+/// Whether a sound file or an openDAW file lies somewhere below `dir`, looking at `budget`
+/// folders' contents at most (when it runs out, it says yes: a folder is hidden only when it is
+/// known to hold none).
+pub fn holds_files(dir: &Path, budget: &mut usize) -> bool {
     let mut queue = std::collections::VecDeque::from([dir.to_path_buf()]);
     while let Some(d) = queue.pop_front() {
         if *budget == 0 {
@@ -145,7 +162,7 @@ pub fn holds_sounds(dir: &Path, budget: &mut usize) -> bool {
             }
             if path.is_dir() {
                 queue.push_back(path);
-            } else if is_sound(&path) {
+            } else if is_wanted(&path) {
                 return true;
             }
         }
@@ -153,7 +170,7 @@ pub fn holds_sounds(dir: &Path, budget: &mut usize) -> bool {
     false
 }
 
-/// The sound files below `roots` whose names hold every one of `words` (any case), the nearest
+/// The sound files and openDAW files below `roots` whose names hold every one of `words` (any case), the nearest
 /// first, `most` at most (and no more than 20000 folders looked into).
 pub fn find(roots: &[PathBuf], words: &[String], most: usize) -> Vec<PathBuf> {
     let words: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
@@ -166,7 +183,7 @@ pub fn find(roots: &[PathBuf], words: &[String], most: usize) -> Vec<PathBuf> {
     for r in roots {
         if r.is_dir() {
             queue.push_back(r.clone());
-        } else if is_sound(r) && matches(r) {
+        } else if is_wanted(r) && matches(r) {
             found.push(r.clone());
         }
     }
@@ -212,12 +229,16 @@ pub fn free_sound(song: &Path, name: &str) -> PathBuf {
     path
 }
 
-/// A sound copied into the song's `sounds/` (a WAV file as it is, any other kind decoded and
-/// written as 32-bit float WAV), under its own name or `name`, one not taken: where it went,
-/// from the song's folder.
+/// A file copied into the song, under its own name or `name`, one not taken: where it went, from
+/// the song's folder. A sound goes into `sounds/` (a WAV file as it is, any other kind decoded and
+/// written as 32-bit float WAV); an openDAW file into its own folder, as it is (only the file:
+/// what it uses, the person copies too).
 pub fn add(song: &Path, from: &Path, name: Option<&str>) -> Result<String, String> {
+    if let Some(folder) = own_folder(from) {
+        return add_own(song, from, name, folder);
+    }
     if !is_sound(from) {
-        return Err(format!("{} is not a sound file ({})", from.display(), KINDS.join(", ")));
+        return Err(format!("{} is not a sound file ({}) or an openDAW file (.node, .pat, .lib)", from.display(), KINDS.join(", ")));
     }
     let name = match name {
         Some(n) => {
@@ -237,6 +258,36 @@ pub fn add(song: &Path, from: &Path, name: Option<&str>) -> Result<String, Strin
         let (l, r, rate) = decode(from).map_err(|e| format!("{} {e}", from.display()))?;
         write(&to, l, r, rate)?;
     }
+    Ok(to.strip_prefix(song).unwrap_or(&to).to_string_lossy().replace('\\', "/"))
+}
+
+/// An openDAW file copied into `folder` of the song, under a name the song can say (letters,
+/// digits, `_` and `-`, from a letter or `_`).
+fn add_own(song: &Path, from: &Path, name: Option<&str>, folder: &str) -> Result<String, String> {
+    let x = from.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let name = match name {
+        Some(n) => {
+            let n = n.trim_end_matches(&format!(".{x}"));
+            if n.is_empty() || n.contains(['/', '\\']) || n.starts_with('.') {
+                return Err(format!("`{n}` cannot name a file: a plain name, as `bass`"));
+            }
+            n.to_string()
+        }
+        None => from.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+    };
+    let mut name: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '-' }).collect();
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+        name.insert(0, '_');
+    }
+    let dir = song.join(folder);
+    let mut to = dir.join(format!("{name}.{x}"));
+    let mut n = 2;
+    while to.exists() {
+        to = dir.join(format!("{name}-{n}.{x}"));
+        n += 1;
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{} could not be made: {e}", dir.display()))?;
+    std::fs::copy(from, &to).map_err(|e| format!("{} could not be copied: {e}", from.display()))?;
     Ok(to.strip_prefix(song).unwrap_or(&to).to_string_lossy().replace('\\', "/"))
 }
 
@@ -323,9 +374,9 @@ mod tests {
         tone(&d.join("drums/snare.wav"), 44100);
         let names: Vec<String> = list(&d).unwrap().into_iter().map(|e| e.name).collect();
         assert_eq!(names, ["drums", "empty"]);
-        assert!(holds_sounds(&d.join("drums"), &mut 100));
-        assert!(!holds_sounds(&d.join("empty"), &mut 100));
-        assert!(holds_sounds(&d.join("empty"), &mut 1)); // (not sure: not hidden)
+        assert!(holds_files(&d.join("drums"), &mut 100));
+        assert!(!holds_files(&d.join("empty"), &mut 100));
+        assert!(holds_files(&d.join("empty"), &mut 1)); // (not sure: not hidden)
         assert_eq!(find(std::slice::from_ref(&d), &["KICK".into()], 10), [d.join("drums/kicks/Big Kick 01.wav")]);
         // Copied into a song: under a name a node file can say, never over another.
         let song = folder("song");
@@ -335,6 +386,27 @@ mod tests {
         assert_eq!(std::fs::read(song.join("sounds/sn.wav")).unwrap(), std::fs::read(d.join("drums/snare.wav")).unwrap());
         assert!(add(&song, &d.join("notes.txt"), None).is_err());
         assert!(add(&song, &d.join("drums/snare.wav"), Some("../x")).is_err());
+    }
+
+    #[test]
+    fn opendaw_files_are_listed_and_copied_as_they_are() {
+        let d = folder("own");
+        let (old, song) = (d.join("old-song"), d.join("song"));
+        std::fs::create_dir_all(old.join("nodes")).unwrap();
+        std::fs::create_dir_all(song.join("nodes")).unwrap();
+        std::fs::write(old.join("nodes/bass.node"), "in notes\nout audio\n").unwrap();
+        std::fs::write(old.join("notes.txt"), "not ours").unwrap();
+        std::fs::write(song.join("nodes/bass.node"), "the song's own").unwrap();
+        let names: Vec<String> = list(&old.join("nodes")).unwrap().into_iter().map(|e| e.name).collect();
+        assert_eq!(names, ["bass.node"]);
+        assert!(holds_files(&old, &mut 10) && list(&old).unwrap().iter().all(|e| e.name != "notes.txt"));
+        // Into its folder, under a name not taken, as it is; a name the song can say.
+        assert_eq!(add(&song, &old.join("nodes/bass.node"), None).unwrap(), "nodes/bass-2.node");
+        assert_eq!(std::fs::read_to_string(song.join("nodes/bass-2.node")).unwrap(), "in notes\nout audio\n");
+        assert_eq!(add(&song, &old.join("nodes/bass.node"), Some("8 bit")).unwrap(), "nodes/_8-bit.node");
+        std::fs::write(old.join("verse.pat"), "length 4\n").unwrap();
+        assert_eq!(add(&song, &old.join("verse.pat"), None).unwrap(), "score/verse.pat");
+        assert!(add(&song, &old.join("notes.txt"), None).is_err());
     }
 
     #[test]

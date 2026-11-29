@@ -187,16 +187,20 @@ a file with a mistake is reported while the last good version goes on playing.
   or over the one opened (a sound of the song only, never a file elsewhere; a second click to be
   sure, the menu staying open for it; shown only for one), and then it is one row. The editor is a workshop: what it saves is
   one sound, and mixing is the song's. Each row's drawing is worked out again only when it, the width or the length
-  changes. At its side:
+  changes. At the side of the Files page, whatever is open (code or a sound):
   - recording: an input, Record and Stop, a level meter, the song playing along when asked;
     what is recorded (kept in memory until it stops, so that the files do not change while it
-    records) is a row, not saved until Save (`sounds/recording.wav`, then `recording-2.wav` …);
-  - a browser of the computer's sound files, as svGUI's: folders that hold none hidden (found
-    out in the background), a path to type, Up, favourite folders and files (`[*]`, kept in
+    records) is a row in the sound editor, shown then, not saved until Save
+    (`sounds/recording.wav`, then `recording-2.wav` …);
+  - a browser of the computer's sound files and openDAW files (`.node`, `.pat`, `.lib`: from
+    another song), as svGUI's: folders that hold none hidden (found out in the background), a
+    path to type, Songs (the songs' folder), Up, favourite folders and files (`[*]`, kept in
     `favourites.txt` next to the program); a click hears a sound (read in the background); a
-    double-click, the button, or dragging it onto the song's files copies it into `sounds/`
-    (a WAV as it is; AIFF, FLAC, MP3 and OGG decoded, with symphonia, and written as WAV);
-    dragging it onto the editor makes it a row.
+    double-click, the button, or dragging it onto the song's files copies it in, under a name
+    not taken: a sound into `sounds/` (a WAV as it is; AIFF, FLAC, MP3 and OGG decoded, with
+    symphonia, and written as WAV), a `.node` into `nodes/`, a `.pat` into `score/`, a `.lib`
+    into `lib/`, as it is. Only the file: what it uses (libraries, sounds, nodes) is the
+    person's to copy too. A sound dragged onto the sound editor is a row.
 - **The Files page is the song as code.** At its side every file of the song as a tree (New →
   Sound, or File… for any path inside the song, not a sound; right-click to delete, asking
   first); a sound opens in the sound editor (above), any other text file in the code editor: line numbers, the languages' words,
@@ -224,11 +228,11 @@ a file with a mistake is reported while the last good version goes on playing.
   linked file's commands (`ls`, `cat`, `opendaw check .` …), run in the song's folder.
 - **The AI does what the sound editor and its browser do, through commands:** `opendaw sounds`
   (the favourites), `sounds list`, `sounds find`, `measure FILE` (any of the kinds), `sounds add
-  SONG FILE`, `tool cut|remove|silence|fade|gain|normalize|reverse`, and `tool mix A.wav B.wav …
+  SONG FILE` (a sound, or a `.node`, `.pat` or `.lib`, into its folder), `tool cut|remove|silence|fade|gain|normalize|reverse`, and `tool mix A.wav B.wav …
   --at SECONDS… -o OUT.wav` (sounds added, each from its start: the rows, saved). Through the
   linked file it reads the
   favourite folders and files (only with those commands, which only read) and nothing else of
-  the computer; a sound is copied into its song, nowhere else.
+  the computer; a file is copied into its song, nowhere else.
 - **`check` points out a node that patterns play but no path brings to `out`**: not a mistake (a
   node can be listened to alone), but most likely one. Names suggested for a typo count two
   letters swapped as one slip (`kye` → `key`).

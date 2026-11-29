@@ -474,13 +474,17 @@ Examples:
   together, each from its start (to comp: the good parts of several sounds, as one); `fade` takes `--in SECONDS` (from
   silence at the start) and `--out SECONDS` (to silence at the end); `gain` takes `--db DB`;
   `normalize` takes `--peak DB` (-1 if not said).
-- `opendaw sounds`: the person's favourite sound folders and files (made favourites on the
-  window, beside its sound editor, where the person also records and edits): the sounds you may pick from,
-  outside the song. When there are none, ask the person to make their sample folders favourites. `opendaw sounds find WORD…` gives the sound files
-  there whose names hold every word (`find kick 808`); `opendaw sounds list FOLDER` what a folder
-  holds (folders, and sound files with their lengths); `opendaw measure FILE` hears one (WAV,
-  AIFF, FLAC, MP3, OGG); `opendaw sounds add SONG FILE [--as NAME]` copies it into the song's
-  `sounds/` (as WAV, under a name not taken: the answer says which), for a node's `sound`.
+- `opendaw sounds`: the person's favourite folders and files (made favourites in the window, on
+  its Files page, where the person also records and edits): the sounds you may pick from, and
+  openDAW files (`.node`, `.pat`, `.lib`, as from another song), outside the song. When there are
+  none, ask the person to make their sample folders favourites. `opendaw sounds find WORD…` gives
+  the files there whose names hold every word (`find kick 808`); `opendaw sounds list FOLDER` what
+  a folder holds (folders, sound files with their lengths, openDAW files); `opendaw measure FILE`
+  hears a sound (WAV, AIFF, FLAC, MP3, OGG); `opendaw sounds add SONG FILE [--as NAME]` copies one
+  into the song, under a name not taken (the answer says which): a sound into `sounds/` (as WAV),
+  for a node's `sound`; a `.node` into `nodes/`, a `.pat` into `score/`, a `.lib` into `lib/`, as
+  it is. Only that file: what it uses (libraries, sounds, nodes) is copied the same way, if
+  wanted.
 - `opendaw play FOLDER [--pattern NAME] [--tempo BPM] [--node NAME] [--from BEAT] [--to BEAT] [--loop] [--watch] [--device NAME] [--null]`:
   plays through the sound card. `--watch` plays the new version whenever a file changes, from the
   beat it was at; while the files have a mistake, it says so and the last good version goes on.

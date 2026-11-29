@@ -44,11 +44,11 @@ The commands:
     opendaw render .                   the song, as render.wav
     opendaw measure . --notes          the notes heard; `--node bass --note A1`: one instrument alone
     opendaw compare render.wav old.wav where two versions differ
-    opendaw sounds                     the person's favourite sound folders and files
-    opendaw sounds find kick 808       sound files there whose names hold the words
+    opendaw sounds                     the person's favourite folders and files
+    opendaw sounds find kick 808       sound files (and .node, .pat, .lib) there whose names hold the words
     opendaw sounds list FOLDER         what a favourite folder holds
     opendaw measure FILE               hear a sound file: its length, level, pitch, brightness
-    opendaw sounds add . FILE          a sound copied into the song's sounds/, as WAV
+    opendaw sounds add . FILE          a sound copied into the song's sounds/, as WAV (a .node, .pat or .lib into its folder)
     opendaw help                       every command of the program
 
 Paths are inside the song's folder; `opendaw sounds`, `measure` and `compare` also read the favourite folders and files. The window plays every change to the song's files as soon as it is made.

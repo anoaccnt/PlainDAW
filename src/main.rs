@@ -35,8 +35,8 @@ const USAGE: &str = "opendaw: a minimal, AI-friendly DAW
   opendaw tool NAME FILE    an edit done once: normalize, reverse, cut, remove, silence, fade, gain or
                             mix sounds;
                             quantize a pattern
-  opendaw sounds            the favourite sound folders and files (the window's browser): list, find,
-                            hear (measure), copy one into a song's sounds/
+  opendaw sounds            the favourite folders and files (the window's browser): list, find,
+                            hear (measure), copy one into a song (a sound, or a .node, .pat, .lib)
   opendaw reference [FOLDER] how the files are written, and where this program and the song are
 
 render and measure also take:
@@ -755,8 +755,8 @@ fn tool_mix(args: &[String]) -> ExitCode {
     }
 }
 
-/// `opendaw sounds …`: the favourite sound folders and files, what they hold, and a sound copied
-/// into a song.
+/// `opendaw sounds …`: the favourite folders and files, what they hold (sounds and openDAW files),
+/// and one copied into a song.
 fn sounds(args: &[String]) -> ExitCode {
     use opendaw::sounds::{self as s, Favourites};
     let favourites = Favourites::here();
@@ -766,11 +766,11 @@ fn sounds(args: &[String]) -> ExitCode {
             None => {
                 if favourites.paths.is_empty() {
                     return Ok(format!(
-                        "no favourites yet: the person makes them in the window, beside the sound editor (they are kept in {})",
+                        "no favourites yet: the person makes them in the window, on the Files page (they are kept in {})",
                         favourites.file.display()
                     ));
                 }
-                let mut out = String::from("the favourite sound folders and files:\n");
+                let mut out = String::from("the favourite folders and files:\n");
                 for p in &favourites.paths {
                     let what = if p.is_dir() {
                         "/"
@@ -787,8 +787,8 @@ fn sounds(args: &[String]) -> ExitCode {
                 let dir = args.get(1).ok_or("opendaw sounds list FOLDER: which folder?")?;
                 let mut out = String::new();
                 for e in s::list(std::path::Path::new(dir))? {
-                    if e.folder && !s::holds_sounds(&e.path, &mut 500) {
-                        continue; // (a folder known to hold no sound)
+                    if e.folder && !s::holds_files(&e.path, &mut 500) {
+                        continue; // (a folder known to hold none)
                     }
                     if e.folder {
                         out.push_str(&format!("{}/\n", e.path.display()));
@@ -796,7 +796,7 @@ fn sounds(args: &[String]) -> ExitCode {
                         out.push_str(&format!("{}{}\n", e.path.display(), seconds(&e.path)));
                     }
                 }
-                Ok(if out.is_empty() { "(no sound files or folders in it)".into() } else { out })
+                Ok(if out.is_empty() { "(no sounds, openDAW files or folders in it)".into() } else { out })
             }
             Some("find") => {
                 let words: Vec<String> = args[1..].to_vec();
@@ -811,7 +811,10 @@ fn sounds(args: &[String]) -> ExitCode {
             }
             Some("add") => {
                 let (Some(song), Some(file)) = (args.get(1), args.get(2)) else {
-                    return Err("opendaw sounds add SONG FILE [--as NAME]: the song's folder, then the sound".into());
+                    return Err(
+                        "opendaw sounds add SONG FILE [--as NAME]: the song's folder, then the file (a sound, or a .node, .pat or .lib)"
+                            .into(),
+                    );
                 };
                 let name = match &args[3..] {
                     [] => None,
@@ -823,6 +826,9 @@ fn sounds(args: &[String]) -> ExitCode {
                     return Err(format!("{} is not a song's folder", song.display()));
                 }
                 let to = s::add(&song, std::path::Path::new(file), name)?;
+                if s::own_folder(std::path::Path::new(file)).is_some() {
+                    return Ok(format!("copied into {to} (only the file: what it uses is not copied)"));
+                }
                 Ok(format!("copied into {to}{} (a node plays it: sound NAME \"{to}\")", seconds(&song.join(&to))))
             }
             Some(other) => {
