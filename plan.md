@@ -26,8 +26,6 @@ list of commands, so that the views can edit it line by line.
 
 ## Later, as the music asks for it
 
-- Commands that make commands (arpeggiators, generators) and sound that makes commands
-  (detectors).
 - Tempo that ramps; sound that stretches with the tempo.
 - Recording, live input (MIDI, audio), outside plugins.
 
