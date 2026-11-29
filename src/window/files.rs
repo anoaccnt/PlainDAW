@@ -1,14 +1,19 @@
 //! The Files page: the song as its files, for those who want it as code. At the side every file of
 //! the song as a tree; a text file opens in the editor (line numbers, the languages' words in
 //! colour, the mistakes marked on their lines), Ctrl+S saves it. A sound opens in the sound editor
-//! (`editor.rs`), with recording and the computer's sounds at its side. A file changed outside while it is open is taken in when it was not edited here; when
-//! it was, the person picks. The log and the command line are the page's bottom (`log.rs`).
+//! (`editor.rs`), with recording and the computer's sounds at its side. What is changed and not
+//! saved stays a draft (`drafts.rs`): going to another file, another song, or closing the window
+//! asks nothing. A file changed outside is taken in when it was not edited here; when it was, the
+//! person picks (and Ctrl+S asks first). The log and the command line are the page's bottom
+//! (`log.rs`).
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use egui::text::{LayoutJob, TextFormat};
 
+use super::drafts::Drafts;
 use super::{theme, Ask, Dragged};
 use crate::error::Diag;
 
@@ -19,7 +24,8 @@ const MAX_SIZE: f32 = 40.0;
 /// A file open in the editor.
 struct Open {
     path: PathBuf,
-    /// As it is in the editor, and as it was on the disk when last read or saved.
+    /// As it is in the editor, and as it was on the disk when last read or saved (or when the
+    /// edits of its draft began).
     text: String,
     disk: String,
     /// What is on the disk now, when it changed outside while this was edited.
@@ -33,7 +39,13 @@ pub struct FilesPage {
     /// deep.
     tree: Vec<(String, PathBuf, bool, usize)>,
     scanned: Option<std::time::Instant>,
+    /// The files with a draft (changes not saved), and those of them not on the disk.
+    drafts: Drafts,
+    drafted: BTreeSet<String>,
+    missing: BTreeSet<String>,
     open: Option<Open>,
+    /// When the open file was last typed in (its draft is kept a moment after).
+    typed: Option<std::time::Instant>,
     /// A new file's path being typed (from the song's folder).
     naming: Option<String>,
     focus_naming: bool,
@@ -44,6 +56,8 @@ pub struct FilesPage {
     /// Whether a sound is shown (in the sound editor) rather than the code editor, and which.
     pub sound: bool,
     pub showing: Option<PathBuf>,
+    /// The sound editor's sound, when it has changes not saved (its path from the song's folder).
+    pub editing: Option<String>,
     /// What it has to say (taken by the app into its bar), and the files saved here (for the log).
     pub said: Option<String>,
     pub saved: Vec<(PathBuf, String, String)>,
@@ -58,23 +72,60 @@ fn read_text(path: &Path) -> Result<String, String> {
 impl FilesPage {
     pub fn new(folder: &Path) -> Self {
         let size = theme::setting("code_size").and_then(|v| v.parse::<f32>().ok()).filter(|s| (MIN_SIZE..=MAX_SIZE).contains(s));
-        FilesPage { folder: folder.to_path_buf(), size: size.unwrap_or(theme::BODY), ..Default::default() }
+        FilesPage {
+            folder: folder.to_path_buf(),
+            drafts: Drafts::for_song(folder),
+            size: size.unwrap_or(theme::BODY),
+            ..Default::default()
+        }
     }
 
+    /// Opens a file: its draft, if it has one (weighed against the disk at once), or the file.
+    /// (The file open before is kept as a draft, when it has changes.)
     pub fn open(&mut self, path: &Path) {
         if self.open.as_ref().is_some_and(|o| o.path == path) {
             return;
         }
-        if let Some(o) = &self.open {
-            if o.text != o.disk {
-                self.said = Some(format!("{} has changes not saved: Ctrl+S, or Close it first", self.rel(&o.path)));
-                return;
-            }
+        self.keep_open();
+        if let Some(d) = self.drafts.text(&self.rel(path)) {
+            self.open = Some(Open { path: path.to_path_buf(), text: d.mine, disk: d.base, theirs: None });
+            return;
         }
         match read_text(path) {
             Ok(text) => self.open = Some(Open { path: path.to_path_buf(), disk: text.clone(), text, theirs: None }),
             Err(e) => self.said = Some(format!("{} {e}", self.rel(path))),
         }
+    }
+
+    /// The open file's changes kept as a draft (its draft gone, when it has none).
+    fn keep_open(&mut self) {
+        self.typed = None;
+        let Some(o) = &self.open else { return };
+        let rel = self.rel(&o.path);
+        if o.text == o.disk {
+            self.drafts.drop_text(&rel);
+        } else if let Err(e) = self.drafts.keep_text(&rel, &o.text, &o.disk) {
+            self.said = Some(e);
+        }
+        self.scanned = None;
+    }
+
+    /// Before the song closes: the open file's changes kept.
+    pub fn leave(&mut self) {
+        self.keep_open();
+    }
+
+    /// A file's changes dropped: if it is open, it is the file again.
+    pub fn drop_draft(&mut self, path: &Path) {
+        self.drafts.drop_text(&self.rel(path));
+        if self.open.as_ref().is_some_and(|o| o.path == path) {
+            self.open = None;
+            self.typed = None;
+            if path.is_file() {
+                self.open(path);
+            }
+        }
+        self.scanned = None;
     }
 
     fn rel(&self, p: &Path) -> String {
@@ -83,6 +134,9 @@ impl FilesPage {
 
     /// The song's files again (every second at most), and the open file against the disk.
     pub fn look(&mut self) {
+        if self.typed.is_some_and(|t| t.elapsed().as_secs_f32() > 0.5) {
+            self.keep_open();
+        }
         if self.scanned.is_none_or(|t| t.elapsed().as_secs_f32() > 1.0) {
             self.scanned = Some(std::time::Instant::now());
             let mut tree = Vec::new();
@@ -102,6 +156,15 @@ impl FilesPage {
                 }
             }
             walk(&self.folder, &self.folder, 0, &mut tree);
+            // Drafts of files not on the disk (a new sound, or a file gone): in the tree too.
+            self.drafted = self.drafts.list();
+            self.missing.clear();
+            for rel in &self.drafted {
+                if !tree.iter().any(|e| &e.0 == rel) {
+                    self.missing.insert(rel.clone());
+                    place(&mut tree, rel, &self.folder);
+                }
+            }
             self.tree = tree;
         }
         let Some(o) = &mut self.open else { return };
@@ -119,16 +182,32 @@ impl FilesPage {
         }
     }
 
-    /// A file that was deleted (by the person, here): if it is open, it stays, as not saved.
+    /// A file that was deleted (by the person, here): its draft gone too, and closed if open.
     pub fn forget(&mut self, path: &Path) {
-        if let Some(o) = &mut self.open {
-            if o.path == path {
-                o.disk = String::new();
-            }
+        self.drafts.drop_text(&self.rel(path));
+        if self.open.as_ref().is_some_and(|o| o.path == path) {
+            self.open = None;
+            self.typed = None;
         }
+        self.scanned = None;
     }
 
+    /// Ctrl+S: written, unless it changed outside since the edits began (then the person picks).
     fn save(&mut self) {
+        let Some(o) = &self.open else { return };
+        if let Some(theirs) = &o.theirs {
+            let rel = self.rel(&o.path);
+            self.said = Some(match theirs {
+                Some(_) => format!("{rel} changed outside since your edits began: Keep mine (written over it) or Take theirs"),
+                None => format!("{rel} is not there any more: Keep mine (written again)"),
+            });
+            return;
+        }
+        self.write();
+    }
+
+    fn write(&mut self) {
+        self.typed = None;
         let Some(o) = &mut self.open else { return };
         let rel = o.path.strip_prefix(&self.folder).unwrap_or(&o.path).to_string_lossy().replace('\\', "/");
         let made = o.path.parent().map(std::fs::create_dir_all).unwrap_or(Ok(()));
@@ -137,6 +216,8 @@ impl FilesPage {
                 self.saved.push((o.path.clone(), o.disk.clone(), o.text.clone()));
                 o.disk = o.text.clone();
                 o.theirs = None;
+                self.drafts.drop_text(&rel);
+                self.scanned = None;
                 self.said = Some(format!("saved {rel}"));
             }
             Err(e) => self.said = Some(format!("{rel} could not be saved: {e}")),
@@ -194,7 +275,10 @@ impl FilesPage {
                 }
             }
         }
-        let unsaved = self.open.as_ref().filter(|o| o.text != o.disk).map(|o| o.path.clone());
+        // (a file not saved: a draft, the one open with changes, the sound editor's with changes)
+        let mut unsaved = self.drafted.clone();
+        unsaved.extend(self.open.as_ref().filter(|o| o.text != o.disk).map(|o| self.rel(&o.path)));
+        unsaved.extend(self.editing.clone());
         let open = if self.sound { self.showing.clone() } else { self.open.as_ref().map(|o| o.path.clone()) };
         let area = ui.max_rect();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -207,8 +291,9 @@ impl FilesPage {
                         ui.weak(format!("{name}/"));
                         return;
                     }
-                    let mark = if unsaved.as_ref() == Some(&path) { "* " } else { "" };
-                    let r = ui.add(egui::Button::selectable(open.as_ref() == Some(&path), format!("{mark}{name}")).truncate());
+                    let (draft, missing) = (unsaved.contains(&rel), self.missing.contains(&rel));
+                    let label = format!("{}{name}{}", if draft { "* " } else { "" }, if missing { " (not saved)" } else { "" });
+                    let r = ui.add(egui::Button::selectable(open.as_ref() == Some(&path), label).truncate());
                     // (a sound can be dragged: onto the sound editor, a row)
                     let wav = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav"));
                     let r = if wav { r.interact(egui::Sense::click_and_drag()) } else { r };
@@ -224,7 +309,11 @@ impl FilesPage {
                         }
                     }
                     r.context_menu(|ui| {
-                        if ui.add(theme::item("Delete…")).clicked() {
+                        if draft && ui.add(theme::item("Drop changes…")).clicked() {
+                            asks.push(Ask::DropDraft(path.clone()));
+                            ui.close();
+                        }
+                        if !missing && ui.add(theme::item("Delete…")).clicked() {
                             asks.push(Ask::DeleteSound(path.clone()));
                             ui.close();
                         }
@@ -257,30 +346,37 @@ impl FilesPage {
         };
         let rel = o.path.strip_prefix(&self.folder).unwrap_or(&o.path).to_string_lossy().replace('\\', "/");
         let changed = o.text != o.disk;
-        let (mut save, mut close) = (false, false);
+        let (mut save, mut close, mut keep_mine, mut typed) = (false, false, false, false);
         ui.horizontal(|ui| {
             ui.heading(&rel);
             if changed {
                 ui.weak("not saved");
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                close = ui.button("Close").clicked();
+                close = ui.button("Close").on_hover_text("its changes stay, not saved, to come back to").clicked();
                 save = ui.add_enabled(changed, egui::Button::new("Save")).on_hover_text("Ctrl+S: the window plays it at once").clicked();
             });
         });
         if let Some(theirs) = o.theirs.clone() {
+            let mut take = false;
             ui.horizontal(|ui| {
-                ui.colored_label(t.bad, if theirs.is_some() { "it changed outside, and here too:" } else { "it is not there any more:" });
-                if ui.button("Keep mine").on_hover_text("Save then writes this over it").clicked() {
-                    o.disk = theirs.clone().unwrap_or_default();
-                    o.theirs = None;
-                }
-                if theirs.is_some() && ui.button("Take theirs").clicked() {
-                    o.text = theirs.clone().unwrap();
-                    o.disk = o.text.clone();
-                    o.theirs = None;
-                }
+                ui.colored_label(
+                    t.bad,
+                    if theirs.is_some() { "it changed outside since your edits began:" } else { "it is not there any more:" },
+                );
+                keep_mine =
+                    ui.button("Keep mine").on_hover_text(if theirs.is_some() { "written over theirs" } else { "written again" }).clicked();
+                take = theirs.is_some() && ui.button("Take theirs").on_hover_text("your changes dropped").clicked();
             });
+            if keep_mine {
+                o.theirs = None;
+            }
+            if take {
+                o.text = theirs.clone().unwrap();
+                o.disk = o.text.clone();
+                o.theirs = None;
+                self.drafts.drop_text(&rel);
+            }
         }
         // Its mistakes: under the name, and marked on their lines.
         let own: Vec<&Diag> = mistakes.iter().filter(|d| d.file == rel).collect();
@@ -318,6 +414,7 @@ impl FilesPage {
                     .desired_rows(30)
                     .layouter(&mut layouter)
                     .show(ui);
+                typed = out.response.changed();
                 // The line numbers, each by its line; a line with a mistake marked.
                 let painter = ui.painter();
                 let mut line = 1;
@@ -340,14 +437,39 @@ impl FilesPage {
                 }
             });
         });
-        if save || (ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S))) {
+        if typed {
+            self.typed = Some(std::time::Instant::now());
+        }
+        if keep_mine {
+            self.write();
+        } else if save || (ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S))) {
             self.save();
         }
         if close {
-            if changed {
-                self.said = Some(format!("{rel} has changes not saved: Save, or undo them (Ctrl+Z), before closing it"));
-            } else {
-                self.open = None;
+            self.keep_open();
+            self.open = None;
+        }
+    }
+}
+
+/// A file not on the disk (one with a draft only) put in the tree: in its folder (made, if the
+/// folder is not there either), after what is in it.
+fn place(tree: &mut Vec<(String, PathBuf, bool, usize)>, rel: &str, root: &Path) {
+    let parts: Vec<&str> = rel.split('/').collect();
+    let mut at = tree.len();
+    let mut here = String::new();
+    for (depth, part) in parts.iter().enumerate() {
+        here = if here.is_empty() { part.to_string() } else { format!("{here}/{part}") };
+        let folder = depth + 1 < parts.len();
+        match tree.iter().position(|e| e.0 == here) {
+            Some(i) if folder => {
+                let inside = format!("{here}/");
+                at = i + 1 + tree[i + 1..].iter().take_while(|e| e.0.starts_with(&inside)).count();
+            }
+            Some(_) => return,
+            None => {
+                tree.insert(at, (here.clone(), root.join(&here), folder, depth));
+                at += 1;
             }
         }
     }

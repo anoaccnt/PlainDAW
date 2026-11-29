@@ -47,6 +47,8 @@ pub struct App {
     editor: Editor,
     /// A file the person asked to delete, until they say they are sure.
     deleting: Option<PathBuf>,
+    /// The file whose changes are to be dropped (once the person is sure).
+    dropping: Option<PathBuf>,
     files: FilesPage,
     log: Log,
     /// The files' mistakes, as found (the strings in `mistakes` are these, said).
@@ -113,8 +115,9 @@ impl App {
             page: options.page,
             browser: None,
             recorder: RecordPanel::default(),
-            editor: Editor::default(),
+            editor: Editor::for_song(&options.folder),
             deleting: None,
+            dropping: None,
             files: FilesPage::new(&options.folder),
             log: Log::new(&options.folder),
             diags: Vec::new(),
@@ -151,6 +154,10 @@ impl App {
 
     /// Another song: what was playing stops, everything picked is let go.
     fn open_song(&mut self, ctx: &egui::Context, folder: PathBuf) {
+        // (what was changed and not saved in the song before stays, as drafts)
+        self.files.leave();
+        self.editor.leave();
+        self.editor = Editor::for_song(&folder);
         self.player = None;
         self.preview = None;
         self.sounds = Sounds::new(&folder);
@@ -171,6 +178,8 @@ impl App {
     }
 
     fn close_song(&mut self, ctx: &egui::Context) {
+        self.files.leave();
+        self.editor.leave();
         self.player = None;
         self.preview = None;
         self.options.folder = PathBuf::new();
@@ -453,6 +462,39 @@ impl App {
         }
     }
 
+    /// The small window that asks whether a file's changes not saved are to be dropped.
+    fn ask_drop(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.dropping.clone() else { return };
+        let rel = path.strip_prefix(&self.options.folder).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+        let (mut yes, mut no) = (false, false);
+        egui::Window::new("Drop changes")
+            .collapsible(false)
+            .resizable(false)
+            .fade_in(false)
+            .fade_out(false)
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 60.0])
+            .show(ctx, |ui| {
+                ui.set_width(480.0);
+                ui.label(if path.exists() {
+                    format!("Drop the changes to {rel}? It goes back to what was saved; they are gone for good.")
+                } else {
+                    format!("Drop {rel}? It was never saved: it is gone for good.")
+                });
+                ui.horizontal(|ui| {
+                    yes = ui.button("Drop").clicked();
+                    no = ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+                });
+            });
+        if yes {
+            self.dropping = None;
+            self.files.drop_draft(&path);
+            self.editor.drop_draft(&path);
+            self.status = format!("dropped the changes to {rel}");
+        } else if no {
+            self.dropping = None;
+        }
+    }
+
     /// A sound from the computer copied into the song's sounds.
     fn add_sound(&mut self, path: &std::path::Path) {
         self.status = match crate::sounds::add(&self.options.folder, path, None) {
@@ -507,6 +549,13 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// The window closing: what is changed and not saved stays, as drafts.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.files.leave();
+        self.editor.leave();
+        super::drafts::flush();
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if !self.has_song() {
             if let Some(c) = self.start.theme_picked.take() {
@@ -605,8 +654,8 @@ impl eframe::App for App {
         match self.page {
             Page::Files => {
                 let (files, diags) = (&mut self.files, &self.diags);
+                (files.showing, files.editing) = (self.editor.shown(), self.editor.unsaved());
                 egui::Panel::left("files").resizable(true).default_size(240.0).show(ui, |ui| files.show_tree(ui, cx.asks));
-                files.showing = self.editor.file().map(|f| f.to_path_buf());
                 if files.sound {
                     // A sound open: the sound editor; at its side, recording and the computer's sounds.
                     let (folder, from) = (self.options.folder.clone(), self.from);
@@ -661,6 +710,7 @@ impl eframe::App for App {
                     self.editor.open(&path);
                 }
                 Ask::DeleteSound(path) => self.deleting = Some(path),
+                Ask::DropDraft(path) => self.dropping = Some(path),
                 Ask::Hear(sound) => {
                     self.player = None;
                     self.preview = None;
@@ -680,6 +730,7 @@ impl eframe::App for App {
             }
         }
         self.ask_delete(&ui.ctx().clone());
+        self.ask_drop(&ui.ctx().clone());
         if back {
             let ctx = ui.ctx().clone();
             self.close_song(&ctx);

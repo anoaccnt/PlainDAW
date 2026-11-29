@@ -190,7 +190,7 @@ pub fn find(roots: &[PathBuf], words: &[String], most: usize) -> Vec<PathBuf> {
 }
 
 /// A name for a sound: the file's own, with what a path or a node file would trip on made `-`.
-fn sound_name(stem: &str) -> String {
+pub fn sound_name(stem: &str) -> String {
     let name: String = stem.chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '-' }).collect();
     let name = name.trim_matches('-').to_string();
     if name.is_empty() {

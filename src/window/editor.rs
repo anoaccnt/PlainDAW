@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::drafts::{stamp, Drafts, RowDraft, SoundDraft, Stamp};
 use super::{theme, Ask, Dragged};
 use crate::sounds::Sound;
 use crate::tools;
@@ -54,8 +55,14 @@ enum Drag {
     Moving(usize, usize, usize),
 }
 
+/// What is kept of the rows in a draft (which, where, muted, soloed), under the sound's path.
+type Signature = (Option<String>, Vec<(u64, usize, bool, bool)>);
+
 #[derive(Default)]
 pub struct Editor {
+    /// The song, and the drafts of its sounds: what is changed here and not saved yet.
+    song: PathBuf,
+    drafts: Drafts,
     /// The file opened (the first row's), or the name a sound not yet a file is saved under.
     file: Option<PathBuf>,
     new_name: Option<String>,
@@ -67,10 +74,16 @@ pub struct Editor {
     part: Option<(usize, usize)>,
     drag: Option<Drag>,
     changed: bool,
+    /// The file as it was when the edits began, and whether it changed outside since (or is gone).
+    base: Option<Stamp>,
+    outside: Option<bool>,
+    looked: Option<std::time::Instant>,
+    /// What the rows were last frame and since when, and what the draft holds.
+    signature: Signature,
+    since: Option<std::time::Instant>,
+    kept: Signature,
     /// When "Save over" was clicked once (a second click saves).
     armed: Option<std::time::Instant>,
-    /// When "Close" was clicked once with something not saved (a second click closes).
-    closing: Option<std::time::Instant>,
     versions: u64,
     pub said: Option<String>,
 }
@@ -80,44 +93,173 @@ fn waiting(armed: Option<std::time::Instant>) -> bool {
     armed.is_some_and(|w| w.elapsed().as_secs_f32() < 4.0)
 }
 
+fn stem(path: &Path) -> String {
+    path.file_stem().unwrap_or_default().to_string_lossy().to_string()
+}
+
 impl Editor {
-    /// The file opened (or saved last), if any.
-    pub fn file(&self) -> Option<&Path> {
-        self.file.as_deref()
+    /// The sound editor of a song. (Each version of a row is a number never used before, even
+    /// after the program starts again: a draft's rows are written once for each.)
+    pub fn for_song(song: &Path) -> Self {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as u64).unwrap_or(1);
+        Editor { song: song.to_path_buf(), drafts: Drafts::for_song(song), versions: now, ..Editor::default() }
     }
 
-    /// Opens a sound: the first row. Not over rows not saved (it says so, and gives false).
-    pub fn open(&mut self, path: &Path) -> bool {
-        if self.changed {
-            self.said = Some("the sound editor has changes not saved: Save them, or Close it, first".into());
-            return false;
+    /// Empty, the song and its drafts kept.
+    fn emptied(&self) -> Editor {
+        Editor { song: self.song.clone(), drafts: self.drafts.clone(), versions: self.versions, ..Editor::default() }
+    }
+
+    fn fresh(&mut self) -> u64 {
+        self.versions += 1;
+        self.versions
+    }
+
+    fn rel(&self, path: &Path) -> Option<String> {
+        path.strip_prefix(&self.song).ok().map(|r| r.to_string_lossy().replace('\\', "/"))
+    }
+
+    /// What it holds, as a path in the song (a new sound's: where it will be saved).
+    pub fn shown(&self) -> Option<PathBuf> {
+        self.key().map(|k| self.song.join(k))
+    }
+
+    /// The path its draft is kept under: the file's, or the one a new sound will have.
+    fn key(&self) -> Option<String> {
+        match (&self.file, &self.new_name) {
+            (Some(f), _) => self.rel(f),
+            (None, Some(n)) => Some(format!("sounds/{n}.wav")),
+            (None, None) => None,
+        }
+    }
+
+    /// The path of what it holds, when it has changes not saved.
+    pub fn unsaved(&self) -> Option<String> {
+        self.key().filter(|_| self.changed)
+    }
+
+    fn signature(&self) -> Signature {
+        (self.key(), self.rows.iter().map(|r| (r.version, r.at, r.mute, r.solo)).collect())
+    }
+
+    /// Its changes kept as a draft (none left when there are no rows).
+    fn keep_draft(&mut self) {
+        let Some(key) = self.key() else { return };
+        if self.rows.is_empty() {
+            self.drafts.drop_sound(&key);
+        } else {
+            let rows = self
+                .rows
+                .iter()
+                .map(|r| RowDraft {
+                    version: r.version,
+                    at: r.at,
+                    mute: r.mute,
+                    solo: r.solo,
+                    name: r.name.clone(),
+                    left: r.left.clone(),
+                    right: r.right.clone(),
+                })
+                .collect();
+            self.drafts.keep_sound(&key, SoundDraft { rate: self.rate, new: self.file.is_none(), base: self.base, rows });
+        }
+        self.kept = self.signature();
+    }
+
+    /// Before it holds something else (or the song closes): its changes kept, if any.
+    pub fn leave(&mut self) {
+        if self.changed && self.kept != self.signature() {
+            self.keep_draft();
+        }
+    }
+
+    /// Opens a sound of the song: its draft, if it has one, or the file. (What it held before is
+    /// kept as a draft, when it has changes.)
+    pub fn open(&mut self, path: &Path) {
+        let rel = self.rel(path);
+        if self.changed && rel.is_some() && rel == self.key() {
+            return;
+        }
+        self.leave();
+        let name = stem(path);
+        if let Some(d) = rel.as_deref().and_then(|r| self.drafts.sound(r)) {
+            *self = self.emptied();
+            self.rate = d.rate;
+            if d.new {
+                self.new_name = Some(name.clone());
+            } else {
+                self.file = Some(path.to_path_buf());
+                self.base = d.base;
+            }
+            for r in d.rows {
+                self.versions = self.versions.max(r.version);
+                let mut row = Row::new(&r.name, r.left, r.right, r.at);
+                (row.mute, row.solo, row.version) = (r.mute, r.solo, r.version);
+                self.rows.push(row);
+            }
+            self.changed = true;
+            self.kept = self.signature();
+            self.signature = self.kept.clone();
+            if !d.new {
+                self.look_outside();
+            }
+            self.said = Some(format!("{name}: its changes, not saved"));
+            return;
         }
         match crate::sounds::decode(path) {
             Ok((l, r, rate)) => {
-                let name = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
-                *self = Editor { file: Some(path.to_path_buf()), rate, versions: self.versions, ..Editor::default() };
-                self.rows.push(Row::new(&name, l, r, 0));
+                *self = self.emptied();
+                (self.file, self.rate, self.base) = (Some(path.to_path_buf()), rate, stamp(path));
+                let mut row = Row::new(&name, l, r, 0);
+                row.version = self.fresh();
+                self.rows.push(row);
                 self.said = Some(format!("editing {name}"));
-                true
             }
-            Err(e) => {
-                self.said = Some(format!("{} {e}", path.display()));
-                false
-            }
+            Err(e) => self.said = Some(format!("{} {e}", path.display())),
         }
+    }
+
+    /// Whether the file changed outside since the edits began (or is gone).
+    fn look_outside(&mut self) {
+        self.looked = Some(std::time::Instant::now());
+        let Some(file) = &self.file else { return };
+        self.outside = match stamp(file) {
+            None => Some(false),
+            Some(s) if Some(s) != self.base => Some(true),
+            _ => None,
+        };
+    }
+
+    /// A name for a new sound: no file's and no draft's.
+    fn free_name(&self, name: &str) -> String {
+        let name = crate::sounds::sound_name(name);
+        let drafts = self.drafts.list();
+        let free = |n: &str| !self.song.join("sounds").join(format!("{n}.wav")).exists() && !drafts.contains(&format!("sounds/{n}.wav"));
+        let mut n = 2;
+        let mut out = name.clone();
+        while !free(&out) {
+            out = format!("{name}-{n}");
+            n += 1;
+        }
+        out
     }
 
     /// A sound added as a row, from `at` (samples): the first row when there are none (a sound not
     /// yet a file, saved under `name`).
     fn add(&mut self, name: &str, (l, r, rate): Sound, at: usize) {
         if self.rows.is_empty() {
-            *self = Editor { new_name: Some(name.to_string()), rate, changed: true, versions: self.versions, ..Editor::default() };
-            self.rows.push(Row::new(name, l, r, 0));
+            *self = self.emptied();
+            (self.new_name, self.rate, self.changed) = (Some(self.free_name(name)), rate, true);
+            let mut row = Row::new(name, l, r, 0);
+            row.version = self.fresh();
+            self.rows.push(row);
             return;
         }
         self.keep_for_undo();
         let (l, r) = tools::resample(&l, &r, rate, self.rate);
-        self.rows.push(Row::new(name, l, r, at));
+        let mut row = Row::new(name, l, r, at);
+        row.version = self.fresh();
+        self.rows.push(row);
         self.current = self.rows.len() - 1;
         self.part = None;
         self.changed = true;
@@ -130,46 +272,74 @@ impl Editor {
         self.said = Some(format!("recorded {seconds:.2} s: a row here; Save keeps it"));
     }
 
-    /// A sound file dropped on the editor: a row from `at`.
+    /// A sound file dropped on the editor: a row from `at`. (One of the song's dropped on an empty
+    /// editor is that sound, opened; one from elsewhere is a new sound, saved under its own name.)
     fn add_file(&mut self, path: &Path, at: usize, song: &Path) {
+        if self.rows.is_empty() && path.starts_with(song) {
+            self.open(path);
+            return;
+        }
         match crate::sounds::decode(path) {
             Ok(sound) => {
-                let name = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
-                let first = self.rows.is_empty();
+                let name = stem(path);
                 self.add(&name, sound, at);
-                if first && path.starts_with(song) {
-                    // (a sound of the song dropped on an empty editor is that sound, opened; one from
-                    // elsewhere is a new sound, saved under its own name)
-                    self.file = Some(path.to_path_buf());
-                    self.new_name = None;
-                    self.changed = false;
-                }
                 self.said = Some(format!("{name}: a row"));
             }
             Err(e) => self.said = Some(format!("{} {e}", path.display())),
         }
     }
 
-    /// A sound deleted: if it is the one opened here, its rows stay, as a sound not saved.
+    /// A sound deleted (by the person, here): its draft gone too, and it is closed if open here.
     pub fn forget(&mut self, path: &Path) {
-        if self.file.as_deref() == Some(path) {
-            self.new_name = path.file_stem().map(|s| s.to_string_lossy().to_string());
-            self.file = None;
-            self.changed = true;
+        let Some(rel) = self.rel(path) else { return };
+        self.drafts.drop_sound(&rel);
+        if self.key().as_deref() == Some(rel.as_str()) {
+            *self = self.emptied();
         }
     }
 
-    /// Emptied, for a new sound: not over rows not saved (it says so).
-    pub fn empty(&mut self) {
-        if self.changed {
-            self.said = Some("the sound editor has changes not saved: Save them, or Close it, first".into());
-        } else {
-            *self = Editor { said: Some("a new sound: record, or drop one here".into()), versions: self.versions, ..Editor::default() };
+    /// A sound's changes dropped: if it is open here, it is the file again (or nothing, for a new
+    /// sound).
+    pub fn drop_draft(&mut self, path: &Path) {
+        let Some(rel) = self.rel(path) else { return };
+        self.drafts.drop_sound(&rel);
+        if self.key().as_deref() == Some(rel.as_str()) {
+            *self = self.emptied();
+            if path.is_file() {
+                self.open(path);
+            }
         }
+    }
+
+    /// Emptied, for a new sound (what it held kept as a draft, when it has changes).
+    pub fn empty(&mut self) {
+        self.leave();
+        *self = self.emptied();
+        self.said = Some("a new sound: record, or drop one here".into());
     }
 
     fn close(&mut self) {
-        *self = Editor { said: Some("the sound editor is empty".into()), versions: self.versions, ..Editor::default() };
+        self.leave();
+        let had = self.changed && !self.rows.is_empty();
+        *self = self.emptied();
+        self.said = Some(if had { "closed: its changes stay, not saved (* in the files)" } else { "the sound editor is empty" }.into());
+    }
+
+    /// Its changes kept as a draft a moment after they stop changing; and whether the file
+    /// changed outside, every second.
+    fn keep_now_and_then(&mut self) {
+        let now = self.signature();
+        if now != self.signature {
+            self.signature = now;
+            self.since = Some(std::time::Instant::now());
+        }
+        if self.changed && self.since.is_some_and(|t| t.elapsed().as_secs_f32() > 1.0) && self.signature != self.kept {
+            self.since = None;
+            self.keep_draft();
+        }
+        if self.changed && self.file.is_some() && self.looked.is_none_or(|t| t.elapsed().as_secs_f32() > 1.0) {
+            self.look_outside();
+        }
     }
 
     fn keep_for_undo(&mut self) {
@@ -325,6 +495,11 @@ impl Editor {
         if self.rows.is_empty() {
             return;
         }
+        if over && self.outside == Some(true) {
+            self.said = Some("it changed outside since your edits began: Keep mine (written over it) or Take theirs".into());
+            return;
+        }
+        let was = self.key();
         let to = match (&self.file, over, &self.new_name) {
             (Some(file), true, _) => file.clone(),
             (None, true, _) => return,
@@ -347,11 +522,16 @@ impl Editor {
                 let name = to.file_stem().unwrap_or_default().to_string_lossy().to_string();
                 let n = self.rows.len();
                 self.rows = vec![Row::new(&name, l, r, 0)];
-                self.versions += 1;
-                self.rows[0].version = self.versions;
+                self.rows[0].version = self.fresh();
                 self.file = Some(to.clone());
                 self.new_name = None;
                 self.changed = false;
+                (self.base, self.outside) = (stamp(&to), None);
+                // (its changes are in a file now: no draft of them is left)
+                if let Some(k) = was {
+                    self.drafts.drop_sound(&k);
+                }
+                self.kept = self.signature();
                 self.current = 0;
                 self.part = None;
                 self.undo.clear();
@@ -362,6 +542,7 @@ impl Editor {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, song: &Path, asks: &mut Vec<Ask>) {
+        self.keep_now_and_then();
         let area = ui.max_rect();
         let t = theme::palette(ui);
         let name = match (&self.file, &self.new_name) {
@@ -396,18 +577,12 @@ impl Editor {
                 if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo")).clicked() {
                     self.undo_last();
                 }
-                ui.menu_button("Save", |ui| self.save_menu(ui, song));
-                let closing = waiting(self.closing);
-                if ui
-                    .button(if closing { "Sure? Drop it" } else { "Close" })
-                    .on_hover_text("empty the editor (the files stay as they are)")
-                    .clicked()
-                {
-                    if !self.changed || closing {
-                        self.close();
-                        return;
-                    }
-                    self.closing = Some(std::time::Instant::now());
+                // (open until a click outside: "Over …" asks for a second click, there)
+                let stays = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                egui::containers::menu::MenuButton::new("Save").config(stays).ui(ui, |ui| self.save_menu(ui, song));
+                if ui.button("Close").on_hover_text("its changes stay, not saved, to come back to").clicked() {
+                    self.close();
+                    return;
                 }
                 ui.weak(match self.part {
                     Some((a, b)) if b > a => format!("{:.3} - {:.3} s ({:.3} s)", seconds(a), seconds(b), seconds(b - a)),
@@ -415,6 +590,34 @@ impl Editor {
                 })
                 .on_hover_text("drag across a row to choose a part; drag the bar along its top to move it; drop a sound to add a row");
             });
+        }
+        if let Some(changed) = self.outside {
+            let mut choice = None;
+            ui.horizontal(|ui| {
+                ui.colored_label(t.bad, if changed { "it changed outside since your edits began:" } else { "it is not there any more:" });
+                if changed {
+                    if ui.button("Keep mine").on_hover_text("written over theirs").clicked() {
+                        choice = Some(true);
+                    }
+                    if ui.button("Take theirs").on_hover_text("your changes dropped").clicked() {
+                        choice = Some(false);
+                    }
+                } else {
+                    ui.weak("Save writes it again");
+                }
+            });
+            match choice {
+                Some(true) => {
+                    self.outside = None;
+                    self.save(song, true);
+                }
+                Some(false) => {
+                    if let Some(f) = self.file.clone() {
+                        self.drop_draft(&f);
+                    }
+                }
+                None => {}
+            }
         }
         if !self.rows.is_empty() {
             let names = 120.0;
@@ -475,7 +678,8 @@ impl Editor {
                             Drag::Moving(row, at0, grabbed) if row == k => {
                                 let now = sample_at(p.x) as i64;
                                 self.rows[k].at = (at0 as i64 + now - grabbed as i64).max(0) as usize;
-                                self.touched(k);
+                                // (moved, not changed: its drawing and its draft's sound stay)
+                                self.changed = true;
                             }
                             _ => {}
                         }

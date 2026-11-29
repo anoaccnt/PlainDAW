@@ -185,7 +185,7 @@ a file with a mistake is reported while the last good version goes on playing.
   Each row can be muted (not heard, not saved), soloed (heard alone), or taken away. Hear plays
   the rows added; Undo; Save writes the rows not muted, added, as a new sound (`NAME-edit.wav`)
   or over the one opened (a sound of the song only, never a file elsewhere; a second click to be
-  sure; shown only for one), and then it is one row. The editor is a workshop: what it saves is
+  sure, the menu staying open for it; shown only for one), and then it is one row. The editor is a workshop: what it saves is
   one sound, and mixing is the song's. Each row's drawing is worked out again only when it, the width or the length
   changes. At its side:
   - recording: an input, Record and Stop, a level meter, the song playing along when asked;
@@ -204,9 +204,19 @@ a file with a mistake is reported while the last good version goes on playing.
   mistakes above it and marked on their lines (`8!`). Ctrl+S saves (the tree marks a file not
   saved with `*`); the window plays it at once. Ctrl+wheel (or a pinch) over the code makes it
   larger or smaller, about a point a notch, as a code editor does; the size is kept in
-  `settings.txt` next to the program (`code_size`) once it stays put. A file changed outside while open is taken in
-  when it was not edited here; when it was, the person keeps theirs or takes the other. The
-  main page stays read-only.
+  `settings.txt` next to the program (`code_size`) once it stays put. A file changed outside while
+  open is taken in when it was not edited here; when it was, the person keeps theirs (written
+  over it) or takes the other, and Ctrl+S asks that first. The main page stays read-only.
+- **Nothing has to be saved before going elsewhere.** What is changed in the editors and not
+  saved is a draft, kept next to the program (`drafts/`, a folder for each song; a song next to
+  the program known by its path from there, so the folder moves whole): a text a moment after
+  typing stops, a sound's rows (where, muted, soloed; a WAV once for each version of a row,
+  written by a thread of their own) a second after they stop changing, and both when going to
+  another file, another song, or closing the window, which ask nothing. A file opens as its
+  draft; the tree marks those with `*`, and shows a new sound not saved yet as `NAME (not
+  saved)`. A draft's file changed outside since its edits began says so on opening (Keep mine,
+  Take theirs). Right-click → Drop changes… (asking first) goes back to the file; Close keeps
+  the draft. The song's folder holds only what was saved: what plays, and what the AI sees.
 - **The song's log**, at the bottom of the Files page: what the AI runs through the linked file
   (a click shows what it answered), every file that changed, from anywhere (a click shows the
   lines, `- ` and `+ `, by their line numbers), the person's saves, the mistakes as they come
@@ -336,7 +346,7 @@ transposed), `set` and `ramp` (linear, exponential or smooth; values in beats or
 | `src/measure.rs` | peak, level, sound length, pitch (YIN, by FFT), brightness (spectral centroid) |
 | `src/listen.rs` | over time: stretches of beats, the notes heard, where two versions differ |
 | `src/tools.rs` | normalize, reverse, cut; quantize a pattern's text |
-| `src/window/` | the window: `app.rs` (reading the files again, playing, previews, the screenshot), `start.rs` (the start page), `layout.rs` (what the views draw), and a file per view: `sounds.rs`, `graph.rs`, `commands.rs`, `song.rs`; `theme.rs` (the look) |
+| `src/window/` | the window: `app.rs` (reading the files again, playing, previews, the screenshot), `start.rs` (the start page), `layout.rs` (what the views draw), and a file per view: `sounds.rs`, `graph.rs`, `commands.rs`, `song.rs`; the Files page: `files.rs` (the tree, the code editor), `editor.rs` (the sound editor), `recorder.rs`, `browser.rs`, `log.rs`, `drafts.rs` (what is not saved yet); `theme.rs` (the look) |
 | `src/platform.rs` | what differs between systems: the program's folder, showing a folder, a display, the console a double-click brings on Windows |
 | `src/reference.rs`, `src/starter.rs` | the reference text; the starter project |
 | `src/link.rs` | the linked file: a terminal in the song's folder, for an AI |

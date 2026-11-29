@@ -8,6 +8,7 @@
 mod app;
 mod browser;
 mod commands;
+mod drafts;
 mod editor;
 mod files;
 mod graph;
@@ -37,6 +38,8 @@ pub enum Ask {
     AddSound(PathBuf),
     /// Edit a sound file (in the sound editor, on the Files page).
     Edit(PathBuf),
+    /// Drop a file's changes not saved, its draft (once the person is sure).
+    DropDraft(PathBuf),
     /// Delete one of the song's sounds (once the person is sure).
     DeleteSound(PathBuf),
     /// Hear a sound (one being edited).
