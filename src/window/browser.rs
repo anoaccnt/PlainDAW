@@ -1,0 +1,246 @@
+//! The Sounds page's browser: the computer's sound files, as svGUI's. Folders that hold none are
+//! hidden (found out in the background); a path can be typed; folders and files can be made
+//! favourites (kept next to the program: an AI sees them, and nothing else of the computer). A
+//! click hears a sound; a double-click, the button, or dragging it onto the song's sounds copies it
+//! into the song's `takes/`. It only reads: the one thing it writes is the copy, in the song.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver};
+
+use super::{Ask, Dragged};
+use crate::sounds::{self, Entry, Favourites};
+
+/// What the background finds out about a folder's entries.
+enum Found {
+    /// Whether a folder holds a sound somewhere below it.
+    Holds(PathBuf, bool),
+    /// How long a sound file lasts.
+    Lasts(PathBuf, f64),
+}
+
+pub struct Browser {
+    /// The folder shown.
+    at: PathBuf,
+    typed: String,
+    favourites: Favourites,
+    only_favourites: bool,
+    entries: Vec<Entry>,
+    trouble: Option<String>,
+    picked: Option<PathBuf>,
+    holds: HashMap<PathBuf, bool>,
+    lasts: HashMap<PathBuf, f64>,
+    /// The background's answers about the folder shown (a new folder drops the old channel, and
+    /// with it the old search).
+    found: Option<Receiver<Found>>,
+    said: Option<String>,
+}
+
+/// Where browsing starts when there are no favourites: the person's own folder.
+fn home() -> PathBuf {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
+}
+
+impl Browser {
+    pub fn new() -> Self {
+        Self::with(Favourites::here())
+    }
+
+    pub fn with(favourites: Favourites) -> Self {
+        let only = !favourites.paths.is_empty();
+        let mut b = Browser {
+            at: PathBuf::new(),
+            typed: String::new(),
+            favourites,
+            only_favourites: only,
+            entries: Vec::new(),
+            trouble: None,
+            picked: None,
+            holds: HashMap::new(),
+            lasts: HashMap::new(),
+            found: None,
+            said: None,
+        };
+        b.go(&home());
+        b.only_favourites = only;
+        b
+    }
+
+    /// Shows a folder (leaving the favourites).
+    pub fn go(&mut self, dir: &Path) {
+        self.only_favourites = false;
+        self.at = dir.to_path_buf();
+        self.typed = dir.display().to_string();
+        self.trouble = None;
+        match sounds::list(dir) {
+            Ok(e) => self.entries = e,
+            Err(e) => {
+                self.entries.clear();
+                self.trouble = Some(e);
+            }
+        }
+        self.search(self.entries.iter().map(|e| (e.path.clone(), e.folder)).collect());
+    }
+
+    /// In the background: which folders hold sounds, and how long the sounds last.
+    fn search(&mut self, items: Vec<(PathBuf, bool)>) {
+        let (tell, found) = channel();
+        self.found = Some(found);
+        let known: Vec<PathBuf> = self.holds.keys().chain(self.lasts.keys()).cloned().collect();
+        std::thread::spawn(move || {
+            for (path, folder) in items {
+                if known.contains(&path) {
+                    continue;
+                }
+                let answer = if folder {
+                    Found::Holds(path.clone(), sounds::holds_sounds(&path, &mut 2000))
+                } else {
+                    match sounds::seconds(&path) {
+                        Some(s) => Found::Lasts(path.clone(), s),
+                        None => continue,
+                    }
+                };
+                if tell.send(answer).is_err() {
+                    return; // (another folder is shown: this one is of no more use)
+                }
+            }
+        });
+    }
+
+    fn take_found(&mut self) {
+        let Some(found) = &self.found else { return };
+        while let Ok(f) = found.try_recv() {
+            match f {
+                Found::Holds(p, h) => {
+                    self.holds.insert(p, h);
+                }
+                Found::Lasts(p, s) => {
+                    self.lasts.insert(p, s);
+                }
+            }
+        }
+    }
+
+    fn star(&mut self, ui: &mut egui::Ui, path: &Path) {
+        let on = self.favourites.contains(path);
+        let r = ui.add(egui::Button::new(if on { "[*]" } else { "[ ]" }).frame(false)).on_hover_text(if on {
+            "a favourite: click to take it out"
+        } else {
+            "make it a favourite (an AI sees the favourites)"
+        });
+        if r.clicked() {
+            if let Err(e) = self.favourites.set(path, !on) {
+                self.said = Some(e);
+            }
+        }
+    }
+
+    /// One row: a star, then a folder to go into or a sound to hear, copy or drag.
+    fn row(&mut self, ui: &mut egui::Ui, entry: &Entry, full_name: bool, asks: &mut Vec<Ask>) {
+        ui.horizontal(|ui| {
+            self.star(ui, &entry.path);
+            let name = if full_name { entry.path.display().to_string() } else { entry.name.clone() };
+            if entry.folder {
+                if ui.selectable_label(false, format!("{name}/")).clicked() {
+                    self.go(&entry.path);
+                }
+                return;
+            }
+            let lasts = self.lasts.get(&entry.path).map(|s| format!("   {s:.2} s")).unwrap_or_default();
+            let picked = self.picked.as_deref() == Some(entry.path.as_path());
+            let r = ui.selectable_label(picked, format!("{name}{lasts}")).interact(egui::Sense::click_and_drag());
+            if r.drag_started() {
+                egui::DragAndDrop::set_payload(ui.ctx(), Dragged(entry.path.clone()));
+            }
+            if r.double_clicked() {
+                asks.push(Ask::AddSound(entry.path.clone()));
+            } else if r.clicked() {
+                self.picked = Some(entry.path.clone());
+                asks.push(Ask::Preview(entry.path.clone()));
+            }
+        });
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
+        self.take_found();
+        ui.heading("Sounds on this computer");
+        ui.label("click: hear it · double-click, or drag it onto the song's sounds: copy it into the song · [*]: a favourite");
+        ui.horizontal(|ui| {
+            if ui.selectable_label(self.only_favourites, "Favourites").on_hover_text("the favourite folders and files").clicked() {
+                self.only_favourites = !self.only_favourites;
+            }
+            if ui.button("Up").on_hover_text("the folder this one is in").clicked() {
+                if let Some(up) = self.at.parent().map(Path::to_path_buf) {
+                    self.go(&up);
+                }
+            }
+            let at = self.at.clone();
+            if !self.only_favourites {
+                self.star(ui, &at);
+            }
+            let r = ui.add(egui::TextEdit::singleline(&mut self.typed).desired_width(f32::INFINITY).hint_text("a folder's path"));
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                let typed = PathBuf::from(self.typed.trim());
+                if typed.is_dir() {
+                    self.go(&typed);
+                } else if typed.is_file() {
+                    if let Some(dir) = typed.parent() {
+                        self.go(dir);
+                        self.picked = Some(typed);
+                    }
+                } else {
+                    self.said = Some(format!("{} is not a folder here", typed.display()));
+                }
+            }
+        });
+        if let Some(said) = &self.said {
+            ui.label(said.as_str());
+        }
+        ui.separator();
+        let bottom = 30.0;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(ui.available_height() - bottom).show(ui, |ui| {
+            if self.only_favourites {
+                if self.favourites.paths.is_empty() {
+                    ui.label("No favourites yet: [ ] next to a folder or a sound makes it one (Up, or a path, to browse).");
+                }
+                let favourites: Vec<Entry> = self
+                    .favourites
+                    .paths
+                    .iter()
+                    .map(|p| Entry { name: p.display().to_string(), path: p.clone(), folder: p.is_dir() })
+                    .collect();
+                for e in &favourites {
+                    self.row(ui, e, true, asks);
+                }
+                return;
+            }
+            if let Some(t) = &self.trouble {
+                ui.label(t.as_str());
+            }
+            let entries = self.entries.clone();
+            let mut shown = 0;
+            for e in &entries {
+                // (a folder known to hold no sound is left out; one not known yet is shown)
+                if e.folder && self.holds.get(&e.path) == Some(&false) {
+                    continue;
+                }
+                shown += 1;
+                self.row(ui, e, false, asks);
+            }
+            if shown == 0 && self.trouble.is_none() {
+                ui.label("No sound files here, nor below.");
+            }
+        });
+        ui.horizontal(|ui| {
+            let picked = self.picked.clone().filter(|p| p.is_file());
+            let label = match &picked {
+                Some(p) => format!("Copy {} into the song", p.file_name().unwrap_or_default().to_string_lossy()),
+                None => "Copy into the song".into(),
+            };
+            if ui.add_enabled(picked.is_some(), egui::Button::new(label)).clicked() {
+                asks.push(Ask::AddSound(picked.unwrap()));
+            }
+            ui.label("(WAV, AIFF, FLAC, MP3, OGG: copied as WAV)");
+        });
+    }
+}

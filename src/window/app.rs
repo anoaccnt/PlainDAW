@@ -3,16 +3,18 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use super::browser::Browser;
 use super::commands::Commands;
 use super::graph::Graph;
 use super::layout::{song_blocks, Block};
 use super::song::Song as SongView;
 use super::sounds::Sounds;
 use super::start::StartPage;
-use super::{theme, Ask, Cx, Mode, Options, View};
+use super::{theme, Ask, Cx, Dragged, Mode, Options, Page, View};
 use crate::engine::Song;
 use crate::link::Follower;
 use crate::player::{self, Event, Output, OutputKind, Player, Range, SoundPlayer};
@@ -32,6 +34,11 @@ pub struct App {
     output_note: String,
     player: Option<Player>,
     preview: Option<SoundPlayer>,
+    /// A sound being read (in the background) to be heard.
+    hearing: Option<(PathBuf, Receiver<Result<(Vec<f32>, Vec<f32>, u32), String>>)>,
+    page: Page,
+    /// The Sounds page's browser, made the first time the page is shown.
+    browser: Option<Browser>,
     from: f64,
     looping: bool,
     status: String,
@@ -92,6 +99,9 @@ impl App {
             output_note,
             player: None,
             preview: None,
+            hearing: None,
+            page: options.page,
+            browser: None,
             from: 0.0,
             looping: false,
             status: String::new(),
@@ -221,7 +231,7 @@ impl App {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
             ui.ctx().request_repaint();
-        } else if self.player.is_some() || self.preview.as_ref().is_some_and(|p| p.is_playing()) {
+        } else if self.player.is_some() || self.hearing.is_some() || self.preview.as_ref().is_some_and(|p| p.is_playing()) {
             ui.ctx().request_repaint_after(Duration::from_millis(16));
         } else {
             ui.ctx().request_repaint_after(Duration::from_millis(300));
@@ -276,11 +286,25 @@ impl App {
         }
     }
 
+    /// A sound file heard: read in the background (a long one takes a moment), then played.
     fn preview(&mut self, path: PathBuf) {
         self.player = None;
         self.preview = None;
+        let (tell, read) = channel();
+        let file = path.clone();
+        std::thread::spawn(move || {
+            let _ = tell.send(crate::sounds::decode(&file));
+        });
+        self.hearing = Some((path, read));
+    }
+
+    fn take_heard(&mut self) {
+        let Some((path, read)) = &self.hearing else { return };
+        let Ok(sound) = read.try_recv() else { return };
+        let path = path.clone();
+        self.hearing = None;
         let Some(out) = &self.output else { return };
-        match crate::wav::read(&path) {
+        match sound {
             Ok((l, r, rate)) => {
                 self.preview = Some(SoundPlayer::start(l, r, rate, out));
                 self.status = format!("hearing {}", path.strip_prefix(&self.options.folder).unwrap_or(&path).display());
@@ -289,12 +313,23 @@ impl App {
         }
     }
 
+    /// A sound from the computer copied into the song's takes.
+    fn add_sound(&mut self, path: &std::path::Path) {
+        self.status = match crate::sounds::add(&self.options.folder, path, None) {
+            Ok(to) => format!("copied into {to}: a node plays it with take NAME \"{to}\""),
+            Err(e) => e,
+        };
+    }
+
     fn bar(&mut self, ui: &mut egui::Ui, asks: &mut Vec<Ask>) -> bool {
         let mut back = false;
         ui.horizontal(|ui| {
             if ui.button("Songs").on_hover_text("back to your songs").clicked() {
                 back = true;
             }
+            ui.separator();
+            ui.selectable_value(&mut self.page, Page::Song, "Song").on_hover_text("the song: instruments, commands");
+            ui.selectable_value(&mut self.page, Page::Sounds, "Sounds").on_hover_text("find, record and edit the song's sounds");
             ui.separator();
             let playing = self.player.as_ref().is_some_and(|p| p.is_playing());
             if ui.button(if playing { "Stop" } else { "Play" }).on_hover_text("Space").clicked() {
@@ -402,6 +437,7 @@ impl eframe::App for App {
         if self.player.as_ref().is_some_and(|p| !p.is_playing()) {
             self.player = None;
         }
+        self.take_heard();
         let mut asks = Vec::new();
         if ui.input(|i| i.key_pressed(egui::Key::Space)) && !ui.ctx().egui_wants_keyboard_input() {
             asks.push(if self.player.is_some() { Ask::Stop } else { Ask::Play { from: self.from } });
@@ -418,7 +454,9 @@ impl eframe::App for App {
             playhead,
             asks: &mut asks,
         };
-        egui::Panel::bottom("song").resizable(true).default_size(180.0).show(ui, |ui| self.song.show(ui, &mut cx));
+        if self.page == Page::Song {
+            egui::Panel::bottom("song").resizable(true).default_size(180.0).show(ui, |ui| self.song.show(ui, &mut cx));
+        }
         if !self.mistakes.is_empty() {
             let mistakes = self.mistakes.clone();
             let said = if project.is_some() {
@@ -433,9 +471,31 @@ impl eframe::App for App {
                 }
             });
         }
-        egui::Panel::left("sounds").resizable(true).default_size(220.0).show(ui, |ui| self.sounds.show(ui, &mut cx));
-        egui::Panel::left("instruments").resizable(true).default_size(440.0).show(ui, |ui| self.graph.show(ui, &mut cx));
-        egui::CentralPanel::default().show(ui, |ui| self.commands.show(ui, &mut cx));
+        self.sounds.on_sounds_page = self.page == Page::Sounds;
+        egui::Panel::left("sounds")
+            .resizable(true)
+            .default_size(if self.page == Page::Sounds { 320.0 } else { 220.0 })
+            .show(ui, |ui| self.sounds.show(ui, &mut cx));
+        match self.page {
+            Page::Song => {
+                egui::Panel::left("instruments").resizable(true).default_size(440.0).show(ui, |ui| self.graph.show(ui, &mut cx));
+                egui::CentralPanel::default().show(ui, |ui| self.commands.show(ui, &mut cx));
+            }
+            Page::Sounds => {
+                let browser = self.browser.get_or_insert_with(Browser::new);
+                egui::CentralPanel::default().show(ui, |ui| browser.show(ui, cx.asks));
+            }
+        }
+        // The name of a sound being dragged, at the pointer.
+        if let (Some(d), Some(at)) = (egui::DragAndDrop::payload::<Dragged>(ui.ctx()), ui.ctx().pointer_latest_pos()) {
+            let name = d.0.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("dragged")));
+            let t = theme::palette(ui);
+            let galley = painter.layout_no_wrap(name, theme::mono(theme::BODY), t.bg);
+            let rect = egui::Rect::from_min_size(at + egui::vec2(12.0, 8.0), galley.size() + egui::vec2(12.0, 6.0));
+            painter.rect_filled(rect, 0.0, t.fg);
+            painter.galley(rect.min + egui::vec2(6.0, 3.0), galley, t.bg);
+        }
         for ask in asks {
             match ask {
                 Ask::Play { from } => self.play(from),
@@ -445,6 +505,8 @@ impl eframe::App for App {
                     self.status = "stopped".into();
                 }
                 Ask::Preview(path) => self.preview(path),
+                Ask::AddSound(path) => self.add_sound(&path),
+                Ask::Page(p) => self.page = p,
             }
         }
         if back {

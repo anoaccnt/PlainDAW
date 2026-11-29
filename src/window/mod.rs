@@ -6,6 +6,7 @@
 //! A new view is a new type that implements [`View`].
 
 mod app;
+mod browser;
 mod commands;
 mod graph;
 pub mod layout;
@@ -28,7 +29,26 @@ pub enum Ask {
     Stop,
     /// Hear a sound file.
     Preview(PathBuf),
+    /// Copy a sound file into the song's `takes/`.
+    AddSound(PathBuf),
+    /// Show another page.
+    Page(Page),
 }
+
+/// The window's pages, switched in its bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Page {
+    /// The song: its sounds, instruments, commands, and the song along the bottom.
+    #[default]
+    Song,
+    /// The song's sounds, and where more come from: the computer's sound files, recording,
+    /// editing.
+    Sounds,
+}
+
+/// A sound file being dragged (from the browser or the song's sounds).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dragged(pub PathBuf);
 
 /// What every view sees and may change: the project, what is picked, where the song is.
 pub struct Cx<'a> {
@@ -165,6 +185,8 @@ pub struct Options {
     pub mode: Option<Mode>,
     /// A file to link at once: a terminal in the song's folder for an AI.
     pub link: Option<PathBuf>,
+    /// The page it opens on.
+    pub page: Page,
 }
 
 pub fn open(options: Options) -> Result<(), String> {

@@ -1,8 +1,10 @@
-//! The sounds at hand: every WAV file in the project's folder. Click one to hear it.
+//! The song's sounds: every WAV file in its folder. Click one to hear it; drag one to the Sounds
+//! page's editing; drop a sound from the computer's (the Sounds page's browser) on it to copy it
+//! into the song.
 
 use std::path::{Path, PathBuf};
 
-use super::{Ask, Cx, View};
+use super::{theme, Ask, Cx, Dragged, Page, View};
 
 #[derive(Default)]
 pub struct Sounds {
@@ -10,6 +12,8 @@ pub struct Sounds {
     files: Vec<(String, PathBuf, f64)>,
     signature: u64,
     playing: Option<PathBuf>,
+    /// Shown on the Sounds page (else on the song's, with a way there).
+    pub on_sounds_page: bool,
 }
 
 impl Sounds {
@@ -51,8 +55,18 @@ impl Sounds {
 impl View for Sounds {
     fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         self.rescan();
-        ui.heading("Sounds");
-        ui.label("WAV files in the project: click to hear one");
+        let area = ui.max_rect();
+        ui.horizontal(|ui| {
+            ui.heading("Sounds");
+            if !self.on_sounds_page && ui.small_button("More…").on_hover_text("the Sounds page: find, record and edit sounds").clicked() {
+                cx.asks.push(Ask::Page(Page::Sounds));
+            }
+        });
+        ui.label(if self.on_sounds_page {
+            "the song's: click to hear one; drag one to Editing; drop a sound here to copy it in"
+        } else {
+            "the song's: click to hear one"
+        });
         ui.separator();
         if self.files.is_empty() {
             ui.label("(none yet: takes go in the project's folder, as takes/NAME.wav)");
@@ -60,12 +74,27 @@ impl View for Sounds {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for (rel, path, seconds) in &self.files {
                 let picked = self.playing.as_ref() == Some(path);
-                let r = ui.selectable_label(picked, format!("{rel}  ({seconds:.2} s)"));
+                let r = ui.selectable_label(picked, format!("{rel}  ({seconds:.2} s)")).interact(egui::Sense::click_and_drag());
+                if r.drag_started() {
+                    egui::DragAndDrop::set_payload(ui.ctx(), Dragged(path.clone()));
+                }
                 if r.clicked() {
                     self.playing = Some(path.clone());
                     cx.asks.push(Ask::Preview(path.clone()));
                 }
             }
         });
+        // A sound from elsewhere dropped here is copied into the song.
+        let zone = ui.interact(area, ui.scope_id().with("drop"), egui::Sense::hover());
+        if let Some(d) = zone.dnd_hover_payload::<Dragged>() {
+            if !d.0.starts_with(&self.folder) {
+                ui.painter().rect_stroke(area.shrink(2.0), 0.0, egui::Stroke::new(2.0, theme::palette(ui).fg), egui::StrokeKind::Inside);
+            }
+        }
+        if let Some(d) = zone.dnd_release_payload::<Dragged>() {
+            if !d.0.starts_with(&self.folder) {
+                cx.asks.push(Ask::AddSound(d.0.clone()));
+            }
+        }
     }
 }
