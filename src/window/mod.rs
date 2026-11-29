@@ -35,7 +35,7 @@ pub enum Ask {
     Preview(PathBuf),
     /// Copy a sound file into the song's `takes/`.
     AddSound(PathBuf),
-    /// Edit a sound file (on the Sounds page).
+    /// Edit a sound file (in the sound editor, on the Files page).
     Edit(PathBuf),
     /// Delete one of the song's takes (once the person is sure).
     DeleteSound(PathBuf),
@@ -51,10 +51,8 @@ pub enum Page {
     /// The song: its sounds, instruments, commands, and the song along the bottom.
     #[default]
     Song,
-    /// The song's sounds, and where more come from: the computer's sound files, recording,
-    /// editing.
-    Sounds,
-    /// The song's files, edited as code; the song's log and a command line.
+    /// The song's files: a text file edited as code, a take in the sound editor (with recording and
+    /// the computer's sounds at its side); the song's log and a command line.
     Files,
 }
 
@@ -89,7 +87,7 @@ pub fn draw_all(ui: &mut egui::Ui, cx: &mut Cx, folder: &std::path::Path) {
     for v in &mut views {
         v.show(ui, cx);
     }
-    // The Sounds page's own (not recording: it asks the sound card for its inputs).
+    // The sound editor's and its browser (not recording: it asks the sound card for its inputs).
     let favourites = crate::sounds::Favourites::load(&folder.join("no-favourites.txt"));
     browser::Browser::with(favourites).show(ui, cx.asks);
     editor::Editor::default().show(ui, folder, cx.asks);

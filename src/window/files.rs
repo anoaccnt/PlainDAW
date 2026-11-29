@@ -1,7 +1,7 @@
 //! The Files page: the song as its files, for those who want it as code. At the side every file of
 //! the song as a tree; a text file opens in the editor (line numbers, the languages' words in
-//! colour, the mistakes marked on their lines), Ctrl+S saves it. A take opens in the Sounds page's
-//! editing. A file changed outside while it is open is taken in when it was not edited here; when
+//! colour, the mistakes marked on their lines), Ctrl+S saves it. A take opens in the sound editor
+//! (`editor.rs`), with recording and the computer's sounds at its side. A file changed outside while it is open is taken in when it was not edited here; when
 //! it was, the person picks. The log and the command line are the page's bottom (`log.rs`).
 
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use egui::text::{LayoutJob, TextFormat};
 
-use super::{theme, Ask};
+use super::{theme, Ask, Dragged};
 use crate::error::Diag;
 
 /// How small and how large the code can be made.
@@ -40,6 +40,9 @@ pub struct FilesPage {
     /// once it has stayed put a moment).
     size: f32,
     sized: Option<std::time::Instant>,
+    /// Whether a take is shown (in the sound editor) rather than the code editor, and which.
+    pub sound: bool,
+    pub showing: Option<PathBuf>,
     /// What it has to say (taken by the app into its bar), and the files saved here (for the log).
     pub said: Option<String>,
     pub saved: Vec<(PathBuf, String, String)>,
@@ -176,7 +179,8 @@ impl FilesPage {
             }
         }
         let unsaved = self.open.as_ref().filter(|o| o.text != o.disk).map(|o| o.path.clone());
-        let open = self.open.as_ref().map(|o| o.path.clone());
+        let open = if self.sound { self.showing.clone() } else { self.open.as_ref().map(|o| o.path.clone()) };
+        let area = ui.max_rect();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
             for (rel, path, folder, depth) in self.tree.clone() {
@@ -189,10 +193,17 @@ impl FilesPage {
                     }
                     let mark = if unsaved.as_ref() == Some(&path) { "* " } else { "" };
                     let r = ui.add(egui::Button::selectable(open.as_ref() == Some(&path), format!("{mark}{name}")).truncate());
+                    // (a take can be dragged: onto the sound editor, a row)
+                    let take = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav"));
+                    let r = if take { r.interact(egui::Sense::click_and_drag()) } else { r };
+                    if take && r.drag_started() {
+                        egui::DragAndDrop::set_payload(ui.ctx(), Dragged(path.clone()));
+                    }
                     if r.clicked() {
                         if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav")) {
                             asks.push(Ask::Edit(path.clone()));
                         } else {
+                            self.sound = false;
                             self.open(&path);
                         }
                     }
@@ -205,6 +216,19 @@ impl FilesPage {
                 });
             }
         });
+        // A sound from the computer dropped on the files: copied into the song's takes.
+        let zone = ui.interact(area, ui.scope_id().with("files-drop"), egui::Sense::hover());
+        if let Some(d) = zone.dnd_hover_payload::<Dragged>() {
+            if !d.0.starts_with(&self.folder) {
+                let t = theme::palette(ui);
+                ui.painter().rect_stroke(area.shrink(2.0), t.round, egui::Stroke::new(2.0, t.pick), egui::StrokeKind::Inside);
+            }
+        }
+        if let Some(d) = zone.dnd_release_payload::<Dragged>() {
+            if !d.0.starts_with(&self.folder) {
+                asks.push(Ask::AddSound(d.0.clone()));
+            }
+        }
     }
 
     /// The editor, with the open file's mistakes on their lines.

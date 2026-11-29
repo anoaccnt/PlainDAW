@@ -211,77 +211,78 @@ impl Log {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         self.take_ran();
         let t = theme::palette(ui);
-        ui.horizontal(|ui| {
-            ui.heading("Log");
-            if ui.small_button("Clear").clicked() {
-                self.entries.clear();
+        // The panel's room, claimed whole and at once, then shared out by hand: the title at the
+        // top, the command line at the bottom, the log between. (egui sizes a bottom panel by what
+        // is drawn in it; drawn so, nothing can make it grow or shrink.)
+        let full = ui.available_rect_before_wrap();
+        ui.allocate_rect(full, egui::Sense::hover());
+        let line = 26.0;
+        let top = egui::Rect::from_min_size(full.min, egui::vec2(full.width(), line));
+        let bottom = egui::Rect::from_min_max(egui::pos2(full.left(), full.bottom() - line), full.max);
+        let middle = egui::Rect::from_min_max(
+            egui::pos2(full.left(), top.bottom() + 2.0),
+            egui::pos2(full.right(), (bottom.top() - 4.0).max(top.bottom() + 2.0)),
+        );
+        let across = egui::Layout::left_to_right(egui::Align::Center);
+        let mut ui_top = ui.new_child(egui::UiBuilder::new().max_rect(top).layout(across));
+        ui_top.heading("Log");
+        if ui_top.small_button("Clear").clicked() {
+            self.entries.clear();
+        }
+        let mut ui_list = ui.new_child(egui::UiBuilder::new().max_rect(middle).layout(egui::Layout::top_down(egui::Align::Min)));
+        egui::ScrollArea::vertical().id_salt("log").auto_shrink([false, false]).stick_to_bottom(true).show(&mut ui_list, |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+            if self.entries.is_empty() {
+                ui.weak("nothing yet").on_hover_text("what the AI runs through the linked file, the files that change, the mistakes");
+            }
+            for e in self.entries.iter_mut() {
+                let who = match e.who {
+                    Who::Ai => "ai  ",
+                    Who::You => "you ",
+                    Who::Files => "file",
+                    Who::Mistakes => "!   ",
+                };
+                let color = match e.who {
+                    Who::Mistakes if e.line != "no mistakes now" => t.bad,
+                    Who::Ai => t.word,
+                    _ => t.fg,
+                };
+                let text = egui::RichText::new(format!("{who} {}", e.line)).color(color).monospace();
+                let r = ui.add(egui::Button::selectable(e.open, text).truncate());
+                if !e.more.is_empty() {
+                    let r = r.on_hover_text(if e.open { "click: less" } else { "click: more" });
+                    if r.clicked() {
+                        e.open = !e.open;
+                    }
+                }
+                if e.open && !e.more.is_empty() {
+                    let shown: String = e.more.lines().take(80).collect::<Vec<_>>().join("\n");
+                    ui.add(egui::Label::new(egui::RichText::new(shown).monospace().color(t.faint)).wrap_mode(egui::TextWrapMode::Extend));
+                }
             }
         });
-        // The command line at the bottom, first; the log above it, in all the room left (so that
-        // the panel keeps the size it is given: egui sizes a bottom panel by what is drawn in it).
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            ui.horizontal(|ui| {
-                ui.monospace("$");
-                let busy = self.running.is_some();
-                let r = ui.add_enabled(
-                    !busy,
-                    egui::TextEdit::singleline(&mut self.typed).desired_width(f32::INFINITY).hint_text(if busy {
-                        "running…"
-                    } else {
-                        "ls, cat FILE, opendaw check ."
-                    }),
-                );
-                if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.typed.trim().is_empty() {
-                    let line = std::mem::take(&mut self.typed).trim().to_string();
-                    let (tell, done) = channel();
-                    let (program, song, job) = (crate::platform::program(), self.folder.clone(), line.clone());
-                    std::thread::spawn(move || {
-                        let _ = tell.send(crate::link::run(&program, &song, &crate::link::Asked { line: job, text: None }));
-                    });
-                    self.running = Some((line, done));
-                    r.request_focus();
-                }
+        let mut ui_line = ui.new_child(egui::UiBuilder::new().max_rect(bottom).layout(across));
+        let ui = &mut ui_line;
+        ui.monospace("$");
+        let busy = self.running.is_some();
+        let r = ui.add_enabled(
+            !busy,
+            egui::TextEdit::singleline(&mut self.typed).desired_width(f32::INFINITY).hint_text(if busy {
+                "running…"
+            } else {
+                "ls, cat FILE, opendaw check ."
+            }),
+        );
+        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.typed.trim().is_empty() {
+            let line = std::mem::take(&mut self.typed).trim().to_string();
+            let (tell, done) = channel();
+            let (program, song, job) = (crate::platform::program(), self.folder.clone(), line.clone());
+            std::thread::spawn(move || {
+                let _ = tell.send(crate::link::run(&program, &song, &crate::link::Asked { line: job, text: None }));
             });
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                egui::ScrollArea::vertical().id_salt("log").auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                    if self.entries.is_empty() {
-                        ui.weak("nothing yet")
-                            .on_hover_text("what the AI runs through the linked file, the files that change, the mistakes");
-                    }
-                    for e in self.entries.iter_mut() {
-                        let who = match e.who {
-                            Who::Ai => "ai  ",
-                            Who::You => "you ",
-                            Who::Files => "file",
-                            Who::Mistakes => "!   ",
-                        };
-                        let color = match e.who {
-                            Who::Mistakes if e.line != "no mistakes now" => t.bad,
-                            Who::Ai => t.word,
-                            _ => t.fg,
-                        };
-                        let text = egui::RichText::new(format!("{who} {}", e.line)).color(color).monospace();
-                        let r = ui.add(egui::Button::selectable(e.open, text).truncate());
-                        if !e.more.is_empty() {
-                            if r.clicked() {
-                                e.open = !e.open;
-                            }
-                            let r = r.on_hover_text(if e.open { "click: less" } else { "click: more" });
-                            let _ = r;
-                        }
-                        if e.open && !e.more.is_empty() {
-                            let shown: String = e.more.lines().take(80).collect::<Vec<_>>().join("\n");
-                            ui.add(
-                                egui::Label::new(egui::RichText::new(shown).monospace().color(t.faint))
-                                    .wrap_mode(egui::TextWrapMode::Extend),
-                            );
-                        }
-                    }
-                });
-            });
-        });
+            self.running = Some((line, done));
+            r.request_focus();
+        }
     }
 }
 

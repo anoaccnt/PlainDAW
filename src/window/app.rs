@@ -41,7 +41,7 @@ pub struct App {
     /// A sound being read (in the background) to be heard.
     hearing: Option<(PathBuf, Receiver<Result<crate::sounds::Sound, String>>)>,
     page: Page,
-    /// The Sounds page's browser, made the first time the page is shown.
+    /// The browser of the computer's sounds (at the side of the sound editor), made when first shown.
     browser: Option<Browser>,
     recorder: RecordPanel,
     editor: Editor,
@@ -469,8 +469,8 @@ impl App {
             }
             ui.separator();
             ui.selectable_value(&mut self.page, Page::Song, "Song").on_hover_text("the song: instruments, commands");
-            ui.selectable_value(&mut self.page, Page::Sounds, "Sounds").on_hover_text("find, record and edit the song's sounds");
-            ui.selectable_value(&mut self.page, Page::Files, "Files").on_hover_text("the song's files, as code; what the AI does");
+            ui.selectable_value(&mut self.page, Page::Files, "Files")
+                .on_hover_text("the song's files: code, and takes (find, record, edit); what the AI does");
             ui.separator();
             let playing = self.player.as_ref().is_some_and(|p| p.is_playing());
             if ui.button(if playing { "Stop" } else { "Play" }).on_hover_text("Space").clicked() {
@@ -602,31 +602,30 @@ impl eframe::App for App {
                 }
             });
         }
-        if self.page == Page::Files {
-            let (files, diags) = (&mut self.files, &self.diags);
-            egui::Panel::left("files").resizable(true).default_size(240.0).show(ui, |ui| files.show_tree(ui, cx.asks));
-            egui::CentralPanel::default().show(ui, |ui| files.show_editor(ui, diags));
-        }
-        self.sounds.on_sounds_page = self.page == Page::Sounds;
-        if self.page != Page::Files {
-            egui::Panel::left("sounds")
-                .resizable(true)
-                .default_size(if self.page == Page::Sounds { 320.0 } else { 220.0 })
-                .show(ui, |ui| self.sounds.show(ui, &mut cx));
-        }
         match self.page {
-            Page::Files => {}
+            Page::Files => {
+                let (files, diags) = (&mut self.files, &self.diags);
+                egui::Panel::left("files").resizable(true).default_size(240.0).show(ui, |ui| files.show_tree(ui, cx.asks));
+                files.showing = self.editor.file().map(|f| f.to_path_buf());
+                if files.sound {
+                    // A take open: the sound editor; at its side, recording and the computer's sounds.
+                    let (folder, from) = (self.options.folder.clone(), self.from);
+                    let (recorder, editor) = (&mut self.recorder, &mut self.editor);
+                    let browser = self.browser.get_or_insert_with(Browser::new);
+                    egui::Panel::right("browser").resizable(true).default_size(360.0).show(ui, |ui| {
+                        recorder.show(ui, from, cx.asks);
+                        ui.separator();
+                        browser.show(ui, cx.asks);
+                    });
+                    egui::CentralPanel::default().show(ui, |ui| editor.show(ui, &folder, cx.asks));
+                } else {
+                    egui::CentralPanel::default().show(ui, |ui| files.show_editor(ui, diags));
+                }
+            }
             Page::Song => {
+                egui::Panel::left("sounds").resizable(true).default_size(220.0).show(ui, |ui| self.sounds.show(ui, &mut cx));
                 egui::Panel::left("instruments").resizable(true).default_size(440.0).show(ui, |ui| self.graph.show(ui, &mut cx));
                 egui::CentralPanel::default().show(ui, |ui| self.commands.show(ui, &mut cx));
-            }
-            Page::Sounds => {
-                let (folder, from) = (self.options.folder.clone(), self.from);
-                let (recorder, editor) = (&mut self.recorder, &mut self.editor);
-                egui::Panel::bottom("editing").resizable(true).default_size(260.0).show(ui, |ui| editor.show(ui, &folder, cx.asks));
-                egui::Panel::bottom("recording").show(ui, |ui| recorder.show(ui, from, cx.asks));
-                let browser = self.browser.get_or_insert_with(Browser::new);
-                egui::CentralPanel::default().show(ui, |ui| browser.show(ui, cx.asks));
             }
         }
         // The name of a sound being dragged, at the pointer.
@@ -656,7 +655,9 @@ impl eframe::App for App {
                 Ask::Preview(path) => self.preview(path),
                 Ask::AddSound(path) => self.add_sound(&path),
                 Ask::Edit(path) => {
-                    self.page = Page::Sounds;
+                    // A take: in the sound editor, on the Files page.
+                    self.page = Page::Files;
+                    self.files.sound = true;
                     self.editor.open(&path);
                 }
                 Ask::DeleteSound(path) => self.deleting = Some(path),

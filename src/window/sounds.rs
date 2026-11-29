@@ -1,6 +1,6 @@
-//! The song's sounds: every WAV file in its folder. Click one to hear it; drag one to the Sounds
-//! page's editing; drop a sound from the computer's (the Sounds page's browser) on it to copy it
-//! into the song. Right-click one (or Delete, the pointer over the list) to hear, edit or delete it.
+//! The song's sounds, at the side of the Song page: every WAV file in its folder. Click one to hear
+//! it; right-click one (or Delete, the pointer over the list) to hear, edit (in the sound editor,
+//! on the Files page) or delete it.
 
 use std::path::{Path, PathBuf};
 
@@ -12,8 +12,6 @@ pub struct Sounds {
     files: Vec<(String, PathBuf, f64)>,
     signature: u64,
     playing: Option<PathBuf>,
-    /// Shown on the Sounds page (else on the song's, with a way there).
-    pub on_sounds_page: bool,
 }
 
 impl Sounds {
@@ -58,20 +56,16 @@ impl View for Sounds {
         let area = ui.max_rect();
         ui.horizontal(|ui| {
             ui.heading("Sounds");
-            if !self.on_sounds_page && ui.small_button("More…").on_hover_text("the Sounds page: find, record and edit sounds").clicked() {
-                cx.asks.push(Ask::Page(Page::Sounds));
+            if ui.small_button("More…").on_hover_text("find, record and edit sounds: a take on the Files page").clicked() {
+                cx.asks.push(Ask::Page(Page::Files));
             }
         });
         ui.separator();
         if self.files.is_empty() {
             ui.weak("none yet")
-                .on_hover_text("the song's sounds are its WAV files (takes/NAME.wav): copy, record or edit one on the Sounds page");
+                .on_hover_text("the song's sounds are its WAV files (takes/NAME.wav): copy, record or edit one on the Files page");
         }
-        let hint = if self.on_sounds_page {
-            "click: hear · drag: to Editing · right-click: more · drop a sound here to copy it in"
-        } else {
-            "click: hear · right-click: more"
-        };
+        let hint = "click: hear · right-click: more";
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             // (a name too long for the panel is cut short, not wrapped)
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
@@ -92,7 +86,7 @@ impl View for Sounds {
                     if ui.add(theme::item("Hear")).clicked() {
                         cx.asks.push(Ask::Preview(path.clone()));
                     }
-                    if ui.add(theme::item("Edit")).on_hover_text("in Editing, on the Sounds page").clicked() {
+                    if ui.add(theme::item("Edit")).on_hover_text("in the sound editor, on the Files page").clicked() {
                         cx.asks.push(Ask::Edit(path.clone()));
                     }
                     if ui.add(theme::item("Delete…")).clicked() {

@@ -15,8 +15,9 @@ with Cranelift, the interpreter kept as the reference they match to the bit), an
 asked for after making a song with it (a cost guide, objects of a node's own, libraries, copies
 of a node, knob values in beats, transposed patterns). The language is as low-level as it can
 be: an agent writes it, and conveniences can come later, as libraries. The score stays a flat
-list of commands, so that the views can edit it line by line. The window has pages, and the
-Sounds page fills a song's sounds: the computer's sound files browsed, recording, editing; an AI
+list of commands, so that the views can edit it line by line. The window has two pages, Song
+and Files; on Files a take opens in a sound editor of rows (recordings, sounds from the computer)
+added into one take when saved, with the computer's sound files and recording at its side; an AI
 does the same through commands, seeing only the favourite folders. The Files page shows the song
 as code: its files edited, and a log of what the AI runs, the files that change and the mistakes,
 with a command line.

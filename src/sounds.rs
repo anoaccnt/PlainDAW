@@ -279,7 +279,7 @@ impl Favourites {
             self.paths.retain(|p| p != path);
         }
         let mut text = String::from(
-            "# openDAW's favourite sound folders and files, one a line. The Sounds page shows them, and an AI\n\
+            "# openDAW's favourite sound folders and files, one a line. The window shows them (beside the sound editor), and an AI\n\
              # (`opendaw sounds`, or the linked file) sees them and nothing else of the computer.\n",
         );
         for p in &self.paths {

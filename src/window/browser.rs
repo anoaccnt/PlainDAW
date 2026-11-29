@@ -1,4 +1,4 @@
-//! The Sounds page's browser: the computer's sound files, as svGUI's. Folders that hold none are
+//! The browser of the computer's sound files, beside the sound editor, as svGUI's. Folders that hold none are
 //! hidden (found out in the background); a path can be typed; folders and files can be made
 //! favourites (kept next to the program: an AI sees them, and nothing else of the computer). A
 //! click hears a sound; a double-click, the button, or dragging it onto the song's sounds copies it

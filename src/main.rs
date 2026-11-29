@@ -22,7 +22,7 @@ const USAGE: &str = "opendaw: a minimal, AI-friendly DAW
   opendaw open FOLDER       the window: the project's files drawn, live, and played
                             (--play to start at once; --screenshot FILE.png draws it to a file;
                             --code or --view: every panel on its file as code, or drawn;
-                            --page song|sounds|files: the page it opens on;
+                            --page song|files: the page it opens on;
                             --link FILE: link a file, an AI's terminal in the song's folder;
                             --theme terminal|dark|light|soft|soft-dark|soft-light)
   opendaw new FOLDER        a starter project
@@ -32,9 +32,10 @@ const USAGE: &str = "opendaw: a minimal, AI-friendly DAW
   opendaw compare A B       where two versions differ (each a project folder or a WAV file)
   opendaw play FOLDER       the song through the sound card (Ctrl+C stops)
   opendaw devices           the sound card outputs there are
-  opendaw tool NAME FILE    an edit done once: normalize, reverse, cut, remove, fade or gain a take;
+  opendaw tool NAME FILE    an edit done once: normalize, reverse, cut, remove, silence, fade, gain or
+                            mix takes;
                             quantize a pattern
-  opendaw sounds            the favourite sound folders and files (the Sounds page's): list, find,
+  opendaw sounds            the favourite sound folders and files (the window's browser): list, find,
                             hear (measure), copy one into a song's takes/
   opendaw reference [FOLDER] how the files are written, and where this program and the song are
 
@@ -62,6 +63,8 @@ tools:
   opendaw tool remove TAKE.wav --from SECONDS --to SECONDS [-o OUT.wav]    take that part out
   opendaw tool fade TAKE.wav [--in SECONDS] [--out SECONDS] [-o OUT.wav]    from silence, to silence
   opendaw tool gain TAKE.wav --db DB [-o OUT.wav]                           louder, or quieter
+  opendaw tool silence TAKE.wav --from SECONDS --to SECONDS [-o OUT.wav]   that part silent, the rest in place
+  opendaw tool mix A.wav B.wav … [--at SECONDS…] -o OUT.wav                 added together, each from its start
   opendaw tool quantize PATTERN.pat --grid BEATS [--strength 0..1]   times to the grid, in place
   (a new take goes next to the old one, as NAME-normalized.wav and so on, as 32-bit float)
 
@@ -488,9 +491,8 @@ fn main() -> ExitCode {
                     },
                     "--page" => match value().as_deref() {
                         Some("song") => w.page = opendaw::window::Page::Song,
-                        Some("sounds") => w.page = opendaw::window::Page::Sounds,
                         Some("files") => w.page = opendaw::window::Page::Files,
-                        _ => return usage("--page is song, sounds or files".into()),
+                        _ => return usage("--page is song or files".into()),
                     },
                     "--code" => w.mode = Some(opendaw::window::Mode::Code),
                     "--view" => w.mode = Some(opendaw::window::Mode::View),
@@ -689,6 +691,70 @@ fn sound_of(path: &Path, o: &Options) -> Result<Rendered, ExitCode> {
     Ok(Rendered::sound(l, r, rate))
 }
 
+/// `opendaw tool mix A.wav B.wav … [--at SECONDS…] -o OUT.wav`: takes added together, each from its
+/// own start (the first's rate; the others brought to it).
+fn tool_mix(args: &[String]) -> ExitCode {
+    let run = || -> Result<String, String> {
+        let (mut files, mut at, mut out) = (Vec::new(), Vec::new(), None);
+        let mut i = 0;
+        while i < args.len() {
+            match args[i].as_str() {
+                "-o" | "--output" => {
+                    out = Some(PathBuf::from(args.get(i + 1).ok_or("-o needs the file to write")?));
+                    i += 2;
+                    continue;
+                }
+                "--at" => {
+                    i += 1;
+                    while let Some(v) = args.get(i).filter(|a| !a.starts_with("--") && a.as_str() != "-o") {
+                        at.push(v.parse::<f64>().map_err(|_| format!("--at takes seconds, not `{v}`"))?);
+                        i += 1;
+                    }
+                    continue;
+                }
+                other if other.starts_with('-') => return Err(format!("`tool mix` does not take {other}")),
+                f => files.push(PathBuf::from(f)),
+            }
+            i += 1;
+        }
+        let out = out.ok_or("tool mix needs -o OUT.wav: where the mix goes")?;
+        if files.len() < 2 {
+            return Err("tool mix adds two takes or more: opendaw tool mix A.wav B.wav [--at 0 1.5] -o OUT.wav".into());
+        }
+        if !at.is_empty() && at.len() != files.len() {
+            return Err(format!("--at gives each take its start: {} takes, {} starts", files.len(), at.len()));
+        }
+        let mut sounds = Vec::new();
+        let mut rate = 0;
+        for f in &files {
+            let (l, r, from) = opendaw::sounds::decode(f).map_err(|e| format!("{} {e}", f.display()))?;
+            if rate == 0 {
+                rate = from;
+            }
+            sounds.push(opendaw::tools::resample(&l, &r, from, rate));
+        }
+        let parts: Vec<(&[f32], &[f32], usize)> = sounds
+            .iter()
+            .enumerate()
+            .map(|(k, (l, r))| (l.as_slice(), r.as_slice(), (at.get(k).copied().unwrap_or(0.0).max(0.0) * rate as f64).round() as usize))
+            .collect();
+        let (l, r) = opendaw::tools::mix(&parts);
+        let sound = Rendered::sound(l, r, rate);
+        wav::write(&out, &sound, 32).map_err(|e| e.to_string())?;
+        Ok(format!("wrote {} ({:.3} s, {} takes)", out.display(), sound.seconds(), files.len()))
+    };
+    match run() {
+        Ok(said) => {
+            println!("{said}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 /// `opendaw sounds …`: the favourite sound folders and files, what they hold, and a sound copied
 /// into a song.
 fn sounds(args: &[String]) -> ExitCode {
@@ -700,7 +766,7 @@ fn sounds(args: &[String]) -> ExitCode {
             None => {
                 if favourites.paths.is_empty() {
                     return Ok(format!(
-                        "no favourites yet: the person makes them on the Sounds page (they are kept in {})",
+                        "no favourites yet: the person makes them in the window, beside the sound editor (they are kept in {})",
                         favourites.file.display()
                     ));
                 }
@@ -781,8 +847,13 @@ fn tool(args: &[String]) -> ExitCode {
         eprintln!("{e}");
         ExitCode::from(2)
     };
+    if args.first().is_some_and(|a| a == "mix") {
+        return tool_mix(&args[1..]);
+    }
     let (Some(name), Some(file)) = (args.first(), args.get(1)) else {
-        return fail("opendaw tool NAME FILE: normalize, reverse, cut, remove, fade, gain or quantize (see `opendaw help`)".into());
+        return fail(
+            "opendaw tool NAME FILE: normalize, reverse, cut, remove, silence, fade, gain, mix or quantize (see `opendaw help`)".into(),
+        );
     };
     let file = PathBuf::from(file);
     let mut opts: std::collections::HashMap<String, String> = std::collections::HashMap::new();
@@ -798,10 +869,11 @@ fn tool(args: &[String]) -> ExitCode {
         "reverse" => &["output"],
         "cut" => &["from", "to", "output"],
         "remove" => &["from", "to", "output"],
+        "silence" => &["from", "to", "output"],
         "fade" => &["in", "out", "output"],
         "gain" => &["db", "output"],
         "quantize" => &["grid", "strength"],
-        other => return fail(format!("`{other}` is not a tool: normalize, reverse, cut, remove, fade, gain or quantize")),
+        other => return fail(format!("`{other}` is not a tool: normalize, reverse, cut, remove, silence, fade, gain, mix or quantize")),
     };
     if let Some(k) = opts.keys().find(|k| !allowed.contains(&k.as_str())) {
         return fail(format!("`tool {name}` does not take --{k}"));
@@ -840,6 +912,14 @@ fn tool(args: &[String]) -> ExitCode {
                 let to = num("to")?.ok_or("remove needs --from SECONDS and --to SECONDS")?;
                 (l, r) = opendaw::tools::remove(&l, &r, rate, from, to)?;
                 "removed"
+            }
+            "silence" => {
+                let from = num("from")?.ok_or("silence needs --from SECONDS and --to SECONDS")?;
+                let to = num("to")?.ok_or("silence needs --from SECONDS and --to SECONDS")?;
+                let at = |s: f64| ((s.max(0.0) * rate as f64).round() as usize).min(l.len());
+                let (a, b) = (at(from), at(to));
+                opendaw::tools::silence(&mut l, &mut r, a, b);
+                "silenced"
             }
             "fade" => {
                 let (fin, fout) = (num("in")?.unwrap_or(0.0), num("out")?.unwrap_or(0.0));

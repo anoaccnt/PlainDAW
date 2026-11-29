@@ -1,6 +1,7 @@
 //! Tools over the files: edits that are not instruments or commands, done once, offline. On a
-//! take (a WAV file): normalize, reverse, cut, remove, fade, gain (the Sounds page's editing does
-//! the same, on a part of a take). On a pattern: quantize.
+//! take (a WAV file): normalize, reverse, cut, remove, silence, fade, gain, and mix (takes added,
+//! each from its own start); the sound editor on the Files page does the same, on a part of a row.
+//! On a pattern: quantize.
 
 /// Scales a sound so that its peak is `peak_db` (0 dB is full scale). Silence stays silence.
 pub fn normalize(left: &mut [f32], right: &mut [f32], peak_db: f64) -> f64 {
@@ -113,6 +114,44 @@ pub fn gain(left: &mut [f32], right: &mut [f32], a: usize, b: usize, db: f64) {
     }
 }
 
+/// The samples from `a` to `b` made silent, what comes after left where it is (to keep a part of
+/// one take among others).
+pub fn silence(left: &mut [f32], right: &mut [f32], a: usize, b: usize) {
+    let (a, b) = (a.min(left.len()), b.min(left.len()));
+    left[a..b].fill(0.0);
+    right[a..b].fill(0.0);
+}
+
+/// A sound at another rate, by straight lines between its samples (the same when the rates are).
+pub fn resample(left: &[f32], right: &[f32], from: u32, to: u32) -> (Vec<f32>, Vec<f32>) {
+    if from == to || left.is_empty() {
+        return (left.to_vec(), right.to_vec());
+    }
+    let n = ((left.len() as f64) * to as f64 / from as f64).round().max(1.0) as usize;
+    let at = |x: &[f32], t: f64| {
+        let i = t.floor() as usize;
+        let f = (t - i as f64) as f32;
+        let a = x[i.min(x.len() - 1)];
+        let b = x[(i + 1).min(x.len() - 1)];
+        a + (b - a) * f
+    };
+    let step = from as f64 / to as f64;
+    (0..n).map(|k| (at(left, k as f64 * step), at(right, k as f64 * step))).unzip()
+}
+
+/// Sounds added together, each from its own start (in samples): as long as the last ends.
+pub fn mix(parts: &[(&[f32], &[f32], usize)]) -> (Vec<f32>, Vec<f32>) {
+    let n = parts.iter().map(|(l, _, at)| at + l.len()).max().unwrap_or(0);
+    let (mut left, mut right) = (vec![0f32; n], vec![0f32; n]);
+    for (l, r, at) in parts {
+        for (i, (a, b)) in l.iter().zip(r.iter()).enumerate() {
+            left[at + i] += a;
+            right[at + i] += b;
+        }
+    }
+    (left, right)
+}
+
 /// A beat count as a pattern writes it: no more decimals than it needs.
 pub fn beats(x: f64) -> String {
     let s = format!("{x:.6}");
@@ -163,6 +202,18 @@ pub fn quantize(text: &str, grid: f64, strength: f64) -> (String, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn silence_mix_and_resample() {
+        let (mut l, mut r) = (vec![1.0f32; 6], vec![1.0f32; 6]);
+        silence(&mut l, &mut r, 2, 4);
+        assert_eq!(l, [1.0, 1.0, 0.0, 0.0, 1.0, 1.0]);
+        let (a, b) = (vec![1.0f32, 1.0], vec![0.5f32, 0.5, 0.5]);
+        let (m, _) = mix(&[(&a, &a, 0), (&b, &b, 1)]);
+        assert_eq!(m, [1.0, 1.5, 0.5, 0.5]);
+        let (up, _) = resample(&[0.0, 1.0, 2.0], &[0.0, 1.0, 2.0], 1, 2);
+        assert_eq!(up, [0.0, 0.5, 1.0, 1.5, 2.0, 2.0]);
+    }
 
     #[test]
     fn normalize_reverse_cut() {

@@ -1,4 +1,4 @@
-//! The Sounds page's recording: an input, Record and Stop, a level meter, the song playing along
+//! Recording, at the side of the sound editor (the Files page, a take open): an input, Record and Stop, a level meter, the song playing along
 //! when asked. What is recorded goes to Editing first, where Save as a new take keeps it
 //! (`takes/recording.wav`, then `recording-2.wav` …).
 
@@ -42,7 +42,7 @@ impl RecordPanel {
 
     pub fn show(&mut self, ui: &mut egui::Ui, from: f64, asks: &mut Vec<Ask>) {
         let inputs = self.inputs.get_or_insert_with(input_names).clone();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.heading("Recording");
             let busy = self.recording.is_some();
             if busy {
@@ -68,7 +68,7 @@ impl RecordPanel {
             self.level = peak.max(self.level * 0.85);
             ui.monospace(format!("{:>2}:{:05.2}", (seconds / 60.0) as u32, seconds % 60.0));
             // The level, from -60 dB to 0 dB; past 0 dB, in the colour for what is wrong.
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(200.0, 14.0), egui::Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(140.0, 14.0), egui::Sense::hover());
             let t = theme::palette(ui);
             let db = 20.0 * self.level.max(1e-6).log10();
             let part = ((db + 60.0) / 60.0).clamp(0.0, 1.0);

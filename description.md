@@ -168,31 +168,36 @@ a file with a mistake is reported while the last good version goes on playing.
   song's tempo. The
   score stays a flat list of commands: loops, variables and generators belong to an AI's own
   scripts, so that every line can be edited in the views later.
-- **The window has pages**, switched in its bar: Song (the sounds, the instruments, the commands,
-  the song along the bottom) and Sounds. `open --page sounds` opens on it.
-- **The Sounds page fills the song's sounds.** At its side, the song's sounds (click to hear one,
-  drag one to Editing, drop a sound from the computer on them to copy it in; right-click one to
-  hear, edit or delete it, or Delete with the pointer over them: deleting asks first, says which
-  nodes play it, and is for good). The rest:
+- **The window has two pages**, switched in its bar: Song (the song's sounds, the instruments, the
+  commands, the song along the bottom) and Files. `open --page files` opens on Files. At the side
+  of the Song page, the song's sounds: click to hear one; right-click one to hear, edit (in the
+  sound editor) or delete it, or Delete with the pointer over them (deleting asks first, says
+  which nodes play it, and is for good).
+- **A take opens in the sound editor** (on the Files page): rows of sound, added together. The
+  take opened is the first row; a recording, or a sound dropped on it (from the computer's
+  browser or the song's files) is another, from where it is dropped (at the first row's rate,
+  brought to it by straight lines). A row is moved by the bar along its top; dragging across it
+  chooses a part of that row. The Edit menu (also a right-click on a row): Keep, Delete (what
+  follows moves up), Silence (made silent, what follows stays: to keep the good part of each of
+  several takes), Fade in, Fade out, ±3 dB, Normalize, Reverse, on the part or the whole row.
+  Each row can be muted (not heard, not saved), soloed (heard alone), or taken away. Hear plays
+  the rows added; Undo; Save writes the rows not muted, added, as a new take (`NAME-edit.wav`)
+  or over the one opened (a take of the song only, never a file elsewhere; a second click to be
+  sure), and then it is one row. The editor is a workshop: what it saves is one take, and mixing
+  is the song's. Each row's drawing is worked out again only when it, the width or the length
+  changes. At its side:
+  - recording: an input, Record and Stop, a level meter, the song playing along when asked;
+    what is recorded (kept in memory until it stops, so that the files do not change while it
+    records) is a row, not saved until Save (`takes/recording.wav`, then `recording-2.wav` …);
   - a browser of the computer's sound files, as svGUI's: folders that hold none hidden (found
     out in the background), a path to type, Up, favourite folders and files (`[*]`, kept in
     `favourites.txt` next to the program); a click hears a sound (read in the background); a
-    double-click, the button, or dragging it onto the song's sounds copies it into `takes/`
+    double-click, the button, or dragging it onto the song's files copies it into `takes/`
     (a WAV as it is; AIFF, FLAC, MP3 and OGG decoded, with symphonia, and written as WAV);
-  - recording: an input, Record and Stop, a level meter, the song playing along when asked;
-    what is recorded (kept in memory until it stops, so that the files do not change while it
-    records) goes to Editing first, not saved: Save as a new take keeps it as
-    `takes/recording.wav` (then `recording-2.wav` …);
-  - editing: a sound dragged in is drawn (both sides); dragging across it chooses a part; its
-    Edit menu (also a right-click on the sound): Keep, Delete, Fade in, Fade out, ±3 dB,
-    Normalize, Reverse (the part, or the whole sound); Undo; Save ▸
-    as a new take (`NAME-edit.wav`), or over the old one (a take of the song only, never
-    a file elsewhere; a second click to be sure); Close empties it (a second click when it holds
-    something not saved). The drawing is worked out again only when the sound or the width
-    changes.
+    dragging it onto the editor makes it a row.
 - **The Files page is the song as code.** At its side every file of the song as a tree (New… for
   a new one, any path inside the song; right-click to delete, asking first); a take opens in the
-  Sounds page's editing, any other text file in the editor: line numbers, the languages' words,
+  sound editor (above), any other text file in the code editor: line numbers, the languages' words,
   numbers, quoted text and comments in colour (Soft; Terminal stays one ink), the open file's
   mistakes above it and marked on their lines (`8!`). Ctrl+S saves (the tree marks a file not
   saved with `*`); the window plays it at once. Ctrl+wheel (or a pinch) over the code makes it
@@ -205,9 +210,10 @@ a file with a mistake is reported while the last good version goes on playing.
   lines, `- ` and `+ `, by their line numbers), the person's saves, the mistakes as they come
   and go; kept while the window is open, written nowhere. Under it a command line with the
   linked file's commands (`ls`, `cat`, `opendaw check .` …), run in the song's folder.
-- **The AI does what the Sounds page does, through commands:** `opendaw sounds` (the
-  favourites), `sounds list`, `sounds find`, `measure FILE` (any of the kinds), `sounds add SONG
-  FILE`, and `tool cut|remove|fade|gain|normalize|reverse`. Through the linked file it reads the
+- **The AI does what the sound editor and its browser do, through commands:** `opendaw sounds`
+  (the favourites), `sounds list`, `sounds find`, `measure FILE` (any of the kinds), `sounds add
+  SONG FILE`, `tool cut|remove|silence|fade|gain|normalize|reverse`, and `tool mix A.wav B.wav …
+  --at SECONDS… -o OUT.wav` (takes added, each from its start: the rows, saved). Through the linked file it reads the
   favourite folders and files (only with those commands, which only read) and nothing else of
   the computer; a sound is copied into its song, nowhere else.
 - **`check` points out a node that patterns play but no path brings to `out`**: not a mistake (a
