@@ -116,6 +116,110 @@ impl Editor {
         self.said = Some(what.to_string());
     }
 
+    /// The edits, on the part chosen (or all of it): in the Edit menu, and on a right-click.
+    fn edit_menu(&mut self, ui: &mut egui::Ui) {
+        let part = self.part.is_some_and(|(a, b)| b > a);
+        let done = |ui: &mut egui::Ui, r: egui::Response| {
+            let clicked = r.clicked();
+            if clicked {
+                ui.close();
+            }
+            clicked
+        };
+        let r = ui.add_enabled(part, theme::item("Keep the part")).on_hover_text("cut the rest away");
+        if done(ui, r) {
+            self.edit("kept the part", |l, r, rate, a, b| {
+                (*l, *r) = tools::keep(l, r, rate, a, b);
+                None
+            });
+        }
+        let r = ui.add_enabled(part, theme::item("Delete the part"));
+        if done(ui, r) {
+            self.edit("took the part out", |l, r, rate, a, b| {
+                (*l, *r) = tools::take_out(l, r, rate, a, b);
+                None
+            });
+        }
+        ui.separator();
+        let r = ui.add(theme::item("Fade in"));
+        if done(ui, r) {
+            self.edit("faded in", |l, r, _, a, b| {
+                tools::fade(l, r, a, b, true);
+                Some((a, b))
+            });
+        }
+        let r = ui.add(theme::item("Fade out"));
+        if done(ui, r) {
+            self.edit("faded out", |l, r, _, a, b| {
+                tools::fade(l, r, a, b, false);
+                Some((a, b))
+            });
+        }
+        let r = ui.add(theme::item("Louder, +3 dB"));
+        if done(ui, r) {
+            self.edit("3 dB louder", |l, r, _, a, b| {
+                tools::gain(l, r, a, b, 3.0);
+                Some((a, b))
+            });
+        }
+        let r = ui.add(theme::item("Quieter, -3 dB"));
+        if done(ui, r) {
+            self.edit("3 dB quieter", |l, r, _, a, b| {
+                tools::gain(l, r, a, b, -3.0);
+                Some((a, b))
+            });
+        }
+        let r = ui.add(theme::item("Normalize")).on_hover_text("its loudest sample to -1 dB");
+        if done(ui, r) {
+            self.edit("normalized to -1 dB", |l, r, _, a, b| {
+                tools::normalize(&mut l[a..b], &mut r[a..b], -1.0);
+                Some((a, b))
+            });
+        }
+        let r = ui.add(theme::item("Reverse"));
+        if done(ui, r) {
+            self.edit("reversed", |l, r, _, a, b| {
+                tools::reverse(&mut l[a..b], &mut r[a..b]);
+                Some((a, b))
+            });
+        }
+    }
+
+    fn undo_last(&mut self) {
+        if let (Some((l, r)), Some(s)) = (self.undo.pop(), &mut self.sound) {
+            (s.0, s.1) = (l, r);
+            self.version += 1;
+            self.part = None;
+            self.changed = true;
+            self.said = Some("undone".into());
+        }
+    }
+
+    /// Saving: as a new take, or over the old one (a take of the song; a second click to be sure).
+    fn save_menu(&mut self, ui: &mut egui::Ui, song: &Path) {
+        if ui.add(theme::item("As a new take")).clicked() {
+            self.save(song, false);
+            ui.close();
+        }
+        let ours = self.file.as_ref().filter(|f| f.starts_with(song)).map(|f| f.strip_prefix(song).unwrap_or(f).display().to_string());
+        let armed = waiting(self.armed);
+        let label = match (&ours, armed) {
+            (Some(f), false) => format!("Over {f}"),
+            (Some(f), true) => format!("Sure? Over {f}"),
+            (None, _) => "Over the old one".into(),
+        };
+        let hover = if ours.is_some() { "the nodes that play it hear the new one" } else { "only a take of the song can be saved over" };
+        if ui.add_enabled(ours.is_some() && self.changed, theme::item(label)).on_hover_text(hover).clicked() {
+            if armed {
+                self.armed = None;
+                self.save(song, true);
+                ui.close();
+            } else {
+                self.armed = Some(std::time::Instant::now());
+            }
+        }
+    }
+
     fn save(&mut self, song: &Path, over: bool) {
         let Some((l, r, rate)) = &self.sound else { return };
         let to = match (&self.file, over, &self.new_name) {
@@ -158,7 +262,7 @@ impl Editor {
             ui.heading("Editing");
             match &name {
                 Some(n) => ui.label(n.as_str()),
-                None => ui.label("drag a sound here, from the song's sounds or from the computer's; or record one"),
+                None => ui.weak("drop a sound here").on_hover_text("from the song's sounds or the computer's; or record one"),
             };
         });
         if let Some((l, _, rate)) = &self.sound {
@@ -166,19 +270,36 @@ impl Editor {
             let seconds = |k: usize| k as f64 / rate as f64;
             ui.horizontal(|ui| {
                 let (a, b) = self.range();
-                let what = match self.part {
-                    Some((a, b)) if b > a => format!("the part from {:.3} s to {:.3} s ({:.3} s)", seconds(a), seconds(b), seconds(b - a)),
-                    _ => format!("all of it ({:.3} s): drag across it to choose a part", seconds(n)),
-                };
-                if ui.button("Hear").clicked() {
+                if ui.button("Hear").on_hover_text("the part chosen, or all of it").clicked() {
                     if let Some((l, r, _)) = &self.sound {
                         asks.push(Ask::Hear(Arc::new((l[a..b].to_vec(), r[a..b].to_vec(), rate))));
                     }
                 }
-                ui.label(what);
+                ui.menu_button("Edit", |ui| self.edit_menu(ui)).response.on_hover_text("also a right-click on the sound");
+                if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo")).clicked() {
+                    self.undo_last();
+                }
+                ui.menu_button("Save", |ui| self.save_menu(ui, song));
+                let closing = waiting(self.closing);
+                if ui
+                    .button(if closing { "Sure? Drop it" } else { "Close" })
+                    .on_hover_text("empty Editing (the files stay as they are)")
+                    .clicked()
+                {
+                    if !self.changed || closing {
+                        self.close();
+                    } else {
+                        self.closing = Some(std::time::Instant::now());
+                    }
+                }
+                ui.weak(match self.part {
+                    Some((a, b)) if b > a => format!("{:.3} - {:.3} s ({:.3} s)", seconds(a), seconds(b), seconds(b - a)),
+                    _ => format!("{:.3} s", seconds(n)),
+                })
+                .on_hover_text("drag across the sound to choose a part; a click lets it go");
             });
             // The sound: the left side above, the right below; the part chosen inverted.
-            let height = (ui.available_height() - 40.0).max(60.0);
+            let height = (ui.available_height() - 4.0).max(60.0);
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click_and_drag());
             let at = |x: f32| (((x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64 * n as f64) as usize;
             if resp.drag_started() {
@@ -236,95 +357,7 @@ impl Editor {
                     painter.line_segment([egui::pos2(x, y(hi)), egui::pos2(x, y(lo) + 0.5)], egui::Stroke::new(1.0, ink));
                 }
             }
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Keep").on_hover_text("keep the part, take out the rest").clicked() {
-                    self.edit("kept the part", |l, r, rate, a, b| {
-                        (*l, *r) = tools::keep(l, r, rate, a, b);
-                        None
-                    });
-                }
-                if ui.add_enabled(chosen.is_some(), egui::Button::new("Delete")).on_hover_text("take the part out").clicked() {
-                    self.edit("took the part out", |l, r, rate, a, b| {
-                        (*l, *r) = tools::take_out(l, r, rate, a, b);
-                        None
-                    });
-                }
-                if ui.button("Fade in").clicked() {
-                    self.edit("faded in", |l, r, _, a, b| {
-                        tools::fade(l, r, a, b, true);
-                        Some((a, b))
-                    });
-                }
-                if ui.button("Fade out").clicked() {
-                    self.edit("faded out", |l, r, _, a, b| {
-                        tools::fade(l, r, a, b, false);
-                        Some((a, b))
-                    });
-                }
-                if ui.button("+3 dB").clicked() {
-                    self.edit("3 dB louder", |l, r, _, a, b| {
-                        tools::gain(l, r, a, b, 3.0);
-                        Some((a, b))
-                    });
-                }
-                if ui.button("-3 dB").clicked() {
-                    self.edit("3 dB quieter", |l, r, _, a, b| {
-                        tools::gain(l, r, a, b, -3.0);
-                        Some((a, b))
-                    });
-                }
-                if ui.button("Normalize").on_hover_text("its loudest sample to -1 dB").clicked() {
-                    self.edit("normalized to -1 dB", |l, r, _, a, b| {
-                        tools::normalize(&mut l[a..b], &mut r[a..b], -1.0);
-                        Some((a, b))
-                    });
-                }
-                if ui.button("Reverse").clicked() {
-                    self.edit("reversed", |l, r, _, a, b| {
-                        tools::reverse(&mut l[a..b], &mut r[a..b]);
-                        Some((a, b))
-                    });
-                }
-                if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo")).clicked() {
-                    if let (Some((l, r)), Some(s)) = (self.undo.pop(), &mut self.sound) {
-                        (s.0, s.1) = (l, r);
-                        self.version += 1;
-                        self.part = None;
-                        self.changed = true;
-                        self.said = Some("undone".into());
-                    }
-                }
-                ui.separator();
-                if ui.button("Save as a new take").clicked() {
-                    self.save(song, false);
-                }
-                let ours = self.file.as_ref().is_some_and(|f| f.starts_with(song));
-                let armed = waiting(self.armed);
-                let label = if armed { "Sure? Save over it" } else { "Save over it" };
-                let hover = if ours {
-                    "replace the take with this (the nodes that play it hear the new one)"
-                } else {
-                    "only a take of the song can be saved over"
-                };
-                if ui.add_enabled(ours && self.changed, egui::Button::new(label)).on_hover_text(hover).clicked() {
-                    if armed {
-                        self.armed = None;
-                        self.save(song, true);
-                    } else {
-                        self.armed = Some(std::time::Instant::now());
-                    }
-                }
-                ui.separator();
-                let closing = waiting(self.closing);
-                let label = if closing { "Sure? Drop it" } else { "Close" };
-                if ui.button(label).on_hover_text("empty Editing (the files stay as they are)").clicked() {
-                    if !self.changed || closing {
-                        self.close();
-                    } else {
-                        self.closing = Some(std::time::Instant::now());
-                    }
-                }
-            });
+            resp.context_menu(|ui| self.edit_menu(ui));
         }
         // (the panel keeps its size, empty or not)
         let rest = ui.available_size();

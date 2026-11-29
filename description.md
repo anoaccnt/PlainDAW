@@ -25,8 +25,12 @@ opendaw reference [song]    how the files are written, and where the program and
 The window opens on a start page when no song is given: the songs in the `songs` folder next to
 the program, "New song" (a starter song, opened at once), any other folder, and "Copy the
 reference" for an AI. The program writes nothing anywhere else on the system: its
-folder carries the songs with it. Inside a song, "Songs" goes back, "Show the folder" opens the
-song's folder in the file manager, "Copy the reference" is there too.
+folder carries the songs with it. Inside a song, the bar is kept short: "Songs" goes back, the
+pages, playing, the song's name, and one Menu with what is used now and then (Show the folder,
+Copy the reference, Link a file… or End the link, Theme ▸, the sound output). Explanations are
+hover tips, not text on the page; menus hold what is not used all the time (Editing's edits and
+saving, Recording's input, a sound's Hear, Edit, Delete); a name too long for its panel is cut
+short, not wrapped.
 
 The window, as the vision draws it:
 
@@ -176,9 +180,10 @@ a file with a mistake is reported while the last good version goes on playing.
     what is recorded (kept in memory until it stops, so that the files do not change while it
     records) goes to Editing first, not saved: Save as a new take keeps it as
     `takes/recording.wav` (then `recording-2.wav` …);
-  - editing: a sound dragged in is drawn (both sides); dragging across it chooses a part; Keep,
-    Delete, Fade in, Fade out, ±3 dB, Normalize, Reverse (the part, or the whole sound), Undo;
-    saved as a new take (`NAME-edit.wav`), or over the old one (a take of the song only, never
+  - editing: a sound dragged in is drawn (both sides); dragging across it chooses a part; its
+    Edit menu (also a right-click on the sound): Keep, Delete, Fade in, Fade out, ±3 dB,
+    Normalize, Reverse (the part, or the whole sound); Undo; Save ▸
+    as a new take (`NAME-edit.wav`), or over the old one (a take of the song only, never
     a file elsewhere; a second click to be sure); Close empties it (a second click when it holds
     something not saved). The drawing is worked out again only when the sound or the width
     changes.
@@ -249,7 +254,7 @@ a file with a mistake is reported while the last good version goes on playing.
   from the compiler, its examples are the starter project's files, and tests check that every
   example compiles and that every built-in is explained.
 - **A linked file: a terminal in the song's folder for an AI that has only that file** (in a
-  container that shares one folder, say), as svGUI's followed file. "Link a file…" (or
+  container that shares one folder, say), as svGUI's followed file. Menu, "Link a file…" (or
   `open --link FILE`) links any file, made if it is not there, saying at its top how it works; the
   song stays where it is. The AI adds a command, as in a terminal in the song's folder: `ls`,
   `cat`, `cat > FILE <<'EOF'` (a file written whole), `rm`, `mv`, `cp`, `mkdir`, and `opendaw`

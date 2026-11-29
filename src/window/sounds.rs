@@ -62,19 +62,25 @@ impl View for Sounds {
                 cx.asks.push(Ask::Page(Page::Sounds));
             }
         });
-        ui.label(if self.on_sounds_page {
-            "the song's: click to hear one; drag one to Editing; drop a sound here to copy it in; right-click for more"
-        } else {
-            "the song's: click to hear one; right-click for more"
-        });
         ui.separator();
         if self.files.is_empty() {
-            ui.label("(none yet: takes go in the project's folder, as takes/NAME.wav)");
+            ui.weak("none yet")
+                .on_hover_text("the song's sounds are its WAV files (takes/NAME.wav): copy, record or edit one on the Sounds page");
         }
+        let hint = if self.on_sounds_page {
+            "click: hear · drag: to Editing · right-click: more · drop a sound here to copy it in"
+        } else {
+            "click: hear · right-click: more"
+        };
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            // (a name too long for the panel is cut short, not wrapped)
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
             for (rel, path, seconds) in &self.files {
                 let picked = self.playing.as_ref() == Some(path);
-                let r = ui.selectable_label(picked, format!("{rel}  ({seconds:.2} s)")).interact(egui::Sense::click_and_drag());
+                let r = ui
+                    .add(egui::Button::selectable(picked, format!("{rel}  {seconds:.2} s")).truncate())
+                    .interact(egui::Sense::click_and_drag())
+                    .on_hover_text(hint);
                 if r.drag_started() {
                     egui::DragAndDrop::set_payload(ui.ctx(), Dragged(path.clone()));
                 }
@@ -83,13 +89,13 @@ impl View for Sounds {
                     cx.asks.push(Ask::Preview(path.clone()));
                 }
                 r.context_menu(|ui| {
-                    if ui.button("Hear").clicked() {
+                    if ui.add(theme::item("Hear")).clicked() {
                         cx.asks.push(Ask::Preview(path.clone()));
                     }
-                    if ui.button("Edit").on_hover_text("in Editing, on the Sounds page").clicked() {
+                    if ui.add(theme::item("Edit")).on_hover_text("in Editing, on the Sounds page").clicked() {
                         cx.asks.push(Ask::Edit(path.clone()));
                     }
-                    if ui.button("Delete…").clicked() {
+                    if ui.add(theme::item("Delete…")).clicked() {
                         cx.asks.push(Ask::DeleteSound(path.clone()));
                     }
                 });

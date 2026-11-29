@@ -141,14 +141,17 @@ impl Browser {
             self.star(ui, &entry.path);
             let name = if full_name { entry.path.display().to_string() } else { entry.name.clone() };
             if entry.folder {
-                if ui.selectable_label(false, format!("{name}/")).clicked() {
+                if ui.add(egui::Button::selectable(false, format!("{name}/")).truncate()).clicked() {
                     self.go(&entry.path);
                 }
                 return;
             }
             let lasts = self.lasts.get(&entry.path).map(|s| format!("   {s:.2} s")).unwrap_or_default();
             let picked = self.picked.as_deref() == Some(entry.path.as_path());
-            let r = ui.selectable_label(picked, format!("{name}{lasts}")).interact(egui::Sense::click_and_drag());
+            let r = ui
+                .add(egui::Button::selectable(picked, format!("{name}{lasts}")).truncate())
+                .interact(egui::Sense::click_and_drag())
+                .on_hover_text("click: hear · double-click, or drag onto the song's sounds: copy into the song");
             if r.drag_started() {
                 egui::DragAndDrop::set_payload(ui.ctx(), Dragged(entry.path.clone()));
             }
@@ -163,8 +166,7 @@ impl Browser {
 
     pub fn show(&mut self, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
         self.take_found();
-        ui.heading("Sounds on this computer");
-        ui.label("click: hear it · double-click, or drag it onto the song's sounds: copy it into the song · [*]: a favourite");
+        ui.heading("This computer");
         ui.horizontal(|ui| {
             if ui.selectable_label(self.only_favourites, "Favourites").on_hover_text("the favourite folders and files").clicked() {
                 self.only_favourites = !self.only_favourites;
@@ -199,9 +201,10 @@ impl Browser {
         ui.separator();
         let bottom = 30.0;
         egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(ui.available_height() - bottom).show(ui, |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
             if self.only_favourites {
                 if self.favourites.paths.is_empty() {
-                    ui.label("No favourites yet: [ ] next to a folder or a sound makes it one (Up, or a path, to browse).");
+                    ui.weak("no favourites yet").on_hover_text("[ ] next to a folder or a sound makes it one; Up, or a path, to browse");
                 }
                 let favourites: Vec<Entry> = self
                     .favourites
@@ -228,7 +231,7 @@ impl Browser {
                 self.row(ui, e, false, asks);
             }
             if shown == 0 && self.trouble.is_none() {
-                ui.label("No sound files here, nor below.");
+                ui.weak("no sound files here");
             }
         });
         ui.horizontal(|ui| {
@@ -237,10 +240,13 @@ impl Browser {
                 Some(p) => format!("Copy {} into the song", p.file_name().unwrap_or_default().to_string_lossy()),
                 None => "Copy into the song".into(),
             };
-            if ui.add_enabled(picked.is_some(), egui::Button::new(label)).clicked() {
+            if ui
+                .add_enabled(picked.is_some(), egui::Button::new(label))
+                .on_hover_text("WAV, AIFF, FLAC, MP3 or OGG: copied as WAV")
+                .clicked()
+            {
                 asks.push(Ask::AddSound(picked.unwrap()));
             }
-            ui.label("(WAV, AIFF, FLAC, MP3, OGG: copied as WAV)");
         });
     }
 }

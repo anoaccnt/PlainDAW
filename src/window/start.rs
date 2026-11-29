@@ -104,10 +104,10 @@ impl StartPage {
                             }
                         }
                     });
-                    ui.label(format!("in {}, next to the program (nothing is written anywhere else)", self.songs_dir.display()));
+                    ui.weak(self.songs_dir.display().to_string()).on_hover_text("next to the program: nothing is written anywhere else");
                     ui.add_space(4.0);
                     if self.songs.is_empty() {
-                        ui.label("No songs yet: start one with New song.");
+                        ui.weak("no songs yet");
                     }
                     for (name, path) in &self.songs {
                         if ui.selectable_label(false, egui::RichText::new(format!("> {name}")).size(16.0)).clicked() {
@@ -155,15 +155,12 @@ impl StartPage {
                     });
                     ui.add_space(18.0);
                     ui.heading("With an AI");
-                    ui.label(
-                        "Give your AI the reference: how the files are written, and where the program and your songs are. \
-                         Then ask it for a song, or a sound. An AI that can run commands (Claude Code and the like) works in \
-                         the song's folder itself; one in a chat writes the files for you to save there. One that has only a \
-                         folder of its own (in a container, say) gets a terminal in the song's folder through one file: \
-                         \"Link a file…\" inside the song. The window plays every change, and \
-                         says what is wrong if something is.",
-                    );
-                    if ui.button("Copy the reference").on_hover_text("inside a song, the reference names that song too").clicked() {
+                    ui.label("Give it the reference, then ask it for a song.");
+                    let how = "The reference says how the files are written, and where the program and your songs are. An AI \
+                               that runs commands works in the song's folder itself; one in a chat writes the files for you to save \
+                               there; one with only a folder of its own (in a container) gets a terminal in the song's folder through \
+                               one file: Menu, Link a file…, inside the song. The window plays every change.";
+                    if ui.button("Copy the reference").on_hover_text(how).clicked() {
                         ui.ctx().copy_text(crate::reference::for_ai(None));
                         self.said = "The reference is copied: paste it to your AI.".into();
                     }

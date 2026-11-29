@@ -53,7 +53,7 @@ impl View for Commands {
         }
         let d: Drawn = pattern(project, cx.pattern);
         ui.label(format!(
-            "{} beats · {} notes · {} knob lane{} · Ctrl+wheel zooms",
+            "{} beats · {} notes · {} knob lane{}",
             crate::tools::beats(d.length),
             d.notes.len(),
             d.lanes.len(),

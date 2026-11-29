@@ -325,6 +325,54 @@ impl App {
         }
     }
 
+    /// The bar's menu: what is used now and then.
+    fn menu(&mut self, ui: &mut egui::Ui) {
+        if ui.add(theme::item("Show the folder")).on_hover_text("where the song's files are: where your AI writes").clicked() {
+            if let Err(e) = crate::platform::show_folder(&self.options.folder) {
+                self.status = e;
+            }
+            ui.close();
+        }
+        if ui
+            .add(theme::item("Copy the reference"))
+            .on_hover_text("how the files are written, and where this song is: paste it to your AI")
+            .clicked()
+        {
+            ui.ctx().copy_text(crate::reference::for_ai(Some(&self.options.folder)));
+            self.status = "the reference is copied: paste it to your AI".into();
+            ui.close();
+        }
+        match &self.link {
+            Some(f) => {
+                if ui.add(theme::item("End the link")).on_hover_text(format!("{} stays as it is", f.file.display())).clicked() {
+                    self.set_link(None);
+                    ui.close();
+                }
+            }
+            None => {
+                if ui
+                    .add(theme::item("Link a file…"))
+                    .on_hover_text("a file an AI writes commands into, as into a terminal in this song's folder")
+                    .clicked()
+                {
+                    self.link_typed = Some(self.link_last.clone());
+                    ui.close();
+                }
+            }
+        }
+        ui.separator();
+        ui.menu_button("Theme", |ui| {
+            for c in theme::Choice::ALL {
+                if ui.selectable_label(c == self.theme, c.said()).clicked() {
+                    self.set_theme(ui.ctx(), c);
+                    ui.close();
+                }
+            }
+        });
+        ui.separator();
+        ui.weak(format!("sound: {}", self.output_note));
+    }
+
     /// Another theme, shown and kept.
     fn set_theme(&mut self, ctx: &egui::Context, c: theme::Choice) {
         self.theme = c;
@@ -416,44 +464,12 @@ impl App {
             ui.separator();
             let name = self.options.folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             ui.label(name).on_hover_text(self.options.folder.display().to_string());
-            if ui.small_button("Show the folder").on_hover_text("where the song's files are: where your AI writes").clicked() {
-                if let Err(e) = crate::platform::show_folder(&self.options.folder) {
-                    self.status = e;
-                }
+            ui.menu_button("Menu", |ui| self.menu(ui));
+            if let Some(f) = &self.link {
+                let name = f.file.file_name().unwrap_or_default().to_string_lossy().to_string();
+                let said = if f.busy() { "linked (running)" } else { "linked" };
+                ui.weak(said).on_hover_text(format!("{name}: an AI's terminal in this song's folder (Menu: End the link)"));
             }
-            if ui
-                .small_button("Copy the reference")
-                .on_hover_text("how the files are written, and where this song and the program are: paste it to your AI")
-                .clicked()
-            {
-                ui.ctx().copy_text(crate::reference::for_ai(Some(&self.options.folder)));
-                self.status = "the reference is copied: paste it to your AI".into();
-            }
-            match &self.link {
-                Some(f) => {
-                    let name = f.file.file_name().unwrap_or_default().to_string_lossy().to_string();
-                    let mut linked = true;
-                    let label = if f.busy() { format!("linked: {name} (running)") } else { format!("linked: {name}") };
-                    let hover = format!("{}: an AI's terminal in this song's folder; untick to end the link", f.file.display());
-                    if ui.checkbox(&mut linked, label).on_hover_text(hover).changed() {
-                        self.set_link(None);
-                    }
-                }
-                None => {
-                    if ui
-                        .small_button("Link a file…")
-                        .on_hover_text("a file an AI writes commands into, as into a terminal in this song's folder")
-                        .clicked()
-                    {
-                        self.link_typed = Some(self.link_last.clone());
-                    }
-                }
-            }
-            ui.separator();
-            if let Some(c) = theme::picker(ui, self.theme) {
-                self.set_theme(ui.ctx(), c);
-            }
-            ui.label(&self.output_note);
             if !self.mistakes.is_empty() {
                 ui.separator();
                 ui.colored_label(

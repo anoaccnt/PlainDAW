@@ -44,27 +44,12 @@ impl RecordPanel {
         let inputs = self.inputs.get_or_insert_with(input_names).clone();
         ui.horizontal(|ui| {
             ui.heading("Recording");
-            ui.label("into Editing, where Save as a new take keeps it");
-        });
-        ui.horizontal(|ui| {
             let busy = self.recording.is_some();
-            ui.add_enabled_ui(!busy, |ui| {
-                egui::ComboBox::from_id_salt("input")
-                    .selected_text(self.input.clone().unwrap_or_else(|| "the system's input".into()))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.input, None, "the system's input");
-                        for name in &inputs {
-                            ui.selectable_value(&mut self.input, Some(name.clone()), name);
-                        }
-                    });
-                ui.checkbox(&mut self.with_song, "with the song")
-                    .on_hover_text("the song plays while it records (from the beat in the bar)");
-            });
             if busy {
                 if ui.button("Stop").clicked() {
                     self.stop(asks);
                 }
-            } else if ui.button("Record").clicked() {
+            } else if ui.button("Record").on_hover_text("what is recorded goes to Editing; Save keeps it").clicked() {
                 match Recorder::start(self.input.as_deref()) {
                     Ok(r) => {
                         self.said = Some(format!("recording from {}", r.name));
@@ -91,9 +76,28 @@ impl RecordPanel {
             let fill = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * part, rect.height()));
             ui.painter().rect_filled(fill, t.round.min(7.0), if self.level > 1.0 { t.bad } else { t.content });
             ui.painter().rect_stroke(rect, t.round.min(7.0), egui::Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
-            if inputs.is_empty() {
-                ui.label("(no sound card inputs found)");
-            }
+            ui.add_enabled_ui(!busy, |ui| {
+                let input = self.input.clone().unwrap_or_else(|| "the system's input".into());
+                ui.menu_button("Options", |ui| {
+                    ui.menu_button(format!("Input: {input}"), |ui| {
+                        if ui.selectable_label(self.input.is_none(), "the system's input").clicked() {
+                            self.input = None;
+                            ui.close();
+                        }
+                        for name in &inputs {
+                            if ui.selectable_label(self.input.as_ref() == Some(name), name).clicked() {
+                                self.input = Some(name.clone());
+                                ui.close();
+                            }
+                        }
+                        if inputs.is_empty() {
+                            ui.weak("no sound card inputs found");
+                        }
+                    });
+                    ui.checkbox(&mut self.with_song, "With the song")
+                        .on_hover_text("the song plays while it records, from the beat in the bar");
+                });
+            });
         });
     }
 }

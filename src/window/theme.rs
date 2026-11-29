@@ -225,6 +225,11 @@ pub fn keep(choice: Choice) -> Result<(), String> {
     std::fs::write(&file, lines.join("\n") + "\n").map_err(|e| format!("{} could not be written: {e}", file.display()))
 }
 
+/// An item of a menu: its text alone, framed only under the pointer.
+pub fn item(text: impl Into<egui::WidgetText>) -> Button<'static> {
+    Button::new(text).frame_when_inactive(false)
+}
+
 /// The theme picker (in the bar, and on the start page): the theme picked, if one was.
 pub fn picker(ui: &mut egui::Ui, now: Choice) -> Option<Choice> {
     let mut picked = None;
