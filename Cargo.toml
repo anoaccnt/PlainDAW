@@ -11,6 +11,8 @@ cpal = "0.15"
 eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "clipboard"] }
 egui = { version = "0.37.0", features = ["experimental"] } # (its widget themes: the look, in window/theme.rs)
 png = "0.18.1"
+# Sound files other than WAV (AIFF, FLAC, MP3, OGG), decoded when one is copied into a song.
+symphonia = { version = "0.5.4", default-features = false, features = ["aiff", "flac", "mp3", "ogg", "vorbis", "wav", "pcm"] }
 # Instruments compiled to native code (the `native` feature, on by default); without it, interpreted.
 cranelift-codegen = { version = "0.138", optional = true }
 cranelift-frontend = { version = "0.138", optional = true }

@@ -17,7 +17,23 @@ of a node, knob values in beats, transposed patterns). The language is as low-le
 be: an agent writes it, and conveniences can come later, as libraries. The score stays a flat
 list of commands, so that the views can edit it line by line.
 
-## Next: make music with it
+## Next: pages, and the Sounds page first
+
+The window gets pages, switched in its bar; the page there now is the main one. The Sounds page
+fills the song's sounds (`takes/`):
+
+- At its side, the song's sounds, as on the main page.
+- A browser of the computer's sound files (WAV, AIFF, FLAC, MP3, OGG), as svGUI's: folders that
+  hold none hidden, a path to type, favourite folders and files; a click hears one; picked, it is
+  copied (never moved) into `takes/`, as WAV.
+- Recording: what is recorded goes into `takes/` directly.
+- Editing: a sound slid into it is drawn; a part of it chosen, it is cut, faded, made louder or
+  quieter, reversed; saved as a new take, or over the old one.
+- The AI does what the page does, through commands (in a terminal or the linked file): the
+  favourite folders listed, searched and heard, a sound copied into `takes/`, the same edits. It
+  sees only the folders and files the person made favourites, nothing else of the computer.
+
+## Then: make music with it
 
 - Songs made with only the files and `opendaw reference`, the way an AI would make them, start to
   end; whatever gets in the way (the language, the reference, the measures, the mistakes it says)

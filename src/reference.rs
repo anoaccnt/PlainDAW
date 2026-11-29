@@ -446,11 +446,19 @@ Examples:
 - `opendaw compare A B`: where two versions differ, each a project folder (rendered now, with the
   same choices as render) or a WAV file: by beat, with the level and brightness on each side. To
   check an edit: `opendaw render song -o before.wav`, edit, `opendaw compare before.wav song`.
-- `opendaw tool normalize|reverse|cut TAKE.wav …` and `opendaw tool quantize PATTERN.pat --grid
-  BEATS [--strength 0..1]`: edits done once, offline. A take is written next to the old one
-  (`NAME-normalized.wav` and so on) unless `-o` says where; quantize rewrites the pattern's times
-  in place and leaves the rest of each line as it was. `cut` takes `--from` and `--to` in seconds;
+- `opendaw tool normalize|reverse|cut|remove|fade|gain TAKE.wav …` and `opendaw tool quantize
+  PATTERN.pat --grid BEATS [--strength 0..1]`: edits done once, offline. A take is written next
+  to the old one (`NAME-normalized.wav` and so on) unless `-o` says where; quantize rewrites the
+  pattern's times in place and leaves the rest of each line as it was. `cut` keeps the part from
+  `--from` to `--to` (seconds); `remove` takes that part out; `fade` takes `--in SECONDS` (from
+  silence at the start) and `--out SECONDS` (to silence at the end); `gain` takes `--db DB`;
   `normalize` takes `--peak DB` (-1 if not said).
+- `opendaw sounds`: the person's favourite sound folders and files (kept on the Sounds page): the
+  sounds you may pick from, outside the song. `opendaw sounds find WORD…` gives the sound files
+  there whose names hold every word (`find kick 808`); `opendaw sounds list FOLDER` what a folder
+  holds (folders, and sound files with their lengths); `opendaw measure FILE` hears one (WAV,
+  AIFF, FLAC, MP3, OGG); `opendaw sounds add SONG FILE [--as NAME]` copies it into the song's
+  `takes/` (as WAV, under a name not taken: the answer says which), for a node's `take`.
 - `opendaw play FOLDER [--pattern NAME] [--tempo BPM] [--node NAME] [--from BEAT] [--to BEAT] [--loop] [--watch] [--device NAME] [--null]`:
   plays through the sound card. `--watch` plays the new version whenever a file changes, from the
   beat it was at; while the files have a mistake, it says so and the last good version goes on.

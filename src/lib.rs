@@ -16,6 +16,7 @@ pub mod player;
 pub mod project;
 pub mod reference;
 pub mod score;
+pub mod sounds;
 pub mod starter;
 pub mod timeline;
 pub mod tools;

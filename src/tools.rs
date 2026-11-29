@@ -1,5 +1,6 @@
 //! Tools over the files: edits that are not instruments or commands, done once, offline. On a
-//! take (a WAV file): normalize, reverse, cut. On a pattern: quantize.
+//! take (a WAV file): normalize, reverse, cut, remove, fade, gain (the Sounds page's editing does
+//! the same, on a part of a take). On a pattern: quantize.
 
 /// Scales a sound so that its peak is `peak_db` (0 dB is full scale). Silence stays silence.
 pub fn normalize(left: &mut [f32], right: &mut [f32], peak_db: f64) -> f64 {
@@ -47,6 +48,55 @@ pub fn cut(left: &[f32], right: &[f32], rate: u32, from: f64, to: Option<f64>) -
         }
     }
     Ok((l, r))
+}
+
+/// The part from `from` to `to` seconds taken out, what was on either side joined (with 5 ms
+/// fades at the join, so that it does not click).
+pub fn remove(left: &[f32], right: &[f32], rate: u32, from: f64, to: f64) -> Result<(Vec<f32>, Vec<f32>), String> {
+    let n = left.len();
+    let a = ((from * rate as f64).round().max(0.0) as usize).min(n);
+    let b = ((to * rate as f64).round().max(0.0) as usize).min(n);
+    if a >= b {
+        return Err(format!("nothing to take out: from {from} s to {to} s (the take is {:.3} s)", n as f64 / rate as f64));
+    }
+    if a == 0 && b == n {
+        return Err("that is the whole take: nothing would be left".into());
+    }
+    let (mut l, mut r) = ([&left[..a], &left[b..]].concat(), [&right[..a], &right[b..]].concat());
+    let fade = (0.005 * rate as f64) as usize;
+    let (before, after) = (fade.min(a), fade.min(n - b));
+    for i in 0..before {
+        let g = i as f32 / before as f32;
+        l[a - 1 - i] *= g;
+        r[a - 1 - i] *= g;
+    }
+    for i in 0..after {
+        let g = i as f32 / after as f32;
+        l[a + i] *= g;
+        r[a + i] *= g;
+    }
+    Ok((l, r))
+}
+
+/// The samples from `a` to `b` (a range of the take) faded in (`rising`: from silence to the
+/// sound) or out, in a straight line.
+pub fn fade(left: &mut [f32], right: &mut [f32], a: usize, b: usize, rising: bool) {
+    let (a, b) = (a.min(left.len()), b.min(left.len()));
+    let n = b.saturating_sub(a);
+    for i in 0..n {
+        let g = if rising { i as f32 / n as f32 } else { 1.0 - (i + 1) as f32 / n as f32 };
+        left[a + i] *= g;
+        right[a + i] *= g;
+    }
+}
+
+/// The samples from `a` to `b` made `db` louder (quieter when below 0).
+pub fn gain(left: &mut [f32], right: &mut [f32], a: usize, b: usize, db: f64) {
+    let g = 10f64.powf(db / 20.0);
+    let (a, b) = (a.min(left.len()), b.min(left.len()));
+    for v in left[a..b].iter_mut().chain(right[a..b].iter_mut()) {
+        *v = (*v as f64 * g) as f32;
+    }
 }
 
 /// A beat count as a pattern writes it: no more decimals than it needs.

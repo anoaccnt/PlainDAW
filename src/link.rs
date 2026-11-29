@@ -22,7 +22,7 @@ const END: &str = "~~~";
 /// The commands the file takes.
 const COMMANDS: [&str; 8] = ["opendaw", "ls", "cat", "rm", "mv", "cp", "mkdir", "pwd"];
 /// The program's commands that run through the file (not those that play, or open a window).
-const PROGRAM: [&str; 7] = ["check", "render", "measure", "compare", "tool", "reference", "help"];
+const PROGRAM: [&str; 8] = ["check", "render", "measure", "compare", "tool", "sounds", "reference", "help"];
 const LONGEST: Duration = Duration::from_secs(300);
 const MOST: usize = 200_000;
 
@@ -44,9 +44,14 @@ The commands:
     opendaw render .                   the song, as render.wav
     opendaw measure . --notes          the notes heard; `--node bass --note A1`: one instrument alone
     opendaw compare render.wav old.wav where two versions differ
+    opendaw sounds                     the person's favourite sound folders and files
+    opendaw sounds find kick 808       sound files there whose names hold the words
+    opendaw sounds list FOLDER         what a favourite folder holds
+    opendaw measure FILE               hear a sound file: its length, level, pitch, brightness
+    opendaw sounds add . FILE          a sound copied into the song's takes/, as WAV
     opendaw help                       every command of the program
 
-Paths are inside the song's folder. The window plays every change to the song's files as soon as it is made.
+Paths are inside the song's folder; `opendaw sounds`, `measure` and `compare` also read the favourite folders and files. The window plays every change to the song's files as soon as it is made.
 
 "#
     )
@@ -308,15 +313,34 @@ fn list(song: &Path, dir: &Path, deep: bool, out: &mut String) -> Result<(), Str
 }
 
 /// The program's own command, run a second time (no window, its output caught) in the song's folder.
+/// Whether a program command's paths may be used here: the song's, and the favourite sound
+/// folders and files for the commands that only read them (`sounds`, `measure`, `compare`; a
+/// sound is copied into this song, nowhere else).
+fn paths_allowed(song: &Path, args: &[String], favourites: &crate::sounds::Favourites) -> Result<(), String> {
+    let reads = matches!(args.first().map(String::as_str), Some("sounds" | "measure" | "compare"));
+    for (k, a) in args.iter().enumerate().skip(1) {
+        if a.starts_with('-') {
+            continue;
+        }
+        let the_song = args[0] == "sounds" && args.get(1).is_some_and(|x| x == "add") && k == 2;
+        if let Err(e) = inside(song, a) {
+            if !reads || the_song || !favourites.allows(Path::new(a)) {
+                return Err(if reads && !the_song { format!("{e}, or in a favourite folder (`opendaw sounds` lists them)") } else { e });
+            }
+        }
+    }
+    Ok(())
+}
+
 fn program_says(program: &Path, song: &Path, args: &[String]) -> Result<String, String> {
     let Some(command) = args.first() else { return Err("`opendaw` and then what? (`opendaw help` lists every command)".into()) };
     if !PROGRAM.contains(&command.as_str()) {
         return Err(format!("`opendaw {command}` is not run here: {} are", PROGRAM.join(", ")));
     }
-    for a in &args[1..] {
-        if !a.starts_with('-') {
-            inside(song, a)?;
-        }
+    if matches!(command.as_str(), "sounds" | "measure" | "compare") {
+        paths_allowed(song, args, &crate::sounds::Favourites::here())?;
+    } else {
+        paths_allowed(song, args, &crate::sounds::Favourites::load(Path::new("")))?;
     }
     if command == "reference" {
         return Ok(crate::reference::reference());
@@ -470,6 +494,33 @@ impl Follower {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn favourite_sounds_are_read_and_nothing_else_outside() {
+        let d = std::env::temp_dir().join(format!("opendaw-link-fav-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for f in ["song", "lib", "private"] {
+            std::fs::create_dir_all(d.join(f)).unwrap();
+        }
+        std::fs::write(d.join("lib/kick.wav"), "").unwrap();
+        std::fs::write(d.join("private/secret.wav"), "").unwrap();
+        let mut fav = crate::sounds::Favourites::load(&d.join("favourites.txt"));
+        fav.set(&d.join("lib"), true).unwrap();
+        let song = d.join("song");
+        let ok = |args: &[&str]| paths_allowed(&song, &args.iter().map(|a| a.to_string()).collect::<Vec<_>>(), &fav);
+        let kick = d.join("lib/kick.wav").display().to_string();
+        let secret = d.join("private/secret.wav").display().to_string();
+        let lib = d.join("lib").display().to_string();
+        assert!(ok(&["sounds", "add", ".", &kick]).is_ok());
+        assert!(ok(&["sounds", "add", ".", &kick, "--as", "k"]).is_ok());
+        assert!(ok(&["sounds", "list", &lib]).is_ok());
+        assert!(ok(&["measure", &kick]).is_ok());
+        assert!(ok(&["sounds", "add", ".", &secret]).unwrap_err().contains("favourite"));
+        assert!(ok(&["measure", &secret]).is_err());
+        assert!(ok(&["sounds", "add", &lib, &kick]).is_err()); // (into a favourite folder: no)
+        assert!(ok(&["tool", "normalize", &kick]).is_err()); // (it would write next to it)
+        assert!(ok(&["render", ".", "-o", &kick]).is_err());
+    }
+
     use super::*;
 
     fn asked(line: &str) -> Asked {

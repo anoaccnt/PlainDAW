@@ -31,7 +31,10 @@ const USAGE: &str = "opendaw: a minimal, AI-friendly DAW
   opendaw compare A B       where two versions differ (each a project folder or a WAV file)
   opendaw play FOLDER       the song through the sound card (Ctrl+C stops)
   opendaw devices           the sound card outputs there are
-  opendaw tool NAME FILE    an edit done once: normalize, reverse or cut a take; quantize a pattern
+  opendaw tool NAME FILE    an edit done once: normalize, reverse, cut, remove, fade or gain a take;
+                            quantize a pattern
+  opendaw sounds            the favourite sound folders and files (the Sounds page's): list, find,
+                            hear (measure), copy one into a song's takes/
   opendaw reference [FOLDER] how the files are written, and where this program and the song are
 
 render and measure also take:
@@ -50,7 +53,10 @@ render and measure also take:
 tools:
   opendaw tool normalize TAKE.wav [--peak DB] [-o OUT.wav]    the loudest sample to DB (-1 if not said)
   opendaw tool reverse TAKE.wav [-o OUT.wav]                  backwards
-  opendaw tool cut TAKE.wav --from SECONDS [--to SECONDS] [-o OUT.wav]
+  opendaw tool cut TAKE.wav --from SECONDS [--to SECONDS] [-o OUT.wav]      keep that part
+  opendaw tool remove TAKE.wav --from SECONDS --to SECONDS [-o OUT.wav]    take that part out
+  opendaw tool fade TAKE.wav [--in SECONDS] [--out SECONDS] [-o OUT.wav]    from silence, to silence
+  opendaw tool gain TAKE.wav --db DB [-o OUT.wav]                           louder, or quieter
   opendaw tool quantize PATTERN.pat --grid BEATS [--strength 0..1]   times to the grid, in place
   (a new take goes next to the old one, as NAME-normalized.wav and so on, as 32-bit float)
 
@@ -415,6 +421,7 @@ fn main() -> ExitCode {
             }
         }
         "tool" => tool(rest),
+        "sounds" => sounds(rest),
         "open" => {
             let mut w = opendaw::window::Options::default();
             let mut i = 0;
@@ -622,11 +629,98 @@ fn sound_of(path: &Path, o: &Options) -> Result<Rendered, ExitCode> {
             ExitCode::from(1)
         });
     }
-    let (l, r, rate) = wav::read(path).map_err(|e| {
+    let (l, r, rate) = opendaw::sounds::decode(path).map_err(|e| {
         eprintln!("{} {e}", path.display());
         ExitCode::from(1)
     })?;
     Ok(Rendered::sound(l, r, rate))
+}
+
+/// `opendaw sounds …`: the favourite sound folders and files, what they hold, and a sound copied
+/// into a song.
+fn sounds(args: &[String]) -> ExitCode {
+    use opendaw::sounds::{self as s, Favourites};
+    let favourites = Favourites::here();
+    let seconds = |p: &std::path::Path| s::seconds(p).map(|x| format!("  ({x:.2} s)")).unwrap_or_default();
+    let run = || -> Result<String, String> {
+        match args.first().map(String::as_str) {
+            None => {
+                if favourites.paths.is_empty() {
+                    return Ok(format!(
+                        "no favourites yet: the person makes them on the Sounds page (they are kept in {})",
+                        favourites.file.display()
+                    ));
+                }
+                let mut out = String::from("the favourite sound folders and files:\n");
+                for p in &favourites.paths {
+                    let what = if p.is_dir() {
+                        "/"
+                    } else if p.exists() {
+                        ""
+                    } else {
+                        "  (not there now)"
+                    };
+                    out.push_str(&format!("{}{what}{}\n", p.display(), if p.is_file() { seconds(p) } else { String::new() }));
+                }
+                Ok(out)
+            }
+            Some("list") => {
+                let dir = args.get(1).ok_or("opendaw sounds list FOLDER: which folder?")?;
+                let mut out = String::new();
+                for e in s::list(std::path::Path::new(dir))? {
+                    if e.folder && !s::holds_sounds(&e.path, &mut 500) {
+                        continue; // (a folder known to hold no sound)
+                    }
+                    if e.folder {
+                        out.push_str(&format!("{}/\n", e.path.display()));
+                    } else {
+                        out.push_str(&format!("{}{}\n", e.path.display(), seconds(&e.path)));
+                    }
+                }
+                Ok(if out.is_empty() { "(no sound files or folders in it)".into() } else { out })
+            }
+            Some("find") => {
+                let words: Vec<String> = args[1..].to_vec();
+                if words.is_empty() {
+                    return Err("opendaw sounds find WORD…: the words a file's name holds, as `kick 808`".into());
+                }
+                let found = s::find(&favourites.paths, &words, 200);
+                if found.is_empty() {
+                    return Ok("nothing found in the favourites".into());
+                }
+                Ok(found.iter().map(|p| format!("{}{}\n", p.display(), seconds(p))).collect())
+            }
+            Some("add") => {
+                let (Some(song), Some(file)) = (args.get(1), args.get(2)) else {
+                    return Err("opendaw sounds add SONG FILE [--as NAME]: the song's folder, then the sound".into());
+                };
+                let name = match &args[3..] {
+                    [] => None,
+                    [k, v] if k == "--as" => Some(v.as_str()),
+                    _ => return Err("opendaw sounds add SONG FILE [--as NAME]".into()),
+                };
+                let song = PathBuf::from(song);
+                if !song.join("graph").is_file() && !song.join("score").is_dir() {
+                    return Err(format!("{} is not a song's folder", song.display()));
+                }
+                let to = s::add(&song, std::path::Path::new(file), name)?;
+                Ok(format!("copied into {to}{} (a node plays it: take NAME \"{to}\")", seconds(&song.join(&to))))
+            }
+            Some(other) => {
+                Err(format!("`opendaw sounds {other}`: the commands are `opendaw sounds`, `list FOLDER`, `find WORD…`, `add SONG FILE`"))
+            }
+        }
+    };
+    match run() {
+        Ok(said) => {
+            print!("{}", if said.ends_with('\n') { said } else { said + "\n" });
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(1)
+        }
+    }
 }
 
 fn tool(args: &[String]) -> ExitCode {
@@ -635,7 +729,7 @@ fn tool(args: &[String]) -> ExitCode {
         ExitCode::from(2)
     };
     let (Some(name), Some(file)) = (args.first(), args.get(1)) else {
-        return fail("opendaw tool NAME FILE: normalize, reverse, cut or quantize (see `opendaw help`)".into());
+        return fail("opendaw tool NAME FILE: normalize, reverse, cut, remove, fade, gain or quantize (see `opendaw help`)".into());
     };
     let file = PathBuf::from(file);
     let mut opts: std::collections::HashMap<String, String> = std::collections::HashMap::new();
@@ -650,8 +744,11 @@ fn tool(args: &[String]) -> ExitCode {
         "normalize" => &["peak", "output"],
         "reverse" => &["output"],
         "cut" => &["from", "to", "output"],
+        "remove" => &["from", "to", "output"],
+        "fade" => &["in", "out", "output"],
+        "gain" => &["db", "output"],
         "quantize" => &["grid", "strength"],
-        other => return fail(format!("`{other}` is not a tool: normalize, reverse, cut or quantize")),
+        other => return fail(format!("`{other}` is not a tool: normalize, reverse, cut, remove, fade, gain or quantize")),
     };
     if let Some(k) = opts.keys().find(|k| !allowed.contains(&k.as_str())) {
         return fail(format!("`tool {name}` does not take --{k}"));
@@ -684,6 +781,30 @@ fn tool(args: &[String]) -> ExitCode {
             "reverse" => {
                 opendaw::tools::reverse(&mut l, &mut r);
                 "reversed"
+            }
+            "remove" => {
+                let from = num("from")?.ok_or("remove needs --from SECONDS and --to SECONDS")?;
+                let to = num("to")?.ok_or("remove needs --from SECONDS and --to SECONDS")?;
+                (l, r) = opendaw::tools::remove(&l, &r, rate, from, to)?;
+                "removed"
+            }
+            "fade" => {
+                let (fin, fout) = (num("in")?.unwrap_or(0.0), num("out")?.unwrap_or(0.0));
+                if fin <= 0.0 && fout <= 0.0 {
+                    return Err("fade needs --in SECONDS (from the start) or --out SECONDS (to the end), or both".into());
+                }
+                let n = l.len();
+                let samples = |s: f64| ((s.max(0.0) * rate as f64).round() as usize).min(n);
+                opendaw::tools::fade(&mut l, &mut r, 0, samples(fin), true);
+                let out = samples(fout);
+                opendaw::tools::fade(&mut l, &mut r, n - out, n, false);
+                "faded"
+            }
+            "gain" => {
+                let db = num("db")?.ok_or("gain needs --db DB, as in --db -6")?;
+                let n = l.len();
+                opendaw::tools::gain(&mut l, &mut r, 0, n, db);
+                "gain"
             }
             _ => {
                 let from = num("from")?.ok_or("cut needs --from SECONDS")?;
