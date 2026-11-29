@@ -409,7 +409,7 @@ impl App {
             .project
             .iter()
             .flat_map(|p| p.nodes.values())
-            .filter(|n| n.takes.iter().any(|t| t.path == rel))
+            .filter(|n| n.takes.iter().any(|t| t.paths.contains(&rel)))
             .map(|n| n.file.clone())
             .collect();
         let (mut yes, mut no) = (false, false);

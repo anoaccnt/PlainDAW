@@ -649,27 +649,27 @@ pub enum Instr {
     Take {
         ch: Channel,
         d: u32,
-        t: u16,
+        t: Obj,
         at: u32,
     },
     TakeLen {
         d: u32,
-        t: u16,
+        t: Obj,
     },
     /// A take's sample `i` exactly (no in-between), 0 outside it.
     TakeAt {
         ch: Channel,
         d: u32,
-        t: u16,
+        t: Obj,
         i: u32,
     },
     TakeFrames {
         d: u32,
-        t: u16,
+        t: Obj,
     },
     TakeRate {
         d: u32,
-        t: u16,
+        t: Obj,
     },
     End,
 }
@@ -1180,6 +1180,18 @@ impl<'a> Comp<'a> {
                     (1, Some(f), _, _) => Some(f1(f, v[0])),
                     (2, _, Some(f), _) => Some(f2(f, v[0], v[1])),
                     (3, _, _, Some(f)) => Some(f3(f, v[0], v[1], v[2])),
+                    _ => None,
+                }
+            }
+            Expr::Method { obj, index, name, args: None, .. } if (name == "count" || name == "id") && self.take_of(obj).is_some() => {
+                let (first, count, _) = self.take_of(obj)?;
+                match (name.as_str(), index) {
+                    ("count", None) => Some(count as f64),
+                    ("id", None) => Some(first as f64),
+                    ("id", Some(i)) => {
+                        let k = self.konst(i)?;
+                        (k.fract() == 0.0 && k >= 0.0 && k < count as f64).then_some(first as f64 + k)
+                    }
                     _ => None,
                 }
             }
@@ -1714,13 +1726,17 @@ impl<'a> Comp<'a> {
             self.emit(Instr::F3 { f: F3::Mix, d, a: prev, b: pitch, c: kept });
             return Ok(d);
         }
+        if let Some(d) = self.take_call(name, args, pos)? {
+            return Ok(d);
+        }
         if let Some(f) = self.decls.fns.iter().find(|f| f.name == name) {
             return self.inline(f, args, pos);
         }
         if self.objects.contains_key(name) || self.decls.takes.iter().any(|t| t.name == name) {
             return Err(self.unknown(name, pos));
         }
-        let all = FUNCTIONS.iter().map(|f| f.0).chain(self.decls.fns.iter().map(|f| f.name.as_str()));
+        let takes = ["take_read", "take_l", "take_r", "take_l_at", "take_r_at", "take_length", "take_frames", "take_rate", "take_count"];
+        let all = FUNCTIONS.iter().map(|f| f.0).chain(takes).chain(self.decls.fns.iter().map(|f| f.name.as_str()));
         Err(self.err(pos, format!("there is no function `{name}`.{}", did_you_mean(name, all))))
     }
 
@@ -2128,12 +2144,117 @@ impl<'a> Comp<'a> {
         self.call_method(layout, which, obj, method, args, pos).map(|v| Some(Owned::Value(v)))
     }
 
-    fn method(&mut self, obj: &str, index: Option<&Expr>, method: &str, args: Option<&[Expr]>, pos: Pos) -> Result<u32, Diag> {
-        if let Some(t) = self.decls.takes.iter().position(|t| t.name == obj) {
-            if index.is_some() {
-                return Err(self.err(pos, format!("`{obj}` is one take, not an array")));
+    /// A take's first number, how many it is, and whether declared as several. The node's takes are
+    /// numbered from 0 in the order they are declared, each of several its own number.
+    fn take_of(&self, name: &str) -> Option<(u16, u16, bool)> {
+        let mut first = 0usize;
+        for t in self.decls.takes {
+            if t.name == name {
+                return Some((first as u16, t.paths.len() as u16, t.array));
             }
-            let t = t as u16;
+            first += t.paths.len();
+        }
+        None
+    }
+
+    /// How many takes the node has.
+    fn takes_total(&self) -> usize {
+        self.decls.takes.iter().map(|t| t.paths.len()).sum()
+    }
+
+    /// A take's number, in a register.
+    fn take_id(&mut self, t: Obj) -> u32 {
+        match t.i {
+            None => self.constant(t.first as f64),
+            Some(r) => {
+                // (as `which` picks it: the whole number below, round past the end, from `first`)
+                let n = self.constant(t.count as f64);
+                let m = self.reg();
+                self.emit(Instr::Bin { op: BinOp::Mod, d: m, a: r, b: n });
+                let f = self.reg();
+                self.emit(Instr::F1 { f: F1::Floor, d: f, a: m });
+                let first = self.constant(t.first as f64);
+                let d = self.reg();
+                self.emit(Instr::Bin { op: BinOp::Add, d, a: f, b: first });
+                d
+            }
+        }
+    }
+
+    /// `take_read(id, seconds)` and the rest: a take by its number (any of the node's, round past
+    /// the last), so that code that is handed numbers (a library's object) reads them.
+    fn take_call(&mut self, name: &str, args: &[Expr], pos: Pos) -> Result<Option<u32>, Diag> {
+        let (method, n) = match name {
+            "take_read" => ("read", 2),
+            "take_l" => ("l", 2),
+            "take_r" => ("r", 2),
+            "take_l_at" => ("l_at", 2),
+            "take_r_at" => ("r_at", 2),
+            "take_length" => ("length", 1),
+            "take_frames" => ("frames", 1),
+            "take_rate" => ("rate", 1),
+            "take_count" => ("count", 0),
+            _ => return Ok(None),
+        };
+        let total = self.takes_total();
+        if name == "take_count" {
+            if !args.is_empty() {
+                return Err(self.err(pos, "`take_count()` takes no values"));
+            }
+            return Ok(Some(self.constant(total as f64)));
+        }
+        if args.len() != n {
+            let want = if n == 1 { "the take's number" } else { "the take's number and one value" };
+            return Err(self.err(pos, format!("`{name}` takes {want}")));
+        }
+        if total == 0 {
+            return Err(
+                self.err(pos, format!("`{name}` reads a take by its number: this node declares none (`take NAME \"takes/a.wav\"`)"))
+            );
+        }
+        let t = match self.konst(&args[0]) {
+            Some(k) if k.is_finite() => Obj::one((k.floor() as i64).rem_euclid(total as i64) as u16),
+            _ => Obj { first: 0, count: total as u16, i: Some(self.expr(&args[0])?) },
+        };
+        let d = self.reg();
+        let x = if n == 2 { Some(self.expr(&args[1])?) } else { None };
+        self.emit(match method {
+            "read" => Instr::Take { ch: Channel::Mono, d, t, at: x.unwrap() },
+            "l" => Instr::Take { ch: Channel::Left, d, t, at: x.unwrap() },
+            "r" => Instr::Take { ch: Channel::Right, d, t, at: x.unwrap() },
+            "l_at" => Instr::TakeAt { ch: Channel::Left, d, t, i: x.unwrap() },
+            "r_at" => Instr::TakeAt { ch: Channel::Right, d, t, i: x.unwrap() },
+            "length" => Instr::TakeLen { d, t },
+            "frames" => Instr::TakeFrames { d, t },
+            _ => Instr::TakeRate { d, t },
+        });
+        Ok(Some(d))
+    }
+
+    fn method(&mut self, obj: &str, index: Option<&Expr>, method: &str, args: Option<&[Expr]>, pos: Pos) -> Result<u32, Diag> {
+        if let Some((first, count, array)) = self.take_of(obj) {
+            // `.count` (how many) and `.id` (the take's number, for the `take_…` functions).
+            if args.is_none() && (method == "count" || (method == "id" && index.is_none())) {
+                return Ok(self.constant(if method == "count" { count as f64 } else { first as f64 }));
+            }
+            let t = match (array, index) {
+                (false, None) => Obj::one(first),
+                (false, Some(i)) => return Err(self.err(i.pos(), format!("`{obj}` is one take, not several"))),
+                (true, None) => {
+                    return Err(
+                        self.err(pos, format!("`{obj}` is {count} takes: say which, as `{obj}[k].{method}…` (`{obj}.count` is how many)"))
+                    );
+                }
+                (true, Some(i)) => match self.konst(i) {
+                    Some(k) if k.fract() == 0.0 && k >= 0.0 && k < count as f64 => Obj::one(first + k as u16),
+                    Some(k) => return Err(self.err(i.pos(), format!("`{obj}` has {count} takes, 0 .. {}: there is no {k}", count - 1))),
+                    // Worked out as the sound plays: round past the end, as an array's place is.
+                    None => Obj { first, count, i: Some(self.expr(i)?) },
+                },
+            };
+            if method == "id" && args.is_none() {
+                return Ok(self.take_id(t));
+            }
             let d = self.reg();
             match (method, args) {
                 ("length", None) => self.emit(Instr::TakeLen { d, t }),
@@ -2157,7 +2278,7 @@ impl<'a> Comp<'a> {
                     return Err(self.err(
                         pos,
                         format!(
-                            "a take has `.read(seconds)` (both sides mixed), `.l(seconds)`, `.r(seconds)`, `.length` (seconds), and exactly: `.l_at(i)`, `.r_at(i)` (sample i), `.frames`, `.rate`; not `.{method}`"
+                            "a take has `.read(seconds)` (both sides mixed), `.l(seconds)`, `.r(seconds)`, `.length` (seconds), and exactly: `.l_at(i)`, `.r_at(i)` (sample i), `.frames`, `.rate`; and `.id` (its number); not `.{method}`"
                         ),
                     ))
                 }

@@ -414,9 +414,9 @@ pub fn run(code: &[Instr], ctx: &mut Ctx, takes: &[Take], rate: f64) {
                 continue;
             }
             Instr::Fft { re, im, len, inverse } => op_fft(ctx, re, im, len, inverse),
-            Instr::TakeAt { ch, d, t, i } => r[d as usize] = takes[t as usize].at(ch, r[i as usize]),
-            Instr::TakeFrames { d, t } => r[d as usize] = takes[t as usize].left.len() as f64,
-            Instr::TakeRate { d, t } => r[d as usize] = takes[t as usize].rate,
+            Instr::TakeAt { ch, d, t, i } => r[d as usize] = takes[which(t, r) as usize].at(ch, r[i as usize]),
+            Instr::TakeFrames { d, t } => r[d as usize] = takes[which(t, r) as usize].left.len() as f64,
+            Instr::TakeRate { d, t } => r[d as usize] = takes[which(t, r) as usize].rate,
             Instr::Jz { c, to } => {
                 if r[c as usize] == 0.0 {
                     pc = to as usize;
@@ -449,8 +449,8 @@ pub fn run(code: &[Instr], ctx: &mut Ctx, takes: &[Take], rate: f64) {
                 let o = which(o, r);
                 ctx.regs[d as usize] = op_env_done(ctx, o)
             }
-            Instr::Take { ch, d, t, at } => r[d as usize] = takes[t as usize].read(ch, r[at as usize]),
-            Instr::TakeLen { d, t } => r[d as usize] = takes[t as usize].seconds(),
+            Instr::Take { ch, d, t, at } => r[d as usize] = takes[which(t, r) as usize].read(ch, r[at as usize]),
+            Instr::TakeLen { d, t } => r[d as usize] = takes[which(t, r) as usize].seconds(),
             Instr::End => {
                 ctx.ended = true;
                 return;

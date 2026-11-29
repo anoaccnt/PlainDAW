@@ -263,9 +263,9 @@ mod imp {
             Instr::Filter { d, x, f, q, g, o, .. } => (picked(o, vec![x, f, q, g]), vec![d], vec![]),
             Instr::Adsr { d, a, dc, s, r, o } => (picked(o, vec![slot::GATE, a, dc, s, r]), vec![d], vec![]),
             Instr::EnvDone { d, o } => (picked(o, vec![]), vec![d], vec![]),
-            Instr::TakeLen { d, .. } | Instr::TakeFrames { d, .. } | Instr::TakeRate { d, .. } => (vec![], vec![d], vec![]),
-            Instr::Take { d, at, .. } => (vec![at], vec![d], vec![]),
-            Instr::TakeAt { d, i, .. } => (vec![i], vec![d], vec![]),
+            Instr::TakeLen { d, t } | Instr::TakeFrames { d, t } | Instr::TakeRate { d, t } => (picked(t, vec![]), vec![d], vec![]),
+            Instr::Take { d, at, t, .. } => (picked(t, vec![at]), vec![d], vec![]),
+            Instr::TakeAt { d, i, t, .. } => (picked(t, vec![i]), vec![d], vec![]),
         }
     }
 
@@ -698,13 +698,13 @@ mod imp {
                     write(&mut b, d, v);
                 }
                 Instr::Take { ch, d, t, at } => {
-                    let (tv, cv) = (int(&mut b, t as i64), int(&mut b, index_of(&Channel::ALL, &ch)?));
+                    let (tv, cv) = (object(&mut b, t), int(&mut b, index_of(&Channel::ALL, &ch)?));
                     let av = read(&mut b, at);
                     let v = call(&mut b, H::Take, &[takes_ptr, tv, cv, av]).unwrap();
                     write(&mut b, d, v);
                 }
                 Instr::TakeAt { ch, d, t, i } => {
-                    let (tv, cv) = (int(&mut b, t as i64), int(&mut b, index_of(&Channel::ALL, &ch)?));
+                    let (tv, cv) = (object(&mut b, t), int(&mut b, index_of(&Channel::ALL, &ch)?));
                     let iv = read(&mut b, i);
                     let v = call(&mut b, H::TakeAt, &[takes_ptr, tv, cv, iv]).unwrap();
                     write(&mut b, d, v);
@@ -715,7 +715,7 @@ mod imp {
                         Instr::TakeFrames { .. } => H::TakeFrames,
                         _ => H::TakeRate,
                     };
-                    let tv = int(&mut b, t as i64);
+                    let tv = object(&mut b, t);
                     let v = call(&mut b, h, &[takes_ptr, tv]).unwrap();
                     write(&mut b, d, v);
                 }

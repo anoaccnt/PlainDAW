@@ -151,7 +151,10 @@ pub struct KnobDecl {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TakeDecl {
     pub name: String,
-    pub path: String,
+    /// Its file, or (`take piano ["a.wav", "b.wav"]`) its files, in order.
+    pub paths: Vec<String>,
+    /// Declared as several (a list), read as `NAME[k]`.
+    pub array: bool,
     pub pos: Pos,
 }
 
@@ -417,22 +420,37 @@ impl Parser {
                 }
                 "take" => {
                     let name = self.ident("the take's name")?;
-                    let path = match self.peek().tok.clone() {
+                    let file = |p: &mut Self| match p.peek().tok.clone() {
                         Tok::Str(s) => {
-                            self.next();
-                            s
+                            p.next();
+                            Ok(s)
                         }
-                        other => {
-                            return self.fail(format!(
-                                "expected the take's file, as in `take voice \"takes/voice.wav\"`, found {}",
-                                describe(&other)
-                            ))
+                        other => p.fail(format!(
+                            "expected the take's file, as in `take voice \"takes/voice.wav\"`, or several in brackets, as in \
+                             `take piano [\"takes/c3.wav\", \"takes/eb3.wav\"]`, found {}",
+                            describe(&other)
+                        )),
+                    };
+                    let (paths, array) = if self.eat_sym("[") {
+                        let mut paths = Vec::new();
+                        loop {
+                            paths.push(file(self)?);
+                            if self.eat_sym("]") {
+                                break;
+                            }
+                            self.expect_sym(",", "between the files")?;
+                            if self.eat_sym("]") {
+                                break; // (a comma after the last is fine)
+                            }
                         }
+                        (paths, true)
+                    } else {
+                        (vec![file(self)?], false)
                     };
                     if node.takes.iter().any(|t| t.name == name) {
                         return Err(Diag::at("", pos.line, pos.col, format!("take `{name}` is declared twice")));
                     }
-                    node.takes.push(TakeDecl { name, path, pos });
+                    node.takes.push(TakeDecl { name, paths, array, pos });
                 }
                 "side" => {
                     let name = self.ident("the side input's name, as in `side key`")?;
@@ -942,7 +960,9 @@ mod tests {
         assert_eq!(n.knobs[1].min, -24.0);
         assert_eq!(n.knobs[0].unit.as_deref(), Some("hz"));
         assert_eq!(n.voices.unwrap().0, 4);
-        assert_eq!(n.takes[0].path, "takes/kick.wav");
+        assert_eq!(n.takes[0].paths, ["takes/kick.wav"]);
+        let m = parse_node("take piano [\"a.wav\",\n  \"b.wav\",\n]\nout audio\n").unwrap();
+        assert_eq!((m.takes[0].paths.len(), m.takes[0].array), (2, true));
         assert_eq!(n.voice.as_ref().unwrap().stmts.len(), 4);
         assert!(matches!(n.process.as_ref().unwrap().stmts[2], Stmt::If(_, _, ref e, _) if e.len() == 1));
     }

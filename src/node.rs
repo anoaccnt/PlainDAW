@@ -125,7 +125,9 @@ pub fn compile_node(name: &str, file: &str, src: &str, root: Option<&Path>) -> R
     let mut take_data = Vec::new();
     if let Some(root) = root {
         for t in &ast.takes {
-            take_data.push(load_take(root, &t.path).map_err(|m| at(t.pos, m))?);
+            for path in &t.paths {
+                take_data.push(load_take(root, path).map_err(|m| at(t.pos, m))?);
+            }
         }
     }
     Ok(NodeDef {

@@ -174,7 +174,10 @@ a line, and up to two blocks of code:
   reads it.
 - `voices N`: how many notes it plays at once (1 to 64, 8 if not said). When all are busy, a new
   note takes the one that has sounded longest.
-- `take NAME "path/in/the/project.wav"`: recorded sound the code can read.
+- `take NAME "path/in/the/project.wav"`: recorded sound the code can read. Several as one:
+  `take piano ["takes/c3.wav", "takes/eb3.wav", "takes/gb3.wav"]` (the list may go over lines),
+  each read as `piano[k]` (k worked out as the sound plays, round past the end; one known when
+  the code is read must be one of them), `piano.count` of them.
 - `side NAME`: a side input. The graph sends sound to it as `kick -> comp.NAME`; the sound code
   hears it as `NAME` (this side), `NAME.l` and `NAME.r`. A node may have several.
 - `legato`: one note at a time, and a note that starts while another is held (or just as it ends)
@@ -303,7 +306,13 @@ Values are numbers. `+ - * / %` (the remainder never negative), `< <= > >= == !=
 `&& || !`, `CONDITION ? A : B`; bits with `bitand`, `bitor`, `bitxor`, `bitnot`, `shl`, `shr`. A
 take's sound: `NAME.read(seconds)` (both sides mixed), `NAME.l(seconds)`, `NAME.r(seconds)`
 (between samples by straight lines), `NAME.length` in seconds; and exactly, sample by sample:
-`NAME.l_at(i)`, `NAME.r_at(i)`, `NAME.frames`, `NAME.rate`.
+`NAME.l_at(i)`, `NAME.r_at(i)`, `NAME.frames`, `NAME.rate` (of several, `NAME[k].read(…)` and
+the rest). Every take also has a number: a node's takes are numbered from 0 in the order they
+are declared, each of several its own (`NAME.id`, `NAME[k].id`; `take_count()` how many); the
+functions `take_read(id, seconds)`, `take_l`, `take_r`, `take_l_at(id, i)`, `take_r_at`,
+`take_length(id)`, `take_frames(id)`, `take_rate(id)` read one by its number (round past the
+last), so that code handed numbers (a library's object: a sampler given the first take's number
+and how many) reads any node's takes.
 
 Working on a window of samples at once (spectral processing, convolution with a long response):
 keep the samples in an array, and at the frame's time, `fft(re, im)` turns two arrays (the real

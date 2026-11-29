@@ -545,6 +545,64 @@ fn a_pattern_can_be_played_softer_and_alone_at_a_tempo() {
 }
 
 #[test]
+fn several_takes_are_picked_as_the_sound_plays() {
+    // Three takes, each a steady level (0.1, 0.2, 0.3); a note picks one by its pitch (C4 the
+    // first): read as `t[k]`, and by number through an object of a library that is only handed
+    // the first take's number and how many there are.
+    let dir = folder("take-arrays");
+    std::fs::create_dir_all(dir.join("takes")).unwrap();
+    for (k, level) in [0.1f32, 0.2, 0.3].iter().enumerate() {
+        let spec = hound::WavSpec { channels: 1, sample_rate: 48000, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+        let mut w = hound::WavWriter::create(dir.join(format!("takes/t{k}.wav")), spec).unwrap();
+        for _ in 0..48000 * (k + 1) {
+            w.write_sample(*level).unwrap();
+        }
+        w.finalize().unwrap();
+    }
+    write(
+        &dir,
+        &[
+            ("graph", "keys -> out\nkeys2 -> out\n"),
+            (
+                "nodes/keys.node",
+                "in notes\nout audio\ntake t [\"takes/t0.wav\",\n  \"takes/t1.wav\", \"takes/t2.wav\"]\n\
+                 voice {\n let k = pitch - 60\n outl = gate * t[k].read(age)\n outr = gate * (t[k].length * 0.01 + t.count * 0.001)\n}\n",
+            ),
+            (
+                "nodes/keys2.node",
+                "in notes\nout audio\nuse \"lib/s.lib\"\ntake t [\"takes/t0.wav\", \"takes/t1.wav\", \"takes/t2.wav\"]\n\
+                 voice {\n sampler s\n outl = gate * s.play(t.id, t.count, pitch - 60, age)\n outr = 0\n}\n",
+            ),
+            ("lib/s.lib", "object sampler {\n fn play(first, n, k, at) {\n take_read(first + k % n, at)\n }\n}\n"),
+            ("score/song.pat", "length 3\n0 keys note C4 len 1\n1 keys note C#4 len 1\n2 keys note D4 len 1\n"),
+            ("score/other.pat", "length 3\n0 keys2 note C4 len 1\n1 keys2 note C#4 len 1\n2 keys2 note D4 len 1\n"),
+        ],
+    );
+    let p = load(&dir).unwrap();
+    let a = song(&p);
+    let at = |beat: f64| (a.left[(beat * 24000.0) as usize + 100] as f64, a.right[(beat * 24000.0) as usize + 100] as f64);
+    for (beat, level, seconds) in [(0.0, 0.1, 1.0), (1.0, 0.2, 2.0), (2.0, 0.3, 3.0)] {
+        let (l, r) = at(beat);
+        assert!((l - level).abs() < 1e-6 && (r - (seconds * 0.01 + 0.003)).abs() < 1e-6, "{beat}: {l} {r}");
+    }
+    let b = render(&p, &Request { start: Start::Pattern { name: "other".into(), tempo: None }, ..Request::default() }).unwrap();
+    for (beat, level) in [(0.0, 0.1), (1.0, 0.2), (2.0, 0.3)] {
+        let l = b.left[(beat * 24000.0) as usize + 100] as f64;
+        assert!((l - level).abs() < 1e-6, "{beat}: {l}");
+    }
+    let interpreted =
+        render(&p, &Request { start: Start::Pattern { name: "other".into(), tempo: None }, interpret: true, ..Request::default() })
+            .unwrap();
+    assert!(b == interpreted);
+    // Mistakes: several read without saying which; one past the end; numbers with no takes.
+    let e = mistakes(
+        "take-arrays-wrong",
+        &[("graph", "x -> out\n"), ("nodes/x.node", "out audio\nprocess {\n out = take_read(0, 0)\n}\n"), ("score/song.pat", "length 1\n")],
+    );
+    assert!(e.iter().any(|m| m.contains("declares none")), "{e:?}");
+}
+
+#[test]
 fn the_bassline_is_heard_note_for_note() {
     let p = project("hear-bass", &starter::FILES);
     let r = render(&p, &Request { tap: Some("bass".into()), ..Request::default() }).unwrap();

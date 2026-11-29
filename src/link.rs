@@ -324,6 +324,10 @@ fn paths_allowed(song: &Path, args: &[String], favourites: &crate::sounds::Favou
         }
         let the_song = args[0] == "sounds" && args.get(1).is_some_and(|x| x == "add") && k == 2;
         if let Err(e) = inside(song, a) {
+            // (a path from elsewhere that is not there: said as such, not as one outside the song)
+            if reads && !the_song && !Path::new(a).exists() {
+                return Err(format!("there is no `{a}` (`opendaw sounds` lists the favourites)"));
+            }
             if !reads || the_song || !favourites.allows(Path::new(a)) {
                 return Err(if reads && !the_song { format!("{e}, or in a favourite folder (`opendaw sounds` lists them)") } else { e });
             }
@@ -523,6 +527,14 @@ mod tests {
         assert!(ok(&["sounds", "add", &lib, &kick]).is_err()); // (into a favourite folder: no)
         assert!(ok(&["tool", "normalize", &kick]).is_err()); // (it would write next to it)
         assert!(ok(&["render", ".", "-o", &kick]).is_err());
+        // A favourite folder whose name has spaces, quoted as a terminal takes it; one not there.
+        std::fs::create_dir_all(d.join("lib/Cinematic Sounds/SFX")).unwrap();
+        let spaced = format!("opendaw sounds list \"{}\"", d.join("lib/Cinematic Sounds/SFX").display());
+        let w = words(&spaced).unwrap();
+        assert!(paths_allowed(&song, &w[1..], &fav).is_ok(), "{w:?}");
+        let gone = format!("opendaw sounds list \"{}\"", d.join("lib/Cinematic Sounds/NOPE").display());
+        let e = paths_allowed(&song, &words(&gone).unwrap()[1..], &fav).unwrap_err();
+        assert!(e.starts_with("there is no"), "{e}");
     }
 
     use super::*;
