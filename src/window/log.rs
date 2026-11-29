@@ -248,7 +248,8 @@ impl Log {
                     _ => t.fg,
                 };
                 let text = egui::RichText::new(format!("{who} {}", e.line)).color(color).monospace();
-                let r = ui.add(egui::Button::selectable(e.open, text).truncate());
+                // (plain text, a frame only under the pointer: open or not, the lines below say)
+                let r = ui.add(egui::Button::selectable(false, text).truncate());
                 if !e.more.is_empty() {
                     let r = r.on_hover_text(if e.open { "click: less" } else { "click: more" });
                     if r.clicked() {

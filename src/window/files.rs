@@ -36,6 +36,7 @@ pub struct FilesPage {
     open: Option<Open>,
     /// A new file's path being typed (from the song's folder).
     naming: Option<String>,
+    focus_naming: bool,
     /// The code's size (Ctrl+wheel, or a pinch, over it), and when it last changed (it is kept
     /// once it has stayed put a moment).
     size: f32,
@@ -153,6 +154,7 @@ impl FilesPage {
                 }
                 if ui.add(theme::item("File…")).on_hover_text("its path, as nodes/lead.node").clicked() {
                     self.naming = Some(String::new());
+                    self.focus_naming = true;
                     ui.close();
                 }
             });
@@ -160,10 +162,15 @@ impl FilesPage {
         ui.separator();
         if let Some(typed) = &mut self.naming {
             let r = ui.add(egui::TextEdit::singleline(typed).hint_text("nodes/lead.node").desired_width(f32::INFINITY));
-            r.request_focus();
-            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            // (the keys go to it once, when it opens; a click elsewhere takes them, and closes it
+            // when nothing was typed)
+            if std::mem::take(&mut self.focus_naming) {
+                r.request_focus();
+            }
+            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) || (r.lost_focus() && !enter && typed.trim().is_empty()) {
                 self.naming = None;
-            } else if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            } else if r.lost_focus() && enter {
                 let typed = typed.trim().to_string();
                 self.naming = None;
                 let leaves = Path::new(&typed).is_absolute() || typed.split(['/', '\\']).any(|p| p == ".." || p.is_empty());
