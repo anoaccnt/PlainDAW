@@ -6,7 +6,9 @@ What has been done. What is next is in [plan.md](plan.md); the direction is in [
 
 A project is a folder of plain files, and one program, `opendaw`, that checks, renders, measures
 and plays it, and opens a window where the files are drawn. The views show; they do not edit yet:
-the files are written by hand or by an AI, and the window follows them.
+the files are written by hand or by an AI, and the window follows them. An agent given only the
+files and `opendaw reference` makes songs with it start to end: what got in its way was put right
+until nothing did.
 
 ```
 opendaw new song            a starter project: a short song using every kind of file
