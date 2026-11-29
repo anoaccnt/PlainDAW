@@ -22,9 +22,10 @@ opendaw open song           the window, on a song
 opendaw reference [song]    how the files are written, and where the program and the song are
 ```
 
-The window opens on a start page when no song is given: the songs in the `songs` folder next to
-the program, "New song" (a starter song, opened at once), any other folder, and "Copy the
-reference" for an AI. The program writes nothing anywhere else on the system: its
+The window opens on a start page when no song is given: the name, a line, and the songs in the
+`songs` folder next to the program with "New song" (a starter song, opened at once) and a Menu:
+Open from elsewhere… (the other folders, shown only then), Show the songs' folder, Copy the
+reference (for an AI), Theme ▸. The program writes nothing anywhere else on the system: its
 folder carries the songs with it. Inside a song, the bar is kept short: "Songs" goes back, the
 pages, playing, the song's name, and one Menu with what is used now and then (Show the folder,
 Copy the reference, Link a file… or End the link, Theme ▸, the sound output). Explanations are
