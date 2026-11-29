@@ -138,6 +138,26 @@ a file with a mistake is reported while the last good version goes on playing.
   `smoothstep`, `asin`, `acos`, `atan`, `trunc`. The compiler and the VM share one implementation
   of every operator and function, so a value worked out when the code is read is the one the VM
   would give.
+- **Objects of the node's own** (`object allpass { … }`): state (`var`s, arrays, `delay`,
+  `filter`, `env`, other objects) and methods (statements that may set it, then what they give),
+  used like a built-in one: `allpass ap[8]` at a block's top, `ap[i].run(x, t, g)`. Each object's
+  state lies as arrays, the copies one after another, so one picked as the sound plays (`dif[lane]`)
+  is read with an index and one known when the code is read is a register; methods are written
+  out where they are called, seeing their values (read only), their object's state, the knobs and
+  the built-in values. Tested: the same sound to the bit as the code written in the block, and
+  picked as it plays or named. Every method is checked where it is written, called or not.
+- **Libraries:** `use "lib/NAME.lib"` in a node: a file of `fn`s and `object`s (and `use`s)
+  inside the project becomes the node's; a mistake in it is given at its own line. The window and
+  `--watch` see a library change.
+- **A node can be copied in the graph:** `send2 is send` makes another node of the same file, its
+  own knobs, state and commands (takes shared, not copied). The graph view says "copy of send".
+- **A knob can be given beats** (`set time 0.75 beat`, `ramp … -> 1 beat over 4`): it keeps the
+  value in beats and the code hears it in seconds, at the tempo of the moment and again at every
+  tempo change, until a command gives it seconds again; held inside its range, with a warning.
+  Instruments still see only seconds.
+- **`play … transpose N`** moves every note a pattern plays, at any depth (transposes add up). The
+  score stays a flat list of commands: loops, variables and generators belong to an AI's own
+  scripts, so that every line can be edited in the views later.
 - **`check` points out a node that patterns play but no path brings to `out`**: not a mistake (a
   node can be listened to alone), but most likely one. Names suggested for a typo count two
   letters swapped as one slip (`kye` → `key`).
@@ -213,14 +233,17 @@ a file with a mistake is reported while the last good version goes on playing.
 ## The project format
 
 ```
-graph            a -> b -> out, one path a line; a -> b.key into a side input
-nodes/NAME.node  an instrument: declarations (in, out, knob, voices, take, side, legato, fn)
-                 and code (voice { … } for one note, process { … } for the node's sound)
+graph            a -> b -> out, one path a line; a -> b.key into a side input; b2 is b, a copy
+nodes/NAME.node  an instrument: declarations (in, out, knob, expression, voices, take, side,
+                 legato, fn, object, use) and code (voice { … } for one note, process { … } for
+                 the node's sound)
+lib/NAME.lib     functions and objects that nodes use
 score/NAME.pat   commands: TIME TARGET VERB …, times in beats; score/song.pat is the song
 ```
 
-The verbs are `note`, `play` (a voice of a node, or another pattern, repeated or cut), `set`,
-`ramp` (linear, exponential or smooth) and `tempo` (sent to `clock`). The full text is
+The verbs are `note`, `play` (a voice of a node, or another pattern, repeated, cut or
+transposed), `set` and `ramp` (linear, exponential or smooth; values in beats or as they are),
+`bend` (a named note's) and `tempo` (sent to `clock`). The full text is
 `opendaw reference`.
 
 ## The code

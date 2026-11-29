@@ -137,6 +137,7 @@ my-song/
   nodes/*.node     the instruments, as code
   score/*.pat      the patterns of commands; score/song.pat is the song
   takes/*.wav      recorded sound (any folder inside the project will do)
+  lib/*.lib        code shared by nodes: functions and objects (any folder will do)
 ```
 
 Write the files, then: `opendaw check my-song`, `opendaw render my-song`, `opendaw measure my-song`.
@@ -152,7 +153,9 @@ sound you hear. Several sounds going into one node are added. A node that receiv
 it apart from what comes in (a compressor keyed by the kick). Sound may go round in a circle (an
 echo fed back through a distortion: `echo -> drive -> echo`, or a node into itself): the wire
 that closes the circle brings what was made a sample before, so keep the gain round it below 1. A
-node that no path brings to `out` is not heard. `#` starts a comment.
+node that no path brings to `out` is not heard. `send2 is send` on a line of its own makes another
+node, `send2`, of the file `nodes/send.node`: with its own knobs, state and commands (four sends
+from one file). `#` starts a comment.
 
 {graph}
 ## Nodes
@@ -181,6 +184,10 @@ a line, and up to two blocks of code:
   `fn cents(c) = pow(2, c / 1200)`; or with a body in braces: `let`s, one a line, then on the last
   line what it gives. It sees its own values, the knobs and the built-in values (not the block's
   state). It is written out where it is used: it costs nothing to call, and cannot call itself.
+- `object NAME {{ … }}`: a kind of state of the node's own, as `filter` is a built-in one (see
+  Objects).
+- `use "lib/NAME.lib"`: the functions and objects of a library, a file of `fn`s and `object`s
+  (and `use`s) inside the project, become the node's. A mistake in one is given at its own line.
 - `voice {{ … }}`: the code for one note. It runs once per sample for every sounding note.
 - `process {{ … }}`: the node's sound code. It runs once per sample for each side, left then
   right, each side with its own state. Without it, the node's sound is its voices' sum. For an
@@ -256,6 +263,35 @@ Arrays: state of many places (oscillators, partials, grains, bands, buffers, fra
 - `filter NAME[N]`, `delay NAME[N] SECONDS`, `env NAME[N]`: N of them. Use one as
   `NAME[i].lp(…)`: i known when the code is read must be one of them (0 to N - 1); one worked out
   as the sound plays comes round past the end, as for arrays (a grain picks its filter so).
+
+### Objects
+
+An object is state and the code that works on it, declared once and used as often as wanted (an
+allpass, an envelope follower, a comb, a grain), as the built-in `filter` is:
+
+```
+object allpass {{
+  delay d 0.1
+  fn run(x, t, g) {{
+    let y = d.read(t)
+    let v = x + g * y
+    d.write(v)
+    y - g * v
+  }}
+}}
+```
+
+- Its state comes first: `var`s, arrays, `delay`, `filter`, `env` (then it is for a voice), and
+  objects of other kinds (`allpass ap[4]`), each worked out once, when its block's state starts.
+- Then its methods: `fn NAME(a, b) {{ … }}`, statements that may set its state and their own
+  `let`s, and on the last line what it gives (when that is a value; else 0). A method sees its
+  values (read, not set), its object's state, the knobs, the built-in values (read) and the
+  functions; not the block's state.
+- A block declares objects at its top, like a `filter`: `allpass ap` or `allpass ap[8]`, each with
+  its own state, and calls them: `ap.run(x, 0.005, 0.7)`, `ap[i].run(…)`. `ap.length` is how many.
+  Which one may be worked out as the sound plays (round past the end).
+- A method is written out where it is called, as a function is: it costs what its code costs, and
+  cannot call itself.
 
 Whatever is known when the code is read is worked out then (a `let` of numbers never set again,
 `2 * pi`, `ratios.length - 1`), and only what changes with the sound is left to run.
@@ -333,8 +369,9 @@ pattern `song`, played from beat 0.
 
 - `TIME NODE note PITCH [vel V] [len BEATS]`: a note. PITCH is a name, `C4`, `F#2`, `Bb3` (C4 is
   middle C, note number 60), or a note number. vel 0 to 1 ({note_vel} if not said); len {note_len} beat if not said.
-- `TIME NODE play [from SECONDS] [len BEATS] [vel V] [times N]`: starts a voice at pitch 60, with
-  `from` set (for a take); without `len` it sounds until it ends itself.
+- `TIME NODE play [from SECONDS] [len BEATS] [vel V] [times N] [transpose N]`: starts a voice at
+  pitch 60 (or N from it), with `from` set (for a take); without `len` it sounds until it ends
+  itself.
 - `TIME NODE set KNOB VALUE`: the knob takes the value at once.
 - `TIME NODE ramp KNOB [FROM] -> TO over BEATS [linear|exp|smooth]`: the knob moves from FROM
   (or from where it is) to TO. `exp` is even in ratios (for frequencies), `smooth` eases in and out.
@@ -343,8 +380,10 @@ pattern `song`, played from beat 0.
   moment, and again at every tempo change, until a command gives it seconds again. So
   `0 echo set time 0.75 beat` keeps the echo a dotted eighth whatever the tempo does. It is held
   inside the knob's range (the render says when it was not).
-- `TIME PATTERN play [len BEATS] [times N]`: plays another pattern there; `times` repeats it,
-  each repeat its length (or `len`) after the last. `len` cuts it: commands from that beat on are
+- `TIME PATTERN play [len BEATS] [times N] [transpose SEMITONES]`: plays another pattern there;
+  `times` repeats it, each repeat its length (or `len`) after the last; `transpose` moves every
+  note it plays, at any depth, that many semitones (transposes add up; `play` on a node starts its
+  voice that many from 60). `len` cuts it: commands from that beat on are
   left out and notes are shortened to it.
 - `TIME clock tempo BPM`: the tempo from that beat on (120 until the first). Tempo commands count
   wherever they are, in any pattern.

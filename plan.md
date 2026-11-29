@@ -11,8 +11,11 @@ files drawn, live, and played), and the language's gaps an AI found making songs
 arrays, legato and glide, side inputs, feedback in the graph, per-note expression, and the
 primitives for working on a window of samples: loops that run as the sound plays, large arrays,
 `fft`/`ifft`; the notes held, read by the sound code; and native speed, the instruments compiled
-with Cranelift, the interpreter kept as the reference they match to the bit). The language is as
-low-level as it can be: an agent writes it, and conveniences can come later, as libraries.
+with Cranelift, the interpreter kept as the reference they match to the bit), and what an AI
+asked for after making a song with it (a cost guide, objects of a node's own, libraries, copies
+of a node, knob values in beats, transposed patterns). The language is as low-level as it can
+be: an agent writes it, and conveniences can come later, as libraries. The score stays a flat
+list of commands, so that the views can edit it line by line.
 
 ## Next: make music with it
 

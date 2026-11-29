@@ -477,7 +477,7 @@ pub fn signature(folder: &std::path::Path) -> u64 {
                 continue;
             }
             let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("");
-            if !(name == "graph" || ext == "node" || ext == "pat" || (ext == "wav" && name != "render.wav")) {
+            if !(name == "graph" || ext == "node" || ext == "lib" || ext == "pat" || (ext == "wav" && name != "render.wav")) {
                 continue;
             }
             let time = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);

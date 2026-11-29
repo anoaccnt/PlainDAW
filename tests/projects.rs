@@ -396,6 +396,125 @@ fn a_knob_can_be_given_beats() {
     assert!((l[10] as f64 - at(7.0)).abs() < 1e-6, "{} {}", l[10], at(7.0));
 }
 
+const NOISE: &str = "out audio\nprocess {\n out = noise() * 0.5\n}\n";
+
+fn through(name: &str, fx: &str, extra: &[(&str, &str)]) -> Rendered {
+    let mut files =
+        vec![("graph", "src -> fx -> out\n"), ("nodes/src.node", NOISE), ("nodes/fx.node", fx), ("score/song.pat", "length 1\n")];
+    files.extend_from_slice(extra);
+    song(&project(name, &files))
+}
+
+#[test]
+fn an_object_of_the_nodes_own_is_its_code_written_out() {
+    // Two allpasses in a row and a level follower: as objects, and the same written in the block.
+    let objects = "in audio\nout audio\n\
+        object allpass {\n delay d 0.1\n fn run(x, t, g) {\n let y = d.read(t)\n let v = x + g * y\n d.write(v)\n y - g * v\n }\n}\n\
+        object follower {\n var level = 0\n fn track(x, k) {\n level = level + (abs(x) - level) * k\n level\n }\n}\n\
+        process {\n allpass ap[2]\n follower f\n let a = ap[0].run(in, 0.003, 0.5)\n let b = ap[1].run(a, 0.007, 0.6)\n out = b * f.track(in, 0.01)\n}\n";
+    let inline = "in audio\nout audio\n\
+        process {\n delay d1 0.1\n delay d2 0.1\n var level = 0\n \
+        let y1 = d1.read(0.003)\n let v1 = in + 0.5 * y1\n d1.write(v1)\n let a = y1 - 0.5 * v1\n \
+        let y2 = d2.read(0.007)\n let v2 = a + 0.6 * y2\n d2.write(v2)\n let b = y2 - 0.6 * v2\n \
+        level = level + (abs(in) - level) * 0.01\n out = b * level\n}\n";
+    let (a, b) = (through("objects-as-objects", objects, &[]), through("objects-written-out", inline, &[]));
+    assert!(a.left.iter().any(|&x| x != 0.0));
+    assert!(a == b, "{}", first_difference(&a, &b));
+}
+
+#[test]
+fn objects_hold_objects_and_are_picked_as_the_sound_plays() {
+    // A diffuser of four allpasses, one for each side picked by `lane` as it plays; the same with
+    // each side's named.
+    let kinds =
+        "object allpass {\n delay d 0.1\n fn run(x, t, g) {\n let y = d.read(t)\n let v = x + g * y\n d.write(v)\n y - g * v\n }\n}\n\
+        object diffuser {\n allpass ap[4]\n var times = [0.0047, 0.0061, 0.0073, 0.0089]\n var count = 0\n \
+        fn run(x) {\n count += 1\n let y = x\n for i in 0 .. 3 {\n y = ap[i].run(y, times[i], 0.6)\n }\n y + count * 0.000001\n }\n}\n";
+    let picked = format!("in audio\nout audio\n{kinds}process {{\n diffuser dif[2]\n out = dif[lane].run(in)\n}}\n");
+    let named =
+        format!("in audio\nout audio\n{kinds}process {{\n diffuser dif[2]\n out = lane == 0 ? dif[0].run(in) : dif[1].run(in)\n}}\n");
+    let (a, b) = (through("objects-picked", &picked, &[]), through("objects-named", &named, &[]));
+    assert!(a == b, "{}", first_difference(&a, &b));
+    // and the two sides are two objects: each counts only its own samples
+    let counted = through(
+        "objects-count",
+        &format!("in audio\nout audio\n{kinds}process {{\n diffuser dif[2]\n let y = dif[lane].run(0)\n out = y\n}}\n"),
+        &[],
+    );
+    assert!((counted.left[99] as f64 - 100.0 * 0.000001).abs() < 1e-9, "{}", counted.left[99]);
+    assert_eq!(counted.left[99], counted.right[99]);
+}
+
+#[test]
+fn a_library_is_shared_by_nodes() {
+    let lib = "object gain {\n var g = 1\n fn run(x, k) {\n g = k\n x * g * half(1)\n }\n}\nfn half(x) = x / 2\n";
+    let user = "in audio\nout audio\nuse \"lib/tools.lib\"\nprocess {\n gain a\n out = a.run(in, 2)\n}\n";
+    let a = through("library", user, &[("lib/tools.lib", lib)]);
+    let b = through("library-not", "in audio\nout audio\nprocess {\n out = in\n}\n", &[]);
+    assert!(a == b, "{}", first_difference(&a, &b));
+    // A mistake in it is the library's, at its line.
+    let e = mistakes(
+        "library-mistake",
+        &[
+            ("graph", "x -> out\n"),
+            ("nodes/x.node", "out audio\nuse \"lib/bad.lib\"\nprocess {\n out = 0\n}\n"),
+            ("lib/bad.lib", "object o {\n fn run(x) {\n x + nope\n }\n}\n"),
+        ],
+    );
+    assert!(e.iter().any(|m| m.starts_with("lib/bad.lib:3:") && m.contains("nope")), "{e:?}");
+    let e = mistakes(
+        "library-knob",
+        &[
+            ("graph", "x -> out\n"),
+            ("nodes/x.node", "out audio\nuse \"lib/k.lib\"\nprocess {\n out = 0\n}\n"),
+            ("lib/k.lib", "knob a 0 .. 1 = 0\n"),
+        ],
+    );
+    assert!(e.iter().any(|m| m.contains("`knob` belongs in a node")), "{e:?}");
+    let e =
+        mistakes("library-none", &[("graph", "x -> out\n"), ("nodes/x.node", "out audio\nuse \"lib/none.lib\"\nprocess {\n out = 0\n}\n")]);
+    assert!(e.iter().any(|m| m.starts_with("nodes/x.node:2:") && m.contains("could not be read")), "{e:?}");
+}
+
+#[test]
+fn a_node_can_be_copied_in_the_graph() {
+    // Two copies of one gain, each with its knob: 0.25 and 0.5 of the same source.
+    let p = project(
+        "copies",
+        &[
+            ("graph", "src -> amp -> out\nsrc -> amp2 -> out\namp2 is amp\n"),
+            ("nodes/src.node", "out audio\nprocess {\n out = 1\n}\n"),
+            ("nodes/amp.node", "in audio\nout audio\nknob gain 0 .. 1 = 0\nprocess {\n out = in * gain\n}\n"),
+            ("score/song.pat", "length 1\n0 amp set gain 0.25\n0 amp2 set gain 0.5\n"),
+        ],
+    );
+    assert_eq!(p.nodes["amp2"].file, "nodes/amp.node");
+    let a = song(&p);
+    assert_eq!(a.left[100], 0.75);
+    let e = mistakes("copies-of-nothing", &[("graph", "x is nope\n"), ("score/song.pat", "length 1\n")]);
+    assert!(e.iter().any(|m| m.starts_with("graph:1:") && m.contains("no node `nope` to copy")), "{e:?}");
+}
+
+#[test]
+fn a_pattern_can_be_played_transposed() {
+    // `riff` is A4; played 12 up it is A5, and inside a pattern played 7 up, E6 (twice transposed).
+    let p = project(
+        "transpose",
+        &[
+            ("graph", "keys -> out\n"),
+            ("nodes/keys.node", "in notes\nout audio\nvoice {\n out = gate * freq\n}\n"),
+            ("score/riff.pat", "length 1\n0 keys note A4 len 1\n"),
+            ("score/up.pat", "length 1\n0 riff play transpose 12\n"),
+            ("score/song.pat", "length 3\n0 riff play\n1 riff play transpose 12\n2 up play transpose 7\n"),
+        ],
+    );
+    let a = song(&p);
+    let at = |beat: f64| a.left[(beat * 24000.0) as usize + 100] as f64;
+    assert!((at(0.0) - 440.0).abs() < 1e-3);
+    assert!((at(1.0) - 880.0).abs() < 1e-3);
+    assert!((at(2.0) - 440.0 * 2f64.powf(19.0 / 12.0)).abs() < 1e-2, "{}", at(2.0));
+}
+
 #[test]
 fn the_bassline_is_heard_note_for_note() {
     let p = project("hear-bass", &starter::FILES);

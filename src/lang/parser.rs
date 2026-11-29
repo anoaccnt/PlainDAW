@@ -121,6 +121,9 @@ pub enum Stmt {
     Expr(Expr, Pos),
     /// `delay buf 2` (seconds), `filter f`, `env e`; several with a count: `filter f[4]`.
     Object(ObjKind, String, Option<Expr>, f64, Pos),
+    /// One of the node's own objects: `allpass ap`, or several, `allpass ap[4]` (its kind, its
+    /// name, how many).
+    Instance(String, String, Option<Expr>, Pos),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -169,6 +172,32 @@ pub struct FnDecl {
     pub lets: Vec<(String, Expr, Pos)>,
     pub body: Expr,
     pub pos: Pos,
+    /// The library it comes from (`use`), when not the node's own file.
+    pub file: Option<String>,
+}
+
+/// `object allpass {\n delay d 0.1\n fn run(x, t, g) {\n …\n }\n}`: a kind of state of the
+/// node's own, as `filter` is a built-in one. Each one declared in a block (`allpass ap[4]`) has
+/// its own state; its methods are written out where they are called.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObjectDecl {
+    pub name: String,
+    /// Its state: `var`s, arrays, `delay`, `filter`, `env`, and objects of other kinds.
+    pub state: Vec<Stmt>,
+    pub methods: Vec<MethodDecl>,
+    pub pos: Pos,
+    pub file: Option<String>,
+}
+
+/// A method: statements that may set its object's state, then, on its last line, what it gives
+/// (0 when that is not a value).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MethodDecl {
+    pub name: String,
+    pub params: Vec<String>,
+    pub body: Vec<Stmt>,
+    pub value: Option<Expr>,
+    pub pos: Pos,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -182,6 +211,9 @@ pub struct NodeAst {
     pub takes: Vec<TakeDecl>,
     pub sides: Vec<SideDecl>,
     pub fns: Vec<FnDecl>,
+    pub objects: Vec<ObjectDecl>,
+    /// The libraries it uses (`use "lib/reverb.lib"`): files of `fn`s and `object`s.
+    pub uses: Vec<(String, Pos)>,
     pub legato: Option<Pos>,
     pub voice: Option<Block>,
     pub process: Option<Block>,
@@ -300,7 +332,7 @@ impl Parser {
                 Tok::Ident(w) => w,
                 other => {
                     return self.fail(format!(
-                        "expected a declaration (`in`, `out`, `knob`, `expression`, `voices`, `take`, `side`, `legato`, `fn`) or a block \
+                        "expected a declaration (`in`, `out`, `knob`, `expression`, `voices`, `take`, `side`, `legato`, `fn`, `object`, `use`) or a block \
                          (`voice {{ }}`, `process {{ }}`), found {}",
                         describe(&other)
                     ))
@@ -417,21 +449,7 @@ impl Parser {
                 }
                 "fn" => {
                     let name = self.ident("the function's name, as in `fn soft(x) = x / (1 + abs(x))`")?;
-                    self.expect_sym("(", "after the function's name: its values come in parentheses")?;
-                    let mut params = Vec::new();
-                    if !self.eat_sym(")") {
-                        loop {
-                            let p = self.ident("a name for one of its values")?;
-                            if params.contains(&p) {
-                                return self.fail(format!("`{p}` is named twice"));
-                            }
-                            params.push(p);
-                            if self.eat_sym(")") {
-                                break;
-                            }
-                            self.expect_sym(",", "between its values")?;
-                        }
-                    }
+                    let params = self.params()?;
                     let mut lets = Vec::new();
                     let body = if self.eat_sym("{") {
                         // `let`s, one a line, then what it gives.
@@ -461,7 +479,28 @@ impl Parser {
                     if node.fns.iter().any(|f| f.name == name) {
                         return Err(Diag::at("", pos.line, pos.col, format!("function `{name}` is declared twice")));
                     }
-                    node.fns.push(FnDecl { name, params, lets, body, pos });
+                    node.fns.push(FnDecl { name, params, lets, body, pos, file: None });
+                }
+                "object" => {
+                    let name = self.ident("the object's name, as in `object allpass { … }`")?;
+                    let o = self.object(name, pos)?;
+                    if node.objects.iter().any(|x| x.name == o.name) {
+                        return Err(Diag::at("", pos.line, pos.col, format!("object `{}` is declared twice", o.name)));
+                    }
+                    node.objects.push(o);
+                }
+                "use" => {
+                    let path = match self.peek().tok.clone() {
+                        Tok::Str(s) => {
+                            self.next();
+                            s
+                        }
+                        other => {
+                            return self
+                                .fail(format!("expected the library's file, as in `use \"lib/reverb.lib\"`, found {}", describe(&other)))
+                        }
+                    };
+                    node.uses.push((path, pos));
                 }
                 "voice" | "process" => {
                     let block = self.block()?;
@@ -478,7 +517,7 @@ impl Parser {
                         pos.col,
                         format!(
                             "`{other}` is not a declaration: a node is made of `in`, `out`, `knob`, `expression`, `voices`, `take`, \
-                             `side`, `legato`, `fn`, `voice {{ }}` and `process {{ }}`"
+                             `side`, `legato`, `fn`, `object`, `use`, `voice {{ }}` and `process {{ }}`"
                         ),
                     ))
                 }
@@ -486,6 +525,104 @@ impl Parser {
             self.end_of_line()?;
         }
         Ok(node)
+    }
+
+    /// `(a, b, c)`: the names of a function's values.
+    fn params(&mut self) -> Result<Vec<String>, Diag> {
+        self.expect_sym("(", "after the function's name: its values come in parentheses")?;
+        let mut params = Vec::new();
+        if !self.eat_sym(")") {
+            loop {
+                let p = self.ident("a name for one of its values")?;
+                if params.contains(&p) {
+                    return self.fail(format!("`{p}` is named twice"));
+                }
+                params.push(p);
+                if self.eat_sym(")") {
+                    break;
+                }
+                self.expect_sym(",", "between its values")?;
+            }
+        }
+        Ok(params)
+    }
+
+    /// An object's braces: its state, then its methods.
+    fn object(&mut self, name: String, pos: Pos) -> Result<ObjectDecl, Diag> {
+        self.expect_sym("{", &format!("after `object {name}`: its state and its methods come in braces"))?;
+        let (mut state, mut methods) = (Vec::new(), Vec::<MethodDecl>::new());
+        loop {
+            self.skip_newlines();
+            if self.eat_sym("}") {
+                break;
+            }
+            if matches!(self.peek().tok, Tok::Eof) {
+                return self.fail(format!("object `{name}` is never closed: it needs a `}}`"));
+            }
+            let at = self.pos();
+            if self.is_word("fn") {
+                self.next();
+                let m = self.ident("the method's name, as in `fn run(x) { … }`")?;
+                let params = self.params()?;
+                let (body, value) = self.method_body()?;
+                if methods.iter().any(|x| x.name == m) {
+                    return Err(Diag::at("", at.line, at.col, format!("`{name}` has two methods `{m}`")));
+                }
+                methods.push(MethodDecl { name: m, params, body, value, pos: at });
+            } else {
+                let stmt = self.stmt()?;
+                if !matches!(stmt, Stmt::Var(..) | Stmt::Object(..) | Stmt::Instance(..)) {
+                    return Err(Diag::at(
+                        "",
+                        at.line,
+                        at.col,
+                        "an object holds its state (`var`, `delay`, `filter`, `env`, other objects) and its methods (`fn`): the code goes in a method",
+                    ));
+                }
+                if !methods.is_empty() {
+                    return Err(Diag::at("", at.line, at.col, "an object's state comes before its methods"));
+                }
+                state.push(stmt);
+            }
+            self.end_of_line()?;
+        }
+        if methods.is_empty() {
+            return Err(Diag::at(
+                "",
+                pos.line,
+                pos.col,
+                format!("object `{name}` has no methods: nothing could use it (`fn run(x) {{ … }}`)"),
+            ));
+        }
+        Ok(ObjectDecl { name, state, methods, pos, file: None })
+    }
+
+    /// A method's braces: statements, then on the last line, what it gives (when it is a value).
+    fn method_body(&mut self) -> Result<(Vec<Stmt>, Option<Expr>), Diag> {
+        self.expect_sym("{", "to open the method")?;
+        let mut stmts = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.eat_sym("}") {
+                return Ok((stmts, None));
+            }
+            if matches!(self.peek().tok, Tok::Eof) {
+                return self.fail("this method is never closed: it needs a `}`");
+            }
+            // A value alone on the last line is what it gives.
+            let save = self.at;
+            if let Ok(e) = self.expr() {
+                if matches!(self.peek().tok, Tok::Newline | Tok::Sym("}")) {
+                    self.skip_newlines();
+                    if self.eat_sym("}") {
+                        return Ok((stmts, Some(e)));
+                    }
+                }
+            }
+            self.at = save;
+            stmts.push(self.stmt()?);
+            self.end_of_line()?;
+        }
     }
 
     fn block(&mut self) -> Result<Vec<Stmt>, Diag> {
@@ -589,6 +726,13 @@ impl Parser {
                 Ok(Stmt::Object(kind, name, count, size, pos))
             }
             _ => {
+                // `allpass ap[4]`: objects of the node's own kind.
+                if matches!(self.tokens.get(self.at + 1).map(|t| &t.tok), Some(Tok::Ident(_))) {
+                    self.next();
+                    let name = self.ident("a name")?;
+                    let count = self.index()?;
+                    return Ok(Stmt::Instance(word, name, count, pos));
+                }
                 // `name = v`, `name[i] = v`, `name += v` …; else a call such as `buf.write(x)`.
                 let save = self.at;
                 self.next();

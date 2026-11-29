@@ -145,6 +145,7 @@ struct Abs {
     label: Option<String>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn expand(
     project: &Project,
     name: &str,
@@ -153,6 +154,7 @@ fn expand(
     out: &mut Vec<Abs>,
     instances: &mut u64,
     depth: usize,
+    transpose: f64,
 ) -> Result<(), Diag> {
     if depth > 64 {
         return Err(Diag::new(format!("patterns are nested more than 64 deep, at `{name}`")));
@@ -169,7 +171,7 @@ fn expand(
             out.push(Abs { beat, seq, target: ev.target.clone(), verb, instance, label: ev.label.as_ref().map(|l| l.0.clone()) });
         };
         match &ev.verb {
-            Verb::Play { len, times, .. } if project.patterns.contains_key(&ev.target) => {
+            Verb::Play { len, times, transpose: by, .. } if project.patterns.contains_key(&ev.target) => {
                 let one = match len {
                     Some(l) => *l,
                     None => project.pattern_length(&ev.target, &mut Vec::new())?,
@@ -183,10 +185,10 @@ fn expand(
                     if let Some(c) = cut {
                         inner = Some(inner.map_or(c - start, |i| i.min(c - start)));
                     }
-                    expand(project, &ev.target, offset + start, inner, out, instances, depth + 1)?;
+                    expand(project, &ev.target, offset + start, inner, out, instances, depth + 1, transpose + by)?;
                 }
             }
-            Verb::Play { from, len, vel, times } => {
+            Verb::Play { from, len, vel, times, transpose: by } => {
                 for k in 0..*times {
                     let start = ev.time + k as f64 * len.unwrap_or(0.0);
                     if cut.is_some_and(|c| start >= c) {
@@ -197,12 +199,12 @@ fn expand(
                         (None, Some(c)) => Some(c - start),
                         (l, None) => *l,
                     };
-                    push(offset + start, Verb::Play { from: *from, len, vel: *vel, times: 1 });
+                    push(offset + start, Verb::Play { from: *from, len, vel: *vel, times: 1, transpose: transpose + by });
                 }
             }
             Verb::Note { pitch, vel, len } => {
                 let len = cut.map_or(*len, |c| len.min(c - ev.time));
-                push(offset + ev.time, Verb::Note { pitch: *pitch, vel: *vel, len });
+                push(offset + ev.time, Verb::Note { pitch: *pitch + transpose, vel: *vel, len });
             }
             other => push(offset + ev.time, other.clone()),
         }
@@ -222,7 +224,7 @@ pub fn build(project: &Project, start: &Start, rate: f64) -> Result<Timeline, Di
                 };
                 return Err(Diag::new(what));
             }
-            expand(project, name, 0.0, None, &mut abs, &mut 0, 0)?;
+            expand(project, name, 0.0, None, &mut abs, &mut 0, 0, 0.0)?;
             project.pattern_length(name, &mut Vec::new())?
         }
         Start::Note { node, pitch, vel, len } => {
@@ -305,7 +307,9 @@ pub fn build(project: &Project, start: &Start, rate: f64) -> Result<Timeline, Di
         };
         match &a.verb {
             Verb::Note { pitch, vel, len } => note(*pitch, *vel, 0.0, Some(*len), list),
-            Verb::Play { from, len, vel, .. } => note(PLAY_PITCH, vel.unwrap_or(PLAY_VEL), from.unwrap_or(0.0), *len, list),
+            Verb::Play { from, len, vel, transpose, .. } => {
+                note(PLAY_PITCH + transpose, vel.unwrap_or(PLAY_VEL), from.unwrap_or(0.0), *len, list)
+            }
             Verb::Set { knob, value, beats } => {
                 let beat = beats.then(|| 60.0 / tempo.tempo_at(a.beat));
                 list.push((at, a.seq, Action::Set { knob: node.knob(knob).unwrap(), value: *value, beat }));

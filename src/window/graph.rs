@@ -65,12 +65,20 @@ impl Graph {
                 let r = rect_of(p, origin);
                 let picked = cx.node.as_deref() == Some(p.name.as_str());
                 let (name, kind) = if p.name == OUT {
-                    ("out".to_string(), "what you hear")
+                    ("out".to_string(), "what you hear".to_string())
                 } else {
-                    let kind = match project.nodes.get(&p.name).and_then(|n| n.input) {
-                        Some(InKind::Notes) => "plays notes",
-                        Some(InKind::Audio) => "takes sound",
-                        None => "makes sound",
+                    let node = project.nodes.get(&p.name);
+                    let kind = match node.map(|n| n.file.as_str()) {
+                        // (a copy, `verb2 is verb` in the graph, plays another node's file)
+                        Some(file) if file != format!("nodes/{}.node", p.name) => {
+                            format!("copy of {}", file.trim_start_matches("nodes/").trim_end_matches(".node"))
+                        }
+                        _ => match node.and_then(|n| n.input) {
+                            Some(InKind::Notes) => "plays notes",
+                            Some(InKind::Audio) => "takes sound",
+                            None => "makes sound",
+                        }
+                        .to_string(),
                     };
                     (p.name.clone(), kind)
                 };

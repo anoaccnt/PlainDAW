@@ -3,8 +3,10 @@
 use std::path::{Component, Path};
 
 use crate::error::Diag;
-use crate::lang::compile::{check_fns, compile_block, Decls, Kind, Program};
-use crate::lang::parser::{parse_node, InKind, KnobDecl, TakeDecl};
+use std::sync::Arc;
+
+use crate::lang::compile::{check_fns, check_objects, compile_block, Decls, Kind, Program};
+use crate::lang::parser::{parse_node, InKind, KnobDecl, NodeAst, Pos, TakeDecl};
 use crate::lang::vm::Take;
 
 pub const DEFAULT_VOICES: usize = 8;
@@ -24,7 +26,8 @@ pub struct NodeDef {
     /// The side inputs' names, in the order they were declared.
     pub sides: Vec<String>,
     pub takes: Vec<TakeDecl>,
-    pub take_data: Vec<Take>,
+    /// (shared: a copy of the node in the graph plays the same sound)
+    pub take_data: Arc<Vec<Take>>,
     pub voice: Option<Program>,
     pub process: Option<Program>,
 }
@@ -52,8 +55,17 @@ impl NodeDef {
 /// A node from its text. `root` is the project folder, for its takes (none are read when it is
 /// `None`, as for an example in the reference).
 pub fn compile_node(name: &str, file: &str, src: &str, root: Option<&Path>) -> Result<NodeDef, Diag> {
-    let ast = parse_node(src).map_err(|d| d.in_file(file))?;
+    let mut ast = parse_node(src).map_err(|d| d.in_file(file))?;
     let at = |pos: crate::lang::parser::Pos, msg: String| Diag::at(file, pos.line, pos.col, msg);
+    if let Some((_, pos)) = ast.uses.first() {
+        let Some(root) = root else {
+            return Err(at(*pos, "`use` reads a file of the project: there is no project here".into()));
+        };
+        let mut used = Vec::new();
+        for (path, pos) in ast.uses.clone() {
+            use_library(root, &path, pos, file, &mut ast, &mut used)?;
+        }
+    }
     if ast.output.is_none() {
         return Err(Diag::at(file, 1, 1, "a node needs `out audio`: every node makes sound"));
     }
@@ -99,9 +111,11 @@ pub fn compile_node(name: &str, file: &str, src: &str, root: Option<&Path>) -> R
         takes: &ast.takes,
         sides: &ast.sides,
         fns: &ast.fns,
+        objects: &ast.objects,
         notes: input == Some(InKind::Notes),
     };
     check_fns(decls, file)?;
+    check_objects(decls, file)?;
     let mut voice = ast.voice.as_ref().map(|b| compile_block(Kind::Voice, b, decls, file)).transpose()?;
     let mut process = ast.process.as_ref().map(|b| compile_block(Kind::Process, b, decls, file)).transpose()?;
     // To native code, as far as it can be (else interpreted).
@@ -124,10 +138,59 @@ pub fn compile_node(name: &str, file: &str, src: &str, root: Option<&Path>) -> R
         legato: ast.legato.is_some(),
         sides: ast.sides.iter().map(|s| s.name.clone()).collect(),
         takes: ast.takes,
-        take_data,
+        take_data: Arc::new(take_data),
         voice,
         process,
     })
+}
+
+/// A library (`use "lib/reverb.lib"`, said at `pos` in `by`): its functions and objects become the
+/// node's, and the libraries it uses too, each once.
+fn use_library(root: &Path, path: &str, pos: Pos, by: &str, node: &mut NodeAst, used: &mut Vec<String>) -> Result<(), Diag> {
+    let at = |m: String| Diag::at(by, pos.line, pos.col, m);
+    let rel = Path::new(path);
+    if rel.is_absolute() || rel.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(at(format!("`{path}`: a library is a file inside the project, named from its folder (as in \"lib/reverb.lib\")")));
+    }
+    if used.iter().any(|u| u == path) {
+        return Ok(());
+    }
+    used.push(path.to_string());
+    let src = std::fs::read_to_string(root.join(rel)).map_err(|e| at(format!("`{path}` could not be read: {e}")))?;
+    let lib = parse_node(&src).map_err(|d| d.in_file(path))?;
+    let not_here = [
+        ("in", lib.input.map(|i| i.1)),
+        ("out", lib.output),
+        ("knob", lib.knobs.first().map(|k| k.pos)),
+        ("expression", lib.exprs.first().map(|k| k.pos)),
+        ("voices", lib.voices.map(|v| v.1)),
+        ("take", lib.takes.first().map(|t| t.pos)),
+        ("side", lib.sides.first().map(|s| s.pos)),
+        ("legato", lib.legato),
+        ("voice", lib.voice.as_ref().map(|b| b.pos)),
+        ("process", lib.process.as_ref().map(|b| b.pos)),
+    ];
+    if let Some((word, Some(p))) = not_here.iter().find(|w| w.1.is_some()) {
+        return Err(Diag::at(path, p.line, p.col, format!("a library holds `fn`s and `object`s (and `use`s): `{word}` belongs in a node")));
+    }
+    for f in lib.fns {
+        if let Some(other) = node.fns.iter().find(|g| g.name == f.name) {
+            let there = other.file.as_deref().unwrap_or(by);
+            return Err(Diag::at(path, f.pos.line, f.pos.col, format!("function `{}` is declared in {there} too", f.name)));
+        }
+        node.fns.push(crate::lang::parser::FnDecl { file: Some(path.to_string()), ..f });
+    }
+    for o in lib.objects {
+        if let Some(other) = node.objects.iter().find(|g| g.name == o.name) {
+            let there = other.file.as_deref().unwrap_or(by);
+            return Err(Diag::at(path, o.pos.line, o.pos.col, format!("object `{}` is declared in {there} too", o.name)));
+        }
+        node.objects.push(crate::lang::parser::ObjectDecl { file: Some(path.to_string()), ..o });
+    }
+    for (inner, p) in lib.uses {
+        use_library(root, &inner, p, path, node, used)?;
+    }
+    Ok(())
 }
 
 /// A WAV file inside the project; a mono file gives both sides.

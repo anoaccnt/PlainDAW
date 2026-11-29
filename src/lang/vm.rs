@@ -468,7 +468,7 @@ mod tests {
 
     fn process(src: &str, samples: usize) -> Vec<f64> {
         let n = parse_node(src).unwrap();
-        let decls = Decls { knobs: &n.knobs, exprs: &n.exprs, takes: &[], sides: &n.sides, fns: &n.fns, notes: false };
+        let decls = Decls { knobs: &n.knobs, exprs: &n.exprs, takes: &[], sides: &n.sides, fns: &n.fns, objects: &n.objects, notes: false };
         let p = compile_block(Kind::Process, n.process.as_ref().unwrap(), decls, "t").unwrap();
         let mut ctx = Ctx::new(&p, 48000.0, 7);
         run(&p.init, &mut ctx, &[], 48000.0);
@@ -514,7 +514,7 @@ mod tests {
     #[test]
     fn a_filter_passes_what_it_should() {
         let n = parse_node("process {\n filter f\n out = f.lp(in, 500, 0.7)\n}").unwrap();
-        let decls = Decls { knobs: &[], exprs: &[], takes: &[], sides: &[], fns: &[], notes: false };
+        let decls = Decls { knobs: &[], exprs: &[], takes: &[], sides: &[], fns: &[], objects: &[], notes: false };
         let p = compile_block(Kind::Process, n.process.as_ref().unwrap(), decls, "t").unwrap();
         let level = |hz: f64| {
             let mut ctx = Ctx::new(&p, 48000.0, 1);
@@ -537,7 +537,7 @@ mod tests {
         // The level a sine comes out at, through `out = <shape>` once it has settled.
         let level = |shape: &str, hz: f64| {
             let n = parse_node(&format!("process {{\n filter f\n out = f.{shape}\n}}")).unwrap();
-            let decls = Decls { knobs: &[], exprs: &[], takes: &[], sides: &[], fns: &[], notes: false };
+            let decls = Decls { knobs: &[], exprs: &[], takes: &[], sides: &[], fns: &[], objects: &[], notes: false };
             let p = compile_block(Kind::Process, n.process.as_ref().unwrap(), decls, "t").unwrap();
             let mut ctx = Ctx::new(&p, 48000.0, 1);
             let mut peak: f64 = 0.0;
@@ -602,7 +602,7 @@ mod tests {
         assert_eq!(out[0], 100000.0);
         // A loop that does not end is stopped, and says so.
         let n = parse_node("process {\n while 1 {\n }\n out = 1\n}").unwrap();
-        let decls = Decls { knobs: &[], exprs: &[], takes: &[], sides: &[], fns: &[], notes: false };
+        let decls = Decls { knobs: &[], exprs: &[], takes: &[], sides: &[], fns: &[], objects: &[], notes: false };
         let p = compile_block(Kind::Process, n.process.as_ref().unwrap(), decls, "t").unwrap();
         let mut ctx = Ctx::new(&p, 48000.0, 1);
         run(&p.code, &mut ctx, &[], 48000.0);

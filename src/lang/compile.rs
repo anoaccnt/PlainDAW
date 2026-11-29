@@ -13,8 +13,9 @@
 //! A node's own functions (`fn`) are written out where they are used, the same way.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
-use super::parser::{BinOp, Block, Expr, FnDecl, KnobDecl, ObjKind, Pos, SideDecl, Stmt, TakeDecl, UnOp};
+use super::parser::{BinOp, Block, Expr, FnDecl, KnobDecl, ObjKind, ObjectDecl, Pos, SideDecl, Stmt, TakeDecl, UnOp};
 use crate::error::{did_you_mean, Diag};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -704,6 +705,8 @@ pub struct Decls<'a> {
     pub takes: &'a [TakeDecl],
     pub sides: &'a [SideDecl],
     pub fns: &'a [FnDecl],
+    /// The node's own kinds of object (`object allpass { … }`), its libraries' too.
+    pub objects: &'a [ObjectDecl],
     /// Whether the node is given notes (`in notes`): its sound code can read them.
     pub notes: bool,
 }
@@ -732,6 +735,51 @@ enum Sym {
         len: u32,
     },
     Side(u32),
+    /// A value given to a method: read, not set.
+    Param(u32),
+    /// A `var` (one place, `array` false) or an array (`len` places) of an object picked as the
+    /// sound plays: the copies of it lie one after another from `base`, `total` places in all,
+    /// and register `at` says which copy.
+    Picked {
+        base: u32,
+        len: u32,
+        total: u32,
+        at: u32,
+        array: bool,
+    },
+}
+
+/// What a call to an object of the node's own comes to: its value (a method written out), or a
+/// built-in object it holds, to be worked on.
+enum Owned {
+    Value(u32),
+    Builtin(ObjKind, Obj),
+}
+
+/// Which of the objects of a kind (laid out together) one is: known when the code is read, or in
+/// a register as the sound plays.
+#[derive(Debug, Clone, Copy)]
+enum At {
+    Known(u32),
+    Reg(u32),
+}
+
+/// Where the state of `n` objects of a kind lies.
+struct Layout<'a> {
+    kind: &'a ObjectDecl,
+    n: u32,
+    fields: Vec<(String, Field<'a>)>,
+}
+
+enum Field<'a> {
+    /// A `var`: `n` places, one for each object.
+    Var { base: u32, init: &'a Expr },
+    /// An array of `len`: `n * len` places.
+    Array { base: u32, len: u32, init: &'a Expr },
+    /// Built-in objects, `per` of them for each object (`array` when declared with a count).
+    Builtin { kind: ObjKind, first: u16, per: u16, array: bool },
+    /// Objects of another kind, `per` for each.
+    Inst { layout: Rc<Layout<'a>>, per: u32, array: bool },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -751,6 +799,14 @@ struct Comp<'a> {
     scopes: Vec<HashMap<String, Sym>>,
     vars: HashMap<String, Sym>,
     objects: HashMap<String, ObjDecl>,
+    /// The block's objects of the node's own kinds: where their state lies, and whether declared
+    /// with a count.
+    instances: HashMap<String, (Rc<Layout<'a>>, bool)>,
+    /// For each function or method being written out: the object a method works on (none for a
+    /// function).
+    frames: Vec<Option<(Rc<Layout<'a>>, At)>>,
+    /// The node's file (a library's function or object says its own).
+    node_file: &'a str,
     consts: HashMap<u64, u32>,
     presets: Vec<(u32, f64)>,
     nregs: u32,
@@ -784,6 +840,9 @@ pub fn compile_block(kind: Kind, block: &Block, decls: Decls, file: &str) -> Res
         scopes: Vec::new(),
         vars: HashMap::new(),
         objects: HashMap::new(),
+        instances: HashMap::new(),
+        frames: Vec::new(),
+        node_file: file,
         consts: HashMap::new(),
         presets: Vec::new(),
         nregs: base,
@@ -860,6 +919,16 @@ pub fn compile_block(kind: Kind, block: &Block, decls: Decls, file: &str) -> Res
                 };
                 c.objects.insert(name.clone(), ObjDecl { kind: *obj, first: first as u16, count: n as u16, array: count.is_some() });
             }
+            Stmt::Instance(of, name, count, pos) => {
+                c.check_new_name(name, *pos)?;
+                let n = match count {
+                    Some(e) => c.count(e, MOST_PLACES, "how many there are")?,
+                    None => 1,
+                };
+                let kind = c.object_kind(of, *pos)?;
+                let layout = c.lay_out(kind, n as u32, &mut Vec::new())?;
+                c.instances.insert(name.clone(), (layout, count.is_some()));
+            }
             _ => {}
         }
     }
@@ -886,6 +955,13 @@ pub fn compile_block(kind: Kind, block: &Block, decls: Decls, file: &str) -> Res
                 },
                 _ => unreachable!(),
             }
+        }
+    }
+    // The objects' state starts, in the order they were declared.
+    for stmt in &block.stmts {
+        if let Stmt::Instance(_, name, _, _) = stmt {
+            let layout = c.instances[name].0.clone();
+            c.start(&layout)?;
         }
     }
     c.in_init = false;
@@ -985,9 +1061,11 @@ impl<'a> Comp<'a> {
             Some("a take")
         } else if self.decls.sides.iter().any(|s| s.name == name) {
             Some("a side input")
-        } else if self.vars.contains_key(name) || self.objects.contains_key(name) {
+        } else if self.inlining.is_empty()
+            && (self.vars.contains_key(name) || self.objects.contains_key(name) || self.instances.contains_key(name))
+        {
             Some("declared already")
-        } else if self.scopes.iter().any(|s| s.contains_key(name)) {
+        } else if self.scopes[self.floor..].iter().any(|s| s.contains_key(name)) {
             Some("in use already (a `let`, or a loop's counter)")
         } else if FUNCTIONS.iter().any(|f| f.0 == name) || self.decls.fns.iter().any(|f| f.name == name) {
             Some("a function")
@@ -1106,15 +1184,46 @@ impl<'a> Comp<'a> {
                 }
             }
             Expr::Method { obj, index: None, name, args: None, .. } if name == "length" => match self.lookup(obj) {
-                Some(Sym::Array { len, .. }) => Some(len as f64),
+                Some(Sym::Array { len, .. }) | Some(Sym::Picked { len, array: true, .. }) => Some(len as f64),
                 Some(_) => None,
-                None => self.objects.get(obj).filter(|o| o.array && self.inlining.is_empty()).map(|o| o.count as f64),
+                None => self
+                    .objects
+                    .get(obj)
+                    .filter(|o| o.array && self.inlining.is_empty())
+                    .map(|o| o.count as f64)
+                    .or_else(|| self.instances.get(obj).filter(|i| i.1 && self.inlining.is_empty()).map(|i| i.0.n as f64))
+                    .or_else(|| match self.frames.last()?.as_ref()?.0.fields.iter().find(|f| f.0 == *obj)?.1 {
+                        Field::Builtin { per, array: true, .. } => Some(per as f64),
+                        Field::Inst { per, array: true, .. } => Some(per as f64),
+                        _ => None,
+                    }),
             },
             _ => None,
         }
     }
 
     /// A place in an array known when the code is read, checked.
+    /// Place `index` of the copy register `at` says, of an array `len` long: the place among
+    /// all the copies (checked when known, else round past the end).
+    fn picked_place(&mut self, name: &str, len: u32, at: u32, index: &Expr) -> Result<u32, Diag> {
+        let j = match self.place(name, len, index)? {
+            Some(k) => self.constant(k as f64),
+            None => {
+                let v = self.expr(index)?;
+                let n = self.constant(len as f64);
+                let m = self.reg();
+                self.emit(Instr::Bin { op: BinOp::Mod, d: m, a: v, b: n });
+                m
+            }
+        };
+        let n = self.constant(len as f64);
+        let off = self.reg();
+        self.emit(Instr::Bin { op: BinOp::Mul, d: off, a: at, b: n });
+        let i = self.reg();
+        self.emit(Instr::Bin { op: BinOp::Add, d: i, a: off, b: j });
+        Ok(i)
+    }
+
     fn place(&self, name: &str, len: u32, index: &Expr) -> Result<Option<u32>, Diag> {
         let Some(k) = self.konst(index) else { return Ok(None) };
         if k.fract() != 0.0 || k < 0.0 || k >= len as f64 {
@@ -1126,9 +1235,14 @@ impl<'a> Comp<'a> {
     fn stmts(&mut self, stmts: &[Stmt], top: bool) -> Result<(), Diag> {
         for stmt in stmts {
             match stmt {
-                Stmt::Var(_, _, _, pos) | Stmt::Object(_, _, _, _, pos) => {
-                    if !top {
-                        return Err(self.err(*pos, "declare state (`var`, `delay`, `filter`, `env`) at the top level of the block"));
+                Stmt::Var(_, _, _, pos) | Stmt::Object(_, _, _, _, pos) | Stmt::Instance(_, _, _, pos) => {
+                    if !top || self.frames.last().is_some_and(|f| f.is_some()) {
+                        let where_ = if self.frames.last().is_some_and(|f| f.is_some()) {
+                            "at the top of the object, before its methods"
+                        } else {
+                            "at the top level of the block"
+                        };
+                        return Err(self.err(*pos, format!("declare state (`var`, `delay`, `filter`, `env`, objects) {where_}")));
                     }
                 }
                 Stmt::Let(name, e, pos) => {
@@ -1336,7 +1450,34 @@ impl<'a> Comp<'a> {
 
     fn assign(&mut self, name: &str, index: Option<&Expr>, op: Option<BinOp>, value: &Expr, pos: Pos) -> Result<(), Diag> {
         self.one_side(name, pos)?;
+        if self.frames.last().is_some_and(|f| f.is_some()) && matches!(self.lookup(name), Some(Sym::Builtin(..))) {
+            return Err(self.err(pos, format!("a method sets its object's state and its own `let`s: `{name}` is the block's to set")));
+        }
         let target = match self.lookup(name) {
+            Some(Sym::Param(_)) => {
+                return Err(self.err(pos, format!("`{name}` is a value given to the method: it cannot be set (a `let` can be)")))
+            }
+            Some(Sym::Picked { base, len, total, at, array }) => {
+                let i = match (array, index) {
+                    (true, Some(index)) => self.picked_place(name, len, at, index)?,
+                    (true, None) => return Err(self.err(pos, format!("`{name}` is an array of {len}: set one place, as `{name}[i] = …`"))),
+                    (false, Some(i)) => return Err(self.err(i.pos(), format!("`{name}` is one number, not an array"))),
+                    (false, None) => at,
+                };
+                let v = self.expr(value)?;
+                let s = match op {
+                    Some(op) => {
+                        let old = self.reg();
+                        self.emit(Instr::Load { d: old, base, len: total, i });
+                        let d = self.reg();
+                        self.emit(Instr::Bin { op, d, a: old, b: v });
+                        d
+                    }
+                    None => v,
+                };
+                self.emit(Instr::Store { base, len: total, i, s });
+                return Ok(());
+            }
             Some(Sym::Var(r)) | Some(Sym::Let(r)) | Some(Sym::Builtin(r, true)) => {
                 if let Some(i) = index {
                     return Err(self.err(i.pos(), format!("`{name}` is one number, not an array")));
@@ -1429,7 +1570,16 @@ impl<'a> Comp<'a> {
                 | Some(Sym::Expr(r))
                 | Some(Sym::Builtin(r, _))
                 | Some(Sym::Side(r))
+                | Some(Sym::Param(r))
                 | Some(Sym::Counter(r)) => Ok(r),
+                Some(Sym::Picked { base, total, at, array: false, .. }) => {
+                    let d = self.reg();
+                    self.emit(Instr::Load { d, base, len: total, i: at });
+                    Ok(d)
+                }
+                Some(Sym::Picked { len, .. }) => {
+                    Err(self.err(*pos, format!("`{name}` is an array of {len}: read one place, as `{name}[i]`")))
+                }
                 Some(Sym::Const(v)) => Ok(self.constant(v)),
                 Some(Sym::Array { len, .. }) => {
                     Err(self.err(*pos, format!("`{name}` is an array of {len}: read one place, as `{name}[i]`")))
@@ -1446,6 +1596,12 @@ impl<'a> Comp<'a> {
                         Ok(d)
                     }
                 },
+                Some(Sym::Picked { base, len, total, at, array: true }) => {
+                    let i = self.picked_place(name, len, at, index)?;
+                    let d = self.reg();
+                    self.emit(Instr::Load { d, base, len: total, i });
+                    Ok(d)
+                }
                 Some(_) => Err(self.err(*pos, format!("`{name}` is one number, not an array"))),
                 None => Err(self.unknown(name, *pos)),
             },
@@ -1570,7 +1726,7 @@ impl<'a> Comp<'a> {
 
     /// A function of the node's own, written out here: its values are worked out where it is
     /// called, then its body with only them (and the knobs and built-in values) in sight.
-    fn inline(&mut self, f: &FnDecl, args: &[Expr], pos: Pos) -> Result<u32, Diag> {
+    fn inline(&mut self, f: &'a FnDecl, args: &[Expr], pos: Pos) -> Result<u32, Diag> {
         if args.len() != f.params.len() {
             let want = f.params.len();
             return Err(self.err(pos, format!("`{}` takes {want} value{}, not {}", f.name, if want == 1 { "" } else { "s" }, args.len())));
@@ -1589,13 +1745,17 @@ impl<'a> Comp<'a> {
             bound.insert(p.clone(), sym);
         }
         let (floor, depth) = (self.floor, self.scopes.len());
+        let file = std::mem::replace(&mut self.file, f.file.as_deref().unwrap_or(self.node_file));
         self.floor = depth;
         self.scopes.push(bound);
         self.inlining.push(f.name.clone());
+        self.frames.push(None);
         let r = self.fn_body(f);
+        self.frames.pop();
         self.inlining.pop();
         self.scopes.truncate(depth);
         self.floor = floor;
+        self.file = file;
         r
     }
 
@@ -1611,6 +1771,361 @@ impl<'a> Comp<'a> {
             self.scopes.last_mut().unwrap().insert(name.clone(), sym);
         }
         self.expr(&f.body)
+    }
+
+    /// One of the block's built-in objects (`delay`, `filter`, `env`), and which.
+    fn builtin_object(&mut self, obj: &str, index: Option<&Expr>, method: &str, pos: Pos) -> Result<(ObjKind, Obj), Diag> {
+        let Some(o) = self.objects.get(obj).copied().filter(|_| self.inlining.is_empty()) else {
+            return Err(self.unknown(obj, pos));
+        };
+        let which = match (o.array, index) {
+            (false, None) => Obj::one(o.first),
+            (false, Some(i)) => return Err(self.err(i.pos(), format!("`{obj}` is one, not an array"))),
+            (true, None) => {
+                return Err(self.err(pos, format!("`{obj}` is {} of them: say which, as `{obj}[i].{method}…`", o.count)));
+            }
+            (true, Some(i)) => match self.konst(i) {
+                Some(k) if k.fract() == 0.0 && k >= 0.0 && k < o.count as f64 => Obj::one(o.first + k as u16),
+                Some(k) => return Err(self.err(i.pos(), format!("`{obj}` has {} of them, 0 .. {}: there is no {k}", o.count, o.count - 1))),
+                // Worked out as the sound plays: round past the end, as an array's place is.
+                None => Obj { first: o.first, count: o.count, i: Some(self.expr(i)?) },
+            },
+        };
+        Ok((o.kind, which))
+    }
+
+    /// The node's own kind of object called `name`.
+    fn object_kind(&self, name: &str, pos: Pos) -> Result<&'a ObjectDecl, Diag> {
+        match self.decls.objects.iter().find(|o| o.name == name) {
+            Some(o) => Ok(o),
+            None => {
+                let kinds = self.decls.objects.iter().map(|o| o.name.as_str()).chain(["delay", "filter", "env", "var", "let"]);
+                Err(self.err(
+                    pos,
+                    format!("there is no kind of object `{name}` (`object {name} {{ … }}` declares one).{}", did_you_mean(name, kinds)),
+                ))
+            }
+        }
+    }
+
+    /// Room for the state of `n` objects of kind `o` (and of the objects they hold), each part
+    /// of it for all `n` one after another.
+    fn lay_out(&mut self, o: &'a ObjectDecl, n: u32, holding: &mut Vec<String>) -> Result<Rc<Layout<'a>>, Diag> {
+        if holding.contains(&o.name) {
+            return Err(self.err(o.pos, format!("`{}` holds itself (through {}): it would never end", o.name, holding.join(" → "))));
+        }
+        holding.push(o.name.clone());
+        let file = std::mem::replace(&mut self.file, o.file.as_deref().unwrap_or(self.node_file));
+        let mut fields: Vec<(String, Field<'a>)> = Vec::new();
+        for stmt in &o.state {
+            let (name, pos) = match stmt {
+                Stmt::Var(name, _, _, pos) | Stmt::Object(_, name, _, _, pos) | Stmt::Instance(_, name, _, pos) => (name, *pos),
+                _ => unreachable!(),
+            };
+            if fields.iter().any(|f| &f.0 == name) {
+                return Err(self.err(pos, format!("`{name}` is declared twice in `{}`", o.name)));
+            }
+            let field = match stmt {
+                Stmt::Var(_, size, init, _) => {
+                    let len = match (size, init) {
+                        (Some(size), _) => {
+                            let k = self.count(size, MOST_PLACES, "an array's size")?;
+                            if let Expr::List(items, _) = init {
+                                if items.len() != k {
+                                    return Err(self.err(pos, format!("`{name}` has {k} places but {} values to start with", items.len())));
+                                }
+                            }
+                            Some(k as u32)
+                        }
+                        (None, Expr::List(items, lpos)) => {
+                            if items.is_empty() || items.len() > MOST_PLACES {
+                                return Err(self.err(*lpos, format!("an array has 1 to {MOST_PLACES} places")));
+                            }
+                            Some(items.len() as u32)
+                        }
+                        (None, _) => None,
+                    };
+                    let places = n as u64 * len.unwrap_or(1) as u64;
+                    if places > MOST_PLACES as u64 {
+                        return Err(self.err(pos, format!("`{name}` would take {places} places for {n} objects: {MOST_PLACES} at most")));
+                    }
+                    let base = self.nregs;
+                    self.nregs += places as u32;
+                    match len {
+                        Some(len) => Field::Array { base, len, init },
+                        None => Field::Var { base, init },
+                    }
+                }
+                Stmt::Object(kind, _, count, seconds, _) => {
+                    if *kind == ObjKind::Env && self.kind == Kind::Process {
+                        return Err(self.err(pos, format!("an `env` follows a note's gate: `{}` holds one, so it is for a voice", o.name)));
+                    }
+                    let per = match count {
+                        Some(e) => self.count(e, MOST_OBJECTS, "how many there are")?,
+                        None => 1,
+                    };
+                    let total = n as usize * per;
+                    let (have, most) = match kind {
+                        ObjKind::Delay => (self.delays.len(), u16::MAX as usize),
+                        ObjKind::Filter => (self.filters as usize, u16::MAX as usize),
+                        ObjKind::Env => (self.envs as usize, u16::MAX as usize),
+                    };
+                    if have + total > most {
+                        return Err(self.err(pos, format!("{total} more of these would be too many in one block ({most} at most)")));
+                    }
+                    let first = match kind {
+                        ObjKind::Delay => {
+                            self.delays.extend(std::iter::repeat_n(*seconds, total));
+                            self.delays.len() - total
+                        }
+                        ObjKind::Filter => {
+                            self.filters += total as u16;
+                            self.filters as usize - total
+                        }
+                        ObjKind::Env => {
+                            self.envs += total as u16;
+                            self.envs as usize - total
+                        }
+                    };
+                    Field::Builtin { kind: *kind, first: first as u16, per: per as u16, array: count.is_some() }
+                }
+                Stmt::Instance(of, _, count, _) => {
+                    let per = match count {
+                        Some(e) => self.count(e, MOST_PLACES, "how many there are")?,
+                        None => 1,
+                    } as u32;
+                    let kind = self.object_kind(of, pos)?;
+                    let layout = self.lay_out(kind, n * per, holding)?;
+                    Field::Inst { layout, per, array: count.is_some() }
+                }
+                _ => unreachable!(),
+            };
+            fields.push((name.clone(), field));
+        }
+        self.file = file;
+        holding.pop();
+        Ok(Rc::new(Layout { kind: o, n, fields }))
+    }
+
+    /// The objects' state set to its starting values (in `init`): each `var` worked out once, with
+    /// only numbers, knobs and built-in values in sight.
+    fn start(&mut self, layout: &Layout<'a>) -> Result<(), Diag> {
+        let file = std::mem::replace(&mut self.file, layout.kind.file.as_deref().unwrap_or(self.node_file));
+        let (floor, depth) = (self.floor, self.scopes.len());
+        self.floor = depth;
+        self.scopes.push(HashMap::new());
+        self.inlining.push(format!("object {}", layout.kind.name));
+        self.frames.push(None);
+        for (_, field) in &layout.fields {
+            match field {
+                Field::Var { base, init } => {
+                    let s = self.expr(init)?;
+                    self.emit(Instr::Fill { base: *base, len: layout.n, s });
+                }
+                Field::Array { base, len, init } => match init {
+                    Expr::List(items, _) => {
+                        for (k, item) in items.iter().enumerate() {
+                            let s = self.expr(item)?;
+                            for i in 0..layout.n {
+                                self.emit(Instr::Copy { d: base + i * len + k as u32, s });
+                            }
+                        }
+                    }
+                    one => {
+                        let s = self.expr(one)?;
+                        self.emit(Instr::Fill { base: *base, len: layout.n * len, s });
+                    }
+                },
+                Field::Inst { layout: inner, .. } => {
+                    let inner = inner.clone();
+                    self.start(&inner)?;
+                }
+                Field::Builtin { .. } => {}
+            }
+        }
+        self.frames.pop();
+        self.inlining.pop();
+        self.scopes.truncate(depth);
+        self.floor = floor;
+        self.file = file;
+        Ok(())
+    }
+
+    /// Which one of `per` (for each of the objects `at` names): `index` when there are several
+    /// (`count` says so), checked when known, else round past the end as the sound plays.
+    fn pick(&mut self, at: At, per: u32, array: bool, name: &str, index: Option<&Expr>, pos: Pos) -> Result<At, Diag> {
+        let k = match (array, index) {
+            (false, None) => return Ok(self.at_times(at, per, At::Known(0))),
+            (false, Some(i)) => return Err(self.err(i.pos(), format!("`{name}` is one, not an array"))),
+            (true, None) => return Err(self.err(pos, format!("`{name}` is {per} of them: say which, as `{name}[i]`"))),
+            (true, Some(i)) => i,
+        };
+        let j = match self.konst(k) {
+            Some(v) if v.fract() == 0.0 && v >= 0.0 && v < per as f64 => At::Known(v as u32),
+            Some(v) => return Err(self.err(k.pos(), format!("`{name}` has {per} of them, 0 .. {}: there is no {v}", per - 1))),
+            None => {
+                let v = self.expr(k)?;
+                let n = self.constant(per as f64);
+                let m = self.reg();
+                self.emit(Instr::Bin { op: BinOp::Mod, d: m, a: v, b: n });
+                let f = self.reg();
+                self.emit(Instr::F1 { f: F1::Floor, d: f, a: m });
+                At::Reg(f)
+            }
+        };
+        Ok(self.at_times(at, per, j))
+    }
+
+    /// `at * per + j`, worked out now when both are known.
+    fn at_times(&mut self, at: At, per: u32, j: At) -> At {
+        match (at, j) {
+            (At::Known(a), At::Known(j)) => At::Known(a * per + j),
+            (At::Known(0), j) => j,
+            _ => {
+                let a = match at {
+                    At::Known(a) => self.constant(a as f64),
+                    At::Reg(r) => r,
+                };
+                let a = if per == 1 {
+                    a
+                } else {
+                    let p = self.constant(per as f64);
+                    let d = self.reg();
+                    self.emit(Instr::Bin { op: BinOp::Mul, d, a, b: p });
+                    d
+                };
+                match j {
+                    At::Known(0) => At::Reg(a),
+                    j => {
+                        let j = match j {
+                            At::Known(j) => self.constant(j as f64),
+                            At::Reg(r) => r,
+                        };
+                        let d = self.reg();
+                        self.emit(Instr::Bin { op: BinOp::Add, d, a, b: j });
+                        At::Reg(d)
+                    }
+                }
+            }
+        }
+    }
+
+    /// A method of one object (the `at`th of those laid out in `layout`), written out here: its
+    /// values worked out where it is called, then its body, seeing them, its object's state, the
+    /// knobs and the built-in values.
+    fn call_method(&mut self, layout: Rc<Layout<'a>>, at: At, obj: &str, name: &str, args: &[Expr], pos: Pos) -> Result<u32, Diag> {
+        let o = layout.kind;
+        let Some(m) = o.methods.iter().find(|m| m.name == name) else {
+            let names: Vec<&str> = o.methods.iter().map(|m| m.name.as_str()).collect();
+            let list = names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
+            return Err(
+                self.err(pos, format!("`{obj}` (a `{}`) has {list}, not `.{name}`.{}", o.name, did_you_mean(name, names.iter().copied())))
+            );
+        };
+        if args.len() != m.params.len() {
+            let want = m.params.len();
+            return Err(self.err(pos, format!("`{obj}.{name}` takes {want} value{}, not {}", if want == 1 { "" } else { "s" }, args.len())));
+        }
+        let key = format!("{}.{}", o.name, m.name);
+        if self.inlining.contains(&key) {
+            return Err(self.err(pos, format!("`{key}` calls itself: a method is written out where it is used, so it cannot call itself")));
+        }
+        let mut bound = HashMap::new();
+        for (p, a) in m.params.iter().zip(args) {
+            let sym = match self.konst(a) {
+                Some(v) => Sym::Const(v),
+                None => Sym::Param(self.expr(a)?),
+            };
+            bound.insert(p.clone(), sym);
+        }
+        // Its object's state, as the method sees it.
+        let mut fields = HashMap::new();
+        for (fname, f) in &layout.fields {
+            let sym = match (f, at) {
+                (Field::Var { base, .. }, At::Known(k)) => Sym::Var(base + k),
+                (Field::Var { base, .. }, At::Reg(r)) => Sym::Picked { base: *base, len: 1, total: layout.n, at: r, array: false },
+                (Field::Array { base, len, .. }, At::Known(k)) => Sym::Array { base: base + k * len, len: *len },
+                (Field::Array { base, len, .. }, At::Reg(r)) => {
+                    Sym::Picked { base: *base, len: *len, total: layout.n * len, at: r, array: true }
+                }
+                _ => continue,
+            };
+            fields.insert(fname.clone(), sym);
+        }
+        let (floor, depth) = (self.floor, self.scopes.len());
+        let file = std::mem::replace(&mut self.file, o.file.as_deref().unwrap_or(self.node_file));
+        let block = std::mem::replace(&mut self.block, &m.body);
+        let loops = std::mem::take(&mut self.loops);
+        self.floor = depth;
+        self.scopes.push(fields);
+        self.scopes.push(bound);
+        self.inlining.push(key);
+        self.frames.push(Some((layout.clone(), at)));
+        self.stmts(&m.body, false)?;
+        let v = match &m.value {
+            Some(e) => self.expr(e)?,
+            None => self.constant(0.0),
+        };
+        // (a copy: what it gives may be its state, which a later call changes)
+        let d = self.reg();
+        self.emit(Instr::Copy { d, s: v });
+        self.frames.pop();
+        self.inlining.pop();
+        self.scopes.truncate(depth);
+        self.loops = loops;
+        self.block = block;
+        self.file = file;
+        self.floor = floor;
+        Ok(d)
+    }
+
+    /// `obj.method(…)` or `obj[i].method(…)` when `obj` is one of the node's own objects (of the
+    /// block, or held by the object whose method this is), or a built-in object such an object
+    /// holds (then its kind and which).
+    fn own_object(
+        &mut self,
+        obj: &str,
+        index: Option<&Expr>,
+        method: &str,
+        args: Option<&[Expr]>,
+        pos: Pos,
+    ) -> Result<Option<Owned>, Diag> {
+        let in_method = self.frames.last().and_then(|f| f.clone());
+        if let Some((layout, at)) = in_method {
+            let Some((_, field)) = layout.fields.iter().find(|f| f.0 == obj) else { return Ok(None) };
+            return match field {
+                Field::Builtin { kind, first, per, array } => {
+                    let (kind, first, per, array) = (*kind, *first, *per as u32, *array);
+                    let which = self.pick(at, per, array, obj, index, pos)?;
+                    let o = match which {
+                        At::Known(k) => Obj::one(first + k as u16),
+                        At::Reg(r) => Obj { first, count: (layout.n * per) as u16, i: Some(r) },
+                    };
+                    Ok(Some(Owned::Builtin(kind, o)))
+                }
+                Field::Inst { layout: inner, per, array } => {
+                    let (inner, per, array) = (inner.clone(), *per, *array);
+                    let which = self.pick(at, per, array, obj, index, pos)?;
+                    let Some(args) = args else {
+                        return Err(self.err(pos, format!("`{obj}.{method}` is a method: call it, as `{obj}.{method}(…)`")));
+                    };
+                    self.call_method(inner, which, obj, method, args, pos).map(|v| Some(Owned::Value(v)))
+                }
+                _ => Ok(None),
+            };
+        }
+        if !self.inlining.is_empty() {
+            return Ok(None);
+        }
+        let Some((layout, array)) = self.instances.get(obj).cloned() else { return Ok(None) };
+        if method == "length" && args.is_none() && index.is_none() {
+            return Ok(Some(Owned::Value(self.constant(layout.n as f64))));
+        }
+        let which = self.pick(At::Known(0), layout.n, array, obj, index, pos)?;
+        let Some(args) = args else {
+            return Err(self.err(pos, format!("`{obj}.{method}` is a method: call it, as `{obj}.{method}(…)`")));
+        };
+        self.call_method(layout, which, obj, method, args, pos).map(|v| Some(Owned::Value(v)))
     }
 
     fn method(&mut self, obj: &str, index: Option<&Expr>, method: &str, args: Option<&[Expr]>, pos: Pos) -> Result<u32, Diag> {
@@ -1663,24 +2178,11 @@ impl<'a> Comp<'a> {
             Some(_) => return Err(self.err(pos, format!("`{obj}` is a number: it has no `.{method}`"))),
             None => {}
         }
-        let Some(o) = self.objects.get(obj).copied().filter(|_| self.inlining.is_empty()) else {
-            return Err(self.unknown(obj, pos));
+        let (o_kind, o) = match self.own_object(obj, index, method, args, pos)? {
+            Some(Owned::Value(v)) => return Ok(v),
+            Some(Owned::Builtin(kind, o)) => (kind, o),
+            None => self.builtin_object(obj, index, method, pos)?,
         };
-        let o_id = match (o.array, index) {
-            (false, None) => Obj::one(o.first),
-            (false, Some(i)) => return Err(self.err(i.pos(), format!("`{obj}` is one, not an array"))),
-            (true, None) => {
-                return Err(self.err(pos, format!("`{obj}` is {} of them: say which, as `{obj}[i].{method}…`", o.count)));
-            }
-            (true, Some(i)) => match self.konst(i) {
-                Some(k) if k.fract() == 0.0 && k >= 0.0 && k < o.count as f64 => Obj::one(o.first + k as u16),
-                Some(k) => return Err(self.err(i.pos(), format!("`{obj}` has {} of them, 0 .. {}: there is no {k}", o.count, o.count - 1))),
-                // Worked out as the sound plays: round past the end, as an array's place is.
-                None => Obj { first: o.first, count: o.count, i: Some(self.expr(i)?) },
-            },
-        };
-        let o_kind = o.kind;
-        let o = o_id;
         let d = self.reg();
         let name = format!("`{obj}.{method}`");
         match (o_kind, method, args) {
@@ -1736,13 +2238,37 @@ impl<'a> Comp<'a> {
     }
 }
 
+/// The node's own kinds of object, checked where they are written, used or not: one of each is
+/// declared in a block and every method called once, in a voice and in sound code. The mistake
+/// is the first one's that fails both ways (an object may be for one kind of block only).
+pub fn check_objects(decls: Decls, file: &str) -> Result<(), Diag> {
+    for o in decls.objects {
+        let pos = o.pos;
+        // (a name no file can write, so it is no one's)
+        let me = "the object".to_string();
+        let mut stmts = vec![Stmt::Instance(o.name.clone(), me.clone(), None, pos)];
+        for m in &o.methods {
+            let args = m.params.iter().map(|_| Expr::Call("noise".into(), Vec::new(), m.pos)).collect();
+            let call = Expr::Method { obj: me.clone(), index: None, name: m.name.clone(), args: Some(args), pos: m.pos };
+            stmts.push(Stmt::Expr(call, m.pos));
+        }
+        let block = Block { stmts, pos };
+        let voice = compile_block(Kind::Voice, &block, decls, file);
+        if let Err(e) = voice {
+            compile_block(Kind::Process, &block, decls, file).map_err(|_| e)?;
+        }
+    }
+    Ok(())
+}
+
 /// A node's own functions, checked where they are written (a function that is never used is
 /// checked too): every name in one is one of its values, a knob, a take, a built-in value, or a
 /// function; and none is named as something else is.
-pub fn check_fns(decls: Decls, file: &str) -> Result<(), Diag> {
-    let err = |pos: Pos, m: String| Diag::at(file, pos.line, pos.col, m);
+pub fn check_fns(decls: Decls, node_file: &str) -> Result<(), Diag> {
     let builtin = |name: &str| builtins(Kind::Voice).iter().chain(builtins(Kind::Process)).any(|b| b.0 == name);
     for f in decls.fns {
+        let file = f.file.as_deref().unwrap_or(node_file);
+        let err = |pos: Pos, m: String| Diag::at(file, pos.line, pos.col, m);
         let taken = if FUNCTIONS.iter().any(|x| x.0 == f.name) {
             Some("a built-in function")
         } else if builtin(&f.name) {
@@ -1919,6 +2445,7 @@ mod tests {
             takes: &n.takes,
             sides: &n.sides,
             fns: &n.fns,
+            objects: &n.objects,
             notes: n.input.is_some_and(|i| i.0 == crate::lang::parser::InKind::Notes),
         };
         check_fns(decls, "test.node")?;
@@ -1943,6 +2470,39 @@ mod tests {
         // A place worked out as it plays: loaded.
         let p = compile("process {\n let t = [1, 2, 3, 4]\n out = t[floor(in * 4)]\n}").unwrap();
         assert!(p.code.iter().any(|i| matches!(i, Instr::Load { len: 4, .. })));
+    }
+
+    #[test]
+    fn objects_say_what_is_wrong() {
+        let msg = |src: &str| compile(src).unwrap_err().message;
+        let ap = "object allpass {\n delay d 0.1\n fn run(x, t, g) {\n let y = d.read(t)\n d.write(x + g * y)\n y\n }\n}\n";
+        assert!(msg(&format!("{ap}process {{\n alpass a\n out = 0\n}}")).contains("Did you mean `allpass`"));
+        assert!(msg(&format!("{ap}process {{\n allpass a\n out = a.runn(in, 1, 1)\n}}")).contains("has `run`, not `.runn`"));
+        assert!(msg(&format!("{ap}process {{\n allpass a\n out = a.run(in)\n}}")).contains("takes 3 values"));
+        assert!(msg(&format!("{ap}process {{\n allpass a[4]\n out = a[4].run(in, 1, 1)\n}}")).contains("there is no 4"));
+        assert!(msg(&format!("{ap}process {{\n allpass a[4]\n out = a.run(in, 1, 1)\n}}")).contains("say which"));
+        assert!(
+            msg("object o {\n fn run(x) {\n x = 1\n x\n }\n}\nprocess {\n o a\n out = a.run(in)\n}").contains("value given to the method")
+        );
+        assert!(
+            msg("object o {\n fn run(x) {\n out = x\n }\n}\nprocess {\n o a\n a.run(in)\n}").contains("a method sets its object's state")
+        );
+        assert!(msg("object o {\n o inner\n fn run(x) {\n x\n }\n}\nprocess {\n o a\n out = a.run(in)\n}").contains("holds itself"));
+        assert!(msg("object o {\n env e\n fn run(x) {\n x\n }\n}\nprocess {\n o a\n out = a.run(in)\n}").contains("for a voice"));
+        assert!(msg("object o {\n fn run(x) {\n var y = 1\n x\n }\n}\nprocess {\n o a\n out = a.run(in)\n}")
+            .contains("at the top of the object"));
+        assert!(parse_node("object o {\n fn run(x) {\n x\n }\n var y = 0\n}").unwrap_err().message.contains("before its methods"));
+        assert!(parse_node("object o {\n var y = 0\n}").unwrap_err().message.contains("has no methods"));
+        // A method no block calls is checked too.
+        let n =
+            parse_node("object o {\n fn run(x) {\n x\n }\n fn other(x) {\n x + nope\n }\n}\nprocess {\n o a\n out = a.run(in)\n}").unwrap();
+        let decls = Decls { knobs: &[], exprs: &[], takes: &[], sides: &[], fns: &[], objects: &n.objects, notes: false };
+        let e = check_objects(decls, "nodes/x.node").unwrap_err();
+        assert!(e.message.contains("nope") && e.line == 6, "{e}");
+        // Its state starts as said, for each one.
+        let p = compile("object o {\n var level = 0.5\n var t[3] = 2\n fn run(x) {\n level += x\n level + t[2]\n }\n}\nprocess {\n o a[2]\n out = a[1].run(in)\n}").unwrap();
+        assert!(p.init.iter().any(|i| matches!(i, Instr::Fill { len: 2, .. })));
+        assert!(p.init.iter().any(|i| matches!(i, Instr::Fill { len: 6, .. })));
     }
 
     #[test]
