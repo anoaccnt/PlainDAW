@@ -1,8 +1,6 @@
-//! The Sounds page's recording: an input, Record and Stop, a level meter. What is recorded goes
-//! into the song's `takes/` directly (`takes/recording.wav`, then `recording-2.wav` …), with the
-//! song playing along when asked.
-
-use std::path::Path;
+//! The Sounds page's recording: an input, Record and Stop, a level meter, the song playing along
+//! when asked. What is recorded goes to Editing first, where Save as a new take keeps it
+//! (`takes/recording.wav`, then `recording-2.wav` …).
 
 use super::{theme, Ask};
 use crate::record::{input_names, Recorder};
@@ -19,6 +17,8 @@ pub struct RecordPanel {
     level: f32,
     /// What it has to say (taken by the app into its bar).
     pub said: Option<String>,
+    /// What was just recorded (taken by the app, for Editing).
+    pub recorded: Option<crate::sounds::Sound>,
 }
 
 impl RecordPanel {
@@ -26,32 +26,25 @@ impl RecordPanel {
         self.recording.is_some()
     }
 
-    fn stop(&mut self, song: &Path, asks: &mut Vec<Ask>) {
+    fn stop(&mut self, asks: &mut Vec<Ask>) {
         let Some(r) = self.recording.take() else { return };
         if self.with_song {
             asks.push(Ask::Stop);
         }
-        let (l, rr, rate) = r.stop();
-        if l.is_empty() {
+        let sound = r.stop();
+        self.level = 0.0;
+        if sound.0.is_empty() {
             self.said = Some("nothing was recorded".into());
             return;
         }
-        let to = crate::sounds::free_take(song, "recording");
-        let seconds = l.len() as f64 / rate as f64;
-        let written =
-            std::fs::create_dir_all(song.join("takes")).map_err(|e| e.to_string()).and_then(|_| crate::sounds::write(&to, l, rr, rate));
-        let rel = to.strip_prefix(song).unwrap_or(&to).to_string_lossy().replace('\\', "/");
-        self.said = Some(match written {
-            Ok(()) => format!("recorded {rel} ({seconds:.2} s)"),
-            Err(e) => e,
-        });
+        self.recorded = Some(sound);
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, song: &Path, from: f64, asks: &mut Vec<Ask>) {
+    pub fn show(&mut self, ui: &mut egui::Ui, from: f64, asks: &mut Vec<Ask>) {
         let inputs = self.inputs.get_or_insert_with(input_names).clone();
         ui.horizontal(|ui| {
             ui.heading("Recording");
-            ui.label("into the song's takes/");
+            ui.label("into Editing, where Save as a new take keeps it");
         });
         ui.horizontal(|ui| {
             let busy = self.recording.is_some();
@@ -69,7 +62,7 @@ impl RecordPanel {
             });
             if busy {
                 if ui.button("Stop").clicked() {
-                    self.stop(song, asks);
+                    self.stop(asks);
                 }
             } else if ui.button("Record").clicked() {
                 match Recorder::start(self.input.as_deref()) {

@@ -43,6 +43,8 @@ pub struct App {
     browser: Option<Browser>,
     recorder: RecordPanel,
     editor: Editor,
+    /// A take the person asked to delete, until they say they are sure.
+    deleting: Option<PathBuf>,
     from: f64,
     looping: bool,
     status: String,
@@ -108,6 +110,7 @@ impl App {
             browser: None,
             recorder: RecordPanel::default(),
             editor: Editor::default(),
+            deleting: None,
             from: 0.0,
             looping: false,
             status: String::new(),
@@ -323,6 +326,58 @@ impl App {
         }
     }
 
+    /// The small window that asks whether a take is to be deleted for good.
+    fn ask_delete(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.deleting.clone() else { return };
+        let rel = path.strip_prefix(&self.options.folder).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+        // The nodes that play it: they would be mistakes until they play another.
+        let players: Vec<String> = self
+            .project
+            .iter()
+            .flat_map(|p| p.nodes.values())
+            .filter(|n| n.takes.iter().any(|t| t.path == rel))
+            .map(|n| n.file.clone())
+            .collect();
+        let (mut yes, mut no) = (false, false);
+        egui::Window::new("Delete a take")
+            .collapsible(false)
+            .resizable(false)
+            .fade_in(false)
+            .fade_out(false)
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 60.0])
+            .show(ctx, |ui| {
+                ui.set_width(480.0);
+                ui.label(format!("Delete {rel}? It is gone for good: there is no bin to take it back from."));
+                if !players.is_empty() {
+                    ui.colored_label(
+                        theme::palette(ui).bad,
+                        format!(
+                            "{} {} it: the song has a mistake until {} another.",
+                            players.join(", "),
+                            if players.len() == 1 { "plays" } else { "play" },
+                            if players.len() == 1 { "it plays" } else { "they play" }
+                        ),
+                    );
+                }
+                ui.horizontal(|ui| {
+                    yes = ui.button("Delete").clicked();
+                    no = ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+                });
+            });
+        if yes {
+            self.deleting = None;
+            self.status = match std::fs::remove_file(&path) {
+                Ok(()) => {
+                    self.editor.forget(&path);
+                    format!("deleted {rel}")
+                }
+                Err(e) => format!("{rel} could not be deleted: {e}"),
+            };
+        } else if no {
+            self.deleting = None;
+        }
+    }
+
     /// A sound from the computer copied into the song's takes.
     fn add_sound(&mut self, path: &std::path::Path) {
         self.status = match crate::sounds::add(&self.options.folder, path, None) {
@@ -495,7 +550,7 @@ impl eframe::App for App {
                 let (folder, from) = (self.options.folder.clone(), self.from);
                 let (recorder, editor) = (&mut self.recorder, &mut self.editor);
                 egui::Panel::bottom("editing").resizable(true).default_size(260.0).show(ui, |ui| editor.show(ui, &folder, cx.asks));
-                egui::Panel::bottom("recording").show(ui, |ui| recorder.show(ui, &folder, from, cx.asks));
+                egui::Panel::bottom("recording").show(ui, |ui| recorder.show(ui, from, cx.asks));
                 let browser = self.browser.get_or_insert_with(Browser::new);
                 egui::CentralPanel::default().show(ui, |ui| browser.show(ui, cx.asks));
             }
@@ -510,6 +565,9 @@ impl eframe::App for App {
             painter.rect_filled(rect, 0.0, t.fg);
             painter.galley(rect.min + egui::vec2(6.0, 3.0), galley, t.bg);
         }
+        if let Some(sound) = self.recorder.recorded.take() {
+            self.editor.take_recording(sound);
+        }
         if let Some(said) = self.recorder.said.take().or_else(|| self.editor.said.take()) {
             self.status = said;
         }
@@ -523,6 +581,11 @@ impl eframe::App for App {
                 }
                 Ask::Preview(path) => self.preview(path),
                 Ask::AddSound(path) => self.add_sound(&path),
+                Ask::Edit(path) => {
+                    self.page = Page::Sounds;
+                    self.editor.open(&path);
+                }
+                Ask::DeleteSound(path) => self.deleting = Some(path),
                 Ask::Hear(sound) => {
                     self.player = None;
                     self.preview = None;
@@ -534,6 +597,7 @@ impl eframe::App for App {
                 Ask::Page(p) => self.page = p,
             }
         }
+        self.ask_delete(&ui.ctx().clone());
         if back {
             let ctx = ui.ctx().clone();
             self.close_song(&ctx);

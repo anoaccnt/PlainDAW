@@ -164,19 +164,24 @@ a file with a mistake is reported while the last good version goes on playing.
 - **The window has pages**, switched in its bar: Song (the sounds, the instruments, the commands,
   the song along the bottom) and Sounds. `open --page sounds` opens on it.
 - **The Sounds page fills the song's sounds.** At its side, the song's sounds (click to hear one,
-  drag one to Editing, drop a sound from the computer on them to copy it in). The rest:
+  drag one to Editing, drop a sound from the computer on them to copy it in; right-click one to
+  hear, edit or delete it, or Delete with the pointer over them: deleting asks first, says which
+  nodes play it, and is for good). The rest:
   - a browser of the computer's sound files, as svGUI's: folders that hold none hidden (found
     out in the background), a path to type, Up, favourite folders and files (`[*]`, kept in
     `favourites.txt` next to the program); a click hears a sound (read in the background); a
     double-click, the button, or dragging it onto the song's sounds copies it into `takes/`
     (a WAV as it is; AIFF, FLAC, MP3 and OGG decoded, with symphonia, and written as WAV);
   - recording: an input, Record and Stop, a level meter, the song playing along when asked;
-    what is recorded goes into `takes/recording.wav` (then `recording-2.wav` …), kept in memory
-    until it stops, so that the files do not change while it records;
+    what is recorded (kept in memory until it stops, so that the files do not change while it
+    records) goes to Editing first, not saved: Save as a new take keeps it as
+    `takes/recording.wav` (then `recording-2.wav` …);
   - editing: a sound dragged in is drawn (both sides); dragging across it chooses a part; Keep,
     Delete, Fade in, Fade out, ±3 dB, Normalize, Reverse (the part, or the whole sound), Undo;
     saved as a new take (`NAME-edit.wav`), or over the old one (a take of the song only, never
-    a file elsewhere; a second click to be sure).
+    a file elsewhere; a second click to be sure); Close empties it (a second click when it holds
+    something not saved). The drawing is worked out again only when the sound or the width
+    changes.
 - **The AI does what the Sounds page does, through commands:** `opendaw sounds` (the
   favourites), `sounds list`, `sounds find`, `measure FILE` (any of the kinds), `sounds add SONG
   FILE`, and `tool cut|remove|fade|gain|normalize|reverse`. Through the linked file it reads the

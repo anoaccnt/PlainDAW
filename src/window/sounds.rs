@@ -1,6 +1,6 @@
 //! The song's sounds: every WAV file in its folder. Click one to hear it; drag one to the Sounds
 //! page's editing; drop a sound from the computer's (the Sounds page's browser) on it to copy it
-//! into the song.
+//! into the song. Right-click one (or Delete, the pointer over the list) to hear, edit or delete it.
 
 use std::path::{Path, PathBuf};
 
@@ -63,9 +63,9 @@ impl View for Sounds {
             }
         });
         ui.label(if self.on_sounds_page {
-            "the song's: click to hear one; drag one to Editing; drop a sound here to copy it in"
+            "the song's: click to hear one; drag one to Editing; drop a sound here to copy it in; right-click for more"
         } else {
-            "the song's: click to hear one"
+            "the song's: click to hear one; right-click for more"
         });
         ui.separator();
         if self.files.is_empty() {
@@ -82,8 +82,26 @@ impl View for Sounds {
                     self.playing = Some(path.clone());
                     cx.asks.push(Ask::Preview(path.clone()));
                 }
+                r.context_menu(|ui| {
+                    if ui.button("Hear").clicked() {
+                        cx.asks.push(Ask::Preview(path.clone()));
+                    }
+                    if ui.button("Edit").on_hover_text("in Editing, on the Sounds page").clicked() {
+                        cx.asks.push(Ask::Edit(path.clone()));
+                    }
+                    if ui.button("Delete…").clicked() {
+                        cx.asks.push(Ask::DeleteSound(path.clone()));
+                    }
+                });
             }
         });
+        // Delete, the pointer over the list: the take last clicked (once the person is sure).
+        let typing = ui.ctx().egui_wants_keyboard_input();
+        if !typing && ui.rect_contains_pointer(area) && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
+            if let Some(p) = self.playing.clone().filter(|p| p.is_file()) {
+                cx.asks.push(Ask::DeleteSound(p));
+            }
+        }
         // A sound from elsewhere dropped here is copied into the song.
         let zone = ui.interact(area, ui.scope_id().with("drop"), egui::Sense::hover());
         if let Some(d) = zone.dnd_hover_payload::<Dragged>() {

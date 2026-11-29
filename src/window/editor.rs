@@ -1,5 +1,5 @@
-//! The Sounds page's editing: a sound dragged in (one of the song's, or one from the computer)
-//! is drawn; dragging across it chooses a part, and the part is kept, taken out, faded in or out,
+//! The Sounds page's editing: a sound dragged in (one of the song's, or one from the computer),
+//! or one just recorded, is drawn; dragging across it chooses a part, and the part is kept, taken out, faded in or out,
 //! made louder or quieter, normalized or reversed (the whole sound when no part is chosen). The
 //! edits stay here, with undo, until saved: as a new take, or over the old one (only a take of the
 //! song, never a file elsewhere on the computer). The same edits are `opendaw tool …`.
@@ -10,6 +10,9 @@ use std::sync::Arc;
 use super::{theme, Ask, Dragged};
 use crate::sounds::Sound;
 use crate::tools;
+
+/// One column of the drawing: each side's lowest and highest sample there.
+type Column = [(f32, f32); 2];
 
 #[derive(Default)]
 pub struct Editor {
@@ -23,28 +26,74 @@ pub struct Editor {
     changed: bool,
     /// When "Save over" was clicked once (a second click saves).
     armed: Option<std::time::Instant>,
+    /// When "Close" was clicked once with something not saved (a second click closes).
+    closing: Option<std::time::Instant>,
+    /// The name a sound with no file yet (one just recorded) is saved under.
+    new_name: Option<String>,
+    /// Which version of the sound this is (each edit is a new one), and what is drawn of it: for
+    /// each column, each side's lowest and highest sample.
+    version: u64,
+    drawn: Option<(u64, usize, Vec<Column>)>,
     pub said: Option<String>,
 }
 
+/// Whether a click armed less than four seconds ago is still waiting for its second.
+fn waiting(armed: Option<std::time::Instant>) -> bool {
+    armed.is_some_and(|w| w.elapsed().as_secs_f32() < 4.0)
+}
+
 impl Editor {
-    fn open(&mut self, path: &Path) {
+    pub fn open(&mut self, path: &Path) {
         match crate::sounds::decode(path) {
             Ok(s) => {
-                let dropped = self.changed;
                 let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
-                self.said = Some(if dropped {
-                    format!("editing {name} (the edits not saved before were dropped)")
-                } else {
-                    format!("editing {name}")
-                });
-                self.file = Some(path.to_path_buf());
-                self.sound = Some(s);
-                self.undo.clear();
-                self.part = None;
-                self.changed = false;
+                self.said = Some(format!("editing {name}{}", self.dropping()));
+                self.start(Some(path.to_path_buf()), s, false);
             }
             Err(e) => self.said = Some(format!("{} {e}", path.display())),
         }
+    }
+
+    /// A sound just recorded: here first, not saved until Save as a new take.
+    pub fn take_recording(&mut self, sound: Sound) {
+        let seconds = sound.0.len() as f64 / sound.2.max(1) as f64;
+        self.said = Some(format!("recorded {seconds:.2} s: it is in Editing; Save as a new take keeps it{}", self.dropping()));
+        self.start(None, sound, true);
+        self.new_name = Some("recording".into());
+    }
+
+    /// A take deleted: if it is the one here, it stays here, as a sound not saved.
+    pub fn forget(&mut self, path: &Path) {
+        if self.file.as_deref() == Some(path) {
+            self.new_name = path.file_stem().map(|s| s.to_string_lossy().to_string());
+            self.file = None;
+            self.changed = true;
+        }
+    }
+
+    /// What is said when what was here is replaced before it was saved.
+    fn dropping(&self) -> &'static str {
+        if self.sound.is_some() && self.changed {
+            " (what was in Editing, not saved, is gone)"
+        } else {
+            ""
+        }
+    }
+
+    fn start(&mut self, file: Option<PathBuf>, sound: Sound, changed: bool) {
+        self.version += 1;
+        self.file = file;
+        self.sound = Some(sound);
+        self.undo.clear();
+        self.part = None;
+        self.changed = changed;
+        self.new_name = None;
+        self.armed = None;
+        self.closing = None;
+    }
+
+    fn close(&mut self) {
+        *self = Editor { said: Some("Editing is empty".into()), ..Editor::default() };
     }
 
     /// The part to work on: the chosen one, or the whole sound.
@@ -62,18 +111,23 @@ impl Editor {
             self.undo.remove(0);
         }
         self.part = f(l, r, *rate, a, b);
+        self.version += 1;
         self.changed = true;
         self.said = Some(what.to_string());
     }
 
     fn save(&mut self, song: &Path, over: bool) {
-        let (Some((l, r, rate)), Some(file)) = (&self.sound, &self.file) else { return };
-        let to = if over {
-            file.clone()
-        } else {
-            let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "sound".into());
-            let stem = stem.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-').trim_end_matches("-edit").to_string();
-            crate::sounds::free_take(song, &format!("{}-edit", if stem.is_empty() { "sound" } else { &stem }))
+        let Some((l, r, rate)) = &self.sound else { return };
+        let to = match (&self.file, over, &self.new_name) {
+            (Some(file), true, _) => file.clone(),
+            (None, true, _) => return,
+            // (one recorded, or a take deleted while here: under its own name)
+            (None, false, Some(name)) => crate::sounds::free_take(song, name),
+            (file, false, _) => {
+                let stem = file.as_ref().and_then(|f| f.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                let stem = stem.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-').trim_end_matches("-edit").to_string();
+                crate::sounds::free_take(song, &format!("{}-edit", if stem.is_empty() { "sound" } else { &stem }))
+            }
         };
         let done = std::fs::create_dir_all(song.join("takes"))
             .map_err(|e| e.to_string())
@@ -82,6 +136,7 @@ impl Editor {
         self.said = Some(match done {
             Ok(()) => {
                 self.file = Some(to.clone());
+                self.new_name = None;
                 self.changed = false;
                 format!("saved {rel}")
             }
@@ -92,17 +147,22 @@ impl Editor {
     pub fn show(&mut self, ui: &mut egui::Ui, song: &Path, asks: &mut Vec<Ask>) {
         let area = ui.max_rect();
         let t = theme::palette(ui);
-        let name = self.file.as_ref().map(|f| f.strip_prefix(song).unwrap_or(f).display().to_string());
+        let name = match (&self.file, &self.new_name) {
+            (Some(f), _) => {
+                Some(format!("{}{}", f.strip_prefix(song).unwrap_or(f).display(), if self.changed { " (edited, not saved)" } else { "" }))
+            }
+            (None, Some(n)) => Some(format!("{n} (not saved yet)")),
+            (None, None) => None,
+        };
         ui.horizontal(|ui| {
             ui.heading("Editing");
             match &name {
-                Some(n) => ui.label(format!("{n}{}", if self.changed { " (edited, not saved)" } else { "" })),
-                None => ui.label("drag a sound here, from the song's sounds or from the computer's"),
+                Some(n) => ui.label(n.as_str()),
+                None => ui.label("drag a sound here, from the song's sounds or from the computer's; or record one"),
             };
         });
-        if let Some((l, r, rate)) = &self.sound {
-            let (l, r, rate) = (l.clone(), r.clone(), *rate);
-            let n = l.len().max(1);
+        if let Some((l, _, rate)) = &self.sound {
+            let (n, rate) = (l.len().max(1), *rate);
             let seconds = |k: usize| k as f64 / rate as f64;
             ui.horizontal(|ui| {
                 let (a, b) = self.range();
@@ -111,7 +171,9 @@ impl Editor {
                     _ => format!("all of it ({:.3} s): drag across it to choose a part", seconds(n)),
                 };
                 if ui.button("Hear").clicked() {
-                    asks.push(Ask::Hear(Arc::new((l[a..b].to_vec(), r[a..b].to_vec(), rate))));
+                    if let Some((l, r, _)) = &self.sound {
+                        asks.push(Ask::Hear(Arc::new((l[a..b].to_vec(), r[a..b].to_vec(), rate))));
+                    }
                 }
                 ui.label(what);
             });
@@ -143,22 +205,37 @@ impl Editor {
                 painter.rect_filled(egui::Rect::from_x_y_ranges(x_of(a)..=x_of(b), rect.y_range()), 0.0, t.fg);
             }
             let columns = rect.width().max(1.0) as usize;
-            for (side, samples) in [(0, &l), (1, &r)] {
+            // (worked out again only when the sound or the width changes)
+            if !self.drawn.as_ref().is_some_and(|d| d.0 == self.version && d.1 == columns) {
+                let (l, r, _) = self.sound.as_ref().unwrap();
+                let span = |c: usize| (c * n / columns, ((c + 1) * n / columns).max(c * n / columns + 1).min(l.len()));
+                let ends = |x: &[f32]| x.iter().fold((0f32, 0f32), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+                let cols = (0..columns)
+                    .map(|c| {
+                        let (s0, s1) = span(c);
+                        if s0 >= s1 {
+                            [(0.0, 0.0); 2]
+                        } else {
+                            [ends(&l[s0..s1]), ends(&r[s0..s1])]
+                        }
+                    })
+                    .collect();
+                self.drawn = Some((self.version, columns, cols));
+            }
+            let cols = &self.drawn.as_ref().unwrap().2;
+            for side in 0..2 {
                 let half = rect.height() / 2.0;
                 let mid = rect.top() + half * (side as f32 + 0.5);
-                for c in 0..columns {
-                    let (s0, s1) = (c * n / columns, ((c + 1) * n / columns).max(c * n / columns + 1).min(n));
-                    if s0 >= samples.len() {
-                        break;
-                    }
-                    let (lo, hi) = samples[s0..s1.min(samples.len())].iter().fold((0f32, 0f32), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+                for (c, col) in cols.iter().enumerate() {
+                    let s0 = c * n / columns;
+                    let (lo, hi) = col[side];
                     let x = rect.left() + c as f32 + 0.5;
                     let ink = if chosen.is_some_and(|(a, b)| s0 >= a && s0 < b) { t.bg } else { t.fg };
                     let y = |v: f32| mid - v.clamp(-1.0, 1.0) * half * 0.45;
                     painter.line_segment([egui::pos2(x, y(hi)), egui::pos2(x, y(lo) + 0.5)], egui::Stroke::new(1.0, ink));
                 }
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.button("Keep").on_hover_text("keep the part, take out the rest").clicked() {
                     self.edit("kept the part", |l, r, rate, a, b| {
                         (*l, *r) = tools::keep(l, r, rate, a, b);
@@ -210,6 +287,7 @@ impl Editor {
                 if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo")).clicked() {
                     if let (Some((l, r)), Some(s)) = (self.undo.pop(), &mut self.sound) {
                         (s.0, s.1) = (l, r);
+                        self.version += 1;
                         self.part = None;
                         self.changed = true;
                         self.said = Some("undone".into());
@@ -220,7 +298,7 @@ impl Editor {
                     self.save(song, false);
                 }
                 let ours = self.file.as_ref().is_some_and(|f| f.starts_with(song));
-                let armed = self.armed.is_some_and(|w| w.elapsed().as_secs_f32() < 4.0);
+                let armed = waiting(self.armed);
                 let label = if armed { "Sure? Save over it" } else { "Save over it" };
                 let hover = if ours {
                     "replace the take with this (the nodes that play it hear the new one)"
@@ -233,6 +311,16 @@ impl Editor {
                         self.save(song, true);
                     } else {
                         self.armed = Some(std::time::Instant::now());
+                    }
+                }
+                ui.separator();
+                let closing = waiting(self.closing);
+                let label = if closing { "Sure? Drop it" } else { "Close" };
+                if ui.button(label).on_hover_text("empty Editing (the files stay as they are)").clicked() {
+                    if !self.changed || closing {
+                        self.close();
+                    } else {
+                        self.closing = Some(std::time::Instant::now());
                     }
                 }
             });

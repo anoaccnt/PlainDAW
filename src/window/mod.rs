@@ -33,6 +33,10 @@ pub enum Ask {
     Preview(PathBuf),
     /// Copy a sound file into the song's `takes/`.
     AddSound(PathBuf),
+    /// Edit a sound file (on the Sounds page).
+    Edit(PathBuf),
+    /// Delete one of the song's takes (once the person is sure).
+    DeleteSound(PathBuf),
     /// Hear a sound (one being edited).
     Hear(std::sync::Arc<crate::sounds::Sound>),
     /// Show another page.
