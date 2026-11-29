@@ -4,6 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
+/// A sound: its two sides, and its rate.
+pub type Sound = (Vec<f32>, Vec<f32>, u32);
+
 /// The kinds of sound file: WAV is read as it is, the others decoded.
 pub const KINDS: [&str; 6] = ["wav", "aif", "aiff", "flac", "mp3", "ogg"];
 

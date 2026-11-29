@@ -14,6 +14,7 @@ pub mod node;
 pub mod platform;
 pub mod player;
 pub mod project;
+pub mod record;
 pub mod reference;
 pub mod score;
 pub mod sounds;

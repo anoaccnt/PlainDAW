@@ -11,6 +11,7 @@ use super::browser::Browser;
 use super::commands::Commands;
 use super::graph::Graph;
 use super::layout::{song_blocks, Block};
+use super::recorder::RecordPanel;
 use super::song::Song as SongView;
 use super::sounds::Sounds;
 use super::start::StartPage;
@@ -35,10 +36,11 @@ pub struct App {
     player: Option<Player>,
     preview: Option<SoundPlayer>,
     /// A sound being read (in the background) to be heard.
-    hearing: Option<(PathBuf, Receiver<Result<(Vec<f32>, Vec<f32>, u32), String>>)>,
+    hearing: Option<(PathBuf, Receiver<Result<crate::sounds::Sound, String>>)>,
     page: Page,
     /// The Sounds page's browser, made the first time the page is shown.
     browser: Option<Browser>,
+    recorder: RecordPanel,
     from: f64,
     looping: bool,
     status: String,
@@ -102,6 +104,7 @@ impl App {
             hearing: None,
             page: options.page,
             browser: None,
+            recorder: RecordPanel::default(),
             from: 0.0,
             looping: false,
             status: String::new(),
@@ -231,7 +234,11 @@ impl App {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
             ui.ctx().request_repaint();
-        } else if self.player.is_some() || self.hearing.is_some() || self.preview.as_ref().is_some_and(|p| p.is_playing()) {
+        } else if self.player.is_some()
+            || self.hearing.is_some()
+            || self.recorder.is_recording()
+            || self.preview.as_ref().is_some_and(|p| p.is_playing())
+        {
             ui.ctx().request_repaint_after(Duration::from_millis(16));
         } else {
             ui.ctx().request_repaint_after(Duration::from_millis(300));
@@ -482,6 +489,9 @@ impl eframe::App for App {
                 egui::CentralPanel::default().show(ui, |ui| self.commands.show(ui, &mut cx));
             }
             Page::Sounds => {
+                let (folder, from) = (self.options.folder.clone(), self.from);
+                let recorder = &mut self.recorder;
+                egui::Panel::bottom("recording").show(ui, |ui| recorder.show(ui, &folder, from, cx.asks));
                 let browser = self.browser.get_or_insert_with(Browser::new);
                 egui::CentralPanel::default().show(ui, |ui| browser.show(ui, cx.asks));
             }
@@ -495,6 +505,9 @@ impl eframe::App for App {
             let rect = egui::Rect::from_min_size(at + egui::vec2(12.0, 8.0), galley.size() + egui::vec2(12.0, 6.0));
             painter.rect_filled(rect, 0.0, t.fg);
             painter.galley(rect.min + egui::vec2(6.0, 3.0), galley, t.bg);
+        }
+        if let Some(said) = self.recorder.said.take() {
+            self.status = said;
         }
         for ask in asks {
             match ask {

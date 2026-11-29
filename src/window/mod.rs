@@ -10,6 +10,7 @@ mod browser;
 mod commands;
 mod graph;
 pub mod layout;
+mod recorder;
 mod song;
 mod sounds;
 pub mod start;
