@@ -477,25 +477,6 @@ fn a_library_is_shared_by_nodes() {
 }
 
 #[test]
-fn a_node_can_be_copied_in_the_graph() {
-    // Two copies of one gain, each with its knob: 0.25 and 0.5 of the same source.
-    let p = project(
-        "copies",
-        &[
-            ("graph", "src -> amp -> out\nsrc -> amp2 -> out\namp2 is amp\n"),
-            ("nodes/src.node", "out audio\nprocess {\n out = 1\n}\n"),
-            ("nodes/amp.node", "in audio\nout audio\nknob gain 0 .. 1 = 0\nprocess {\n out = in * gain\n}\n"),
-            ("score/song.pat", "length 1\n0 amp set gain 0.25\n0 amp2 set gain 0.5\n"),
-        ],
-    );
-    assert_eq!(p.nodes["amp2"].file, "nodes/amp.node");
-    let a = song(&p);
-    assert_eq!(a.left[100], 0.75);
-    let e = mistakes("copies-of-nothing", &[("graph", "x is nope\n"), ("score/song.pat", "length 1\n")]);
-    assert!(e.iter().any(|m| m.starts_with("graph:1:") && m.contains("no node `nope` to copy")), "{e:?}");
-}
-
-#[test]
 fn a_pattern_can_be_played_transposed() {
     // `riff` is A4; played 12 up it is A5, and inside a pattern played 7 up, E6 (twice transposed).
     let p = project(

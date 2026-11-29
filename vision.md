@@ -57,8 +57,9 @@ with an AI, and the DAW plays, renders and measures them.
 
 **Later, views.** A window with the instruments' graph on one side and the commands on the
 other, your sounds at hand to play and drag in. The familiar editors (piano roll, tracker,
-automation, waveforms) are views of the same commands: drawings of the files, where editing
-either changes the other.
+automation, waveforms) are views of the same commands: drawings of the files. A few edits can be
+made in them by hand (notes drawn, knobs turned, blocks moved), written to the files at once: not
+to compose there, but to show an AI the details.
 
 ```
 ┌──────────┬───────────────────────┬──────────────────────────────┐

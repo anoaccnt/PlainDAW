@@ -161,8 +161,9 @@ a file with a mistake is reported while the last good version goes on playing.
 - **Libraries:** `use "lib/NAME.lib"` in a node: a file of `fn`s and `object`s (and `use`s)
   inside the project becomes the node's; a mistake in it is given at its own line. The window and
   `--watch` see a library change.
-- **A node can be copied in the graph:** `send2 is send` makes another node of the same file, its
-  own knobs, state and commands (sounds shared, not copied). The graph view says "copy of send".
+- **Each node is a file of its own.** Several alike are copies of the file, what they share in a
+  library. (Copies in the graph, `send2 is send`, were tried and taken out: one node, one file,
+  keeps every node a file to open, and its knobs its own to turn.)
 - **A knob can be given beats** (`set time 0.75 beat`, `ramp … -> 1 beat over 4`): it keeps the
   value in beats and the code hears it in seconds, at the tempo of the moment and again at every
   tempo change, until a command gives it seconds again; held inside its range, with a warning.

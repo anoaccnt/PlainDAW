@@ -153,9 +153,8 @@ sound you hear. Several sounds going into one node are added. A node that receiv
 it apart from what comes in (a compressor keyed by the kick). Sound may go round in a circle (an
 echo fed back through a distortion: `echo -> drive -> echo`, or a node into itself): the wire
 that closes the circle brings what was made a sample before, so keep the gain round it below 1. A
-node that no path brings to `out` is not heard. `send2 is send` on a line of its own makes another
-node, `send2`, of the file `nodes/send.node`: with its own knobs, state and commands (four sends
-from one file). `#` starts a comment.
+node that no path brings to `out` is not heard. Each node is a file of its own: several alike
+are copies of the file (`nodes/send2.node`), what they share in a library. `#` starts a comment.
 
 {graph}
 ## Nodes

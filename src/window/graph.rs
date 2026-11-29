@@ -68,18 +68,12 @@ impl Graph {
                     ("out".to_string(), "what you hear".to_string())
                 } else {
                     let node = project.nodes.get(&p.name);
-                    let kind = match node.map(|n| n.file.as_str()) {
-                        // (a copy, `verb2 is verb` in the graph, plays another node's file)
-                        Some(file) if file != format!("nodes/{}.node", p.name) => {
-                            format!("copy of {}", file.trim_start_matches("nodes/").trim_end_matches(".node"))
-                        }
-                        _ => match node.and_then(|n| n.input) {
-                            Some(InKind::Notes) => "plays notes",
-                            Some(InKind::Audio) => "takes sound",
-                            None => "makes sound",
-                        }
-                        .to_string(),
-                    };
+                    let kind = match node.and_then(|n| n.input) {
+                        Some(InKind::Notes) => "plays notes",
+                        Some(InKind::Audio) => "takes sound",
+                        None => "makes sound",
+                    }
+                    .to_string();
                     (p.name.clone(), kind)
                 };
                 let (fill, ink) = if picked { (t.pick, t.on_pick) } else { (t.boxes, t.fg) };

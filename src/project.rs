@@ -22,15 +22,6 @@ pub struct Edge {
     pub col: usize,
 }
 
-/// `send2 is send` in the graph: another node playing the same file, with its own knobs, state
-/// and commands.
-#[derive(Debug, Clone, PartialEq)]
-pub struct NodeCopy {
-    pub name: String,
-    pub of: String,
-    pub line: usize,
-}
-
 #[derive(Debug, Clone)]
 pub struct Project {
     pub root: PathBuf,
@@ -96,26 +87,6 @@ pub fn load(root: &Path) -> Result<Project, Vec<Diag>> {
         }
     }
     let graph = std::fs::read_to_string(root.join("graph")).ok();
-    if let Some(src) = &graph {
-        match parse_copies(src) {
-            Ok(copies) => {
-                for c in copies {
-                    let at = |m: String| Diag::at("graph", c.line, 1, m);
-                    if nodes.contains_key(&c.name) {
-                        errors.push(at(format!("there is a node `{}` already: a copy needs a name of its own", c.name)));
-                    } else if let Some(def) = nodes.get(&c.of) {
-                        let mut def = (**def).clone();
-                        def.name = c.name.clone();
-                        nodes.insert(c.name.clone(), Arc::new(def));
-                    } else if !errors.iter().any(|e| e.file == format!("nodes/{}.node", c.of)) {
-                        let names: Vec<&str> = nodes.keys().map(|s| s.as_str()).collect();
-                        errors.push(at(format!("there is no node `{}` to copy.{}", c.of, did_you_mean(&c.of, names))));
-                    }
-                }
-            }
-            Err(d) => errors.push(d),
-        }
-    }
     let mut patterns = BTreeMap::new();
     for (name, rel, path) in files(root, "score", "pat", &mut errors) {
         if nodes.contains_key(&name) {
@@ -168,7 +139,7 @@ pub fn parse_graph(src: &str) -> Result<Vec<Edge>, Diag> {
             Some(k) => &raw[..k],
             None => raw,
         };
-        if line.trim().is_empty() || copy_line(line).is_some() {
+        if line.trim().is_empty() {
             continue;
         }
         let mut names = Vec::new();
@@ -203,30 +174,6 @@ pub fn parse_graph(src: &str) -> Result<Vec<Edge>, Diag> {
         }
     }
     Ok(edges)
-}
-
-/// `a is b`: the two names, when the line is one.
-fn copy_line(line: &str) -> Option<(&str, &str)> {
-    match line.split_whitespace().collect::<Vec<_>>()[..] {
-        [a, "is", b] if !line.contains("->") => Some((a, b)),
-        _ => None,
-    }
-}
-
-/// The graph's `send2 is send` lines: nodes that play another node's file.
-pub fn parse_copies(src: &str) -> Result<Vec<NodeCopy>, Diag> {
-    let mut copies = Vec::new();
-    for (i, raw) in src.lines().enumerate() {
-        let line = raw.split('#').next().unwrap_or("");
-        let Some((name, of)) = copy_line(line) else { continue };
-        for n in [name, of] {
-            if !valid_name(n) || n == OUT || n == CLOCK {
-                return Err(Diag::at("graph", i + 1, 1, format!("`{n}` cannot name a node: a copy is `send2 is send`")));
-            }
-        }
-        copies.push(NodeCopy { name: name.to_string(), of: of.to_string(), line: i + 1 });
-    }
-    Ok(copies)
 }
 
 impl Project {
