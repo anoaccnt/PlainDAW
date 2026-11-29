@@ -2103,8 +2103,10 @@ dependencies = [
  "egui",
  "hound",
  "png",
+ "raw-window-handle",
  "symphonia",
  "windows-sys 0.61.2",
+ "x11rb",
 ]
 
 [[package]]

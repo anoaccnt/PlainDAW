@@ -66,3 +66,66 @@ pub fn let_go_of_own_console() {
         }
     }
 }
+
+/// A touchpad's pinches, where the window toolkit does not give them: on X11, the X server's
+/// XInput 2.4 gestures on the window, read on a connection of the program's own (as Qt reads
+/// them). Each pinch's steps come as zoom factors, `wake` called after each. None elsewhere (on
+/// Windows a pinch comes as Ctrl+wheel; on Wayland it would need the toolkit).
+pub fn pinches(cc: &eframe::CreationContext<'_>, wake: impl Fn() + Send + 'static) -> Option<std::sync::mpsc::Receiver<f32>> {
+    #[cfg(target_os = "linux")]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let window = match cc.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Xlib(h) => h.window as u32,
+            RawWindowHandle::Xcb(h) => h.window.get(),
+            _ => return None,
+        };
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || x11_pinches(window, tell, wake));
+        Some(told)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (cc, wake);
+        None
+    }
+}
+
+/// The X server's pinches on `window`, told as zoom factors until the window (or the program) is
+/// gone. Nothing, quietly, when the server has no XInput 2.4 (gestures came with X.Org 21.1).
+#[cfg(target_os = "linux")]
+fn x11_pinches(window: u32, tell: std::sync::mpsc::Sender<f32>, wake: impl Fn()) {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xinput::{ConnectionExt, EventMask, XIEventMask};
+    use x11rb::protocol::Event;
+    let Ok((conn, _)) = x11rb::connect(None) else { return };
+    let version = conn.xinput_xi_query_version(2, 4).ok().and_then(|c| c.reply().ok());
+    if !version.is_some_and(|v| (v.major_version, v.minor_version) >= (2, 4)) {
+        return;
+    }
+    // (GesturePinchBegin, Update and End are XI events 27, 28 and 29; device 1: every master)
+    let mask = XIEventMask::from((1u32 << 27) | (1 << 28) | (1 << 29));
+    let selected = conn.xinput_xi_select_events(window, &[EventMask { deviceid: 1, mask: vec![mask] }]);
+    if selected.ok().and_then(|c| c.check().ok()).is_none() {
+        return;
+    }
+    // (a pinch's scale is from its start: each step, the ratio to the one before)
+    let mut last = 1.0f64;
+    while let Ok(event) = conn.wait_for_event() {
+        match event {
+            Event::XinputGesturePinchBegin(_) => last = 1.0,
+            Event::XinputGesturePinchUpdate(e) => {
+                let scale = e.scale as f64 / 65536.0;
+                if scale > 0.0 {
+                    if tell.send((scale / last) as f32).is_err() {
+                        return;
+                    }
+                    wake();
+                    last = scale;
+                }
+            }
+            Event::DestroyNotify(_) => return,
+            _ => {}
+        }
+    }
+}

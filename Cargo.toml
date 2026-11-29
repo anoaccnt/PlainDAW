@@ -41,5 +41,11 @@ opt-level = 1 # (renders sound in tests: unoptimized code is far too slow)
 [dev-dependencies]
 egui = "0.37.0"
 
+# A touchpad's pinch on X11, which the window toolkit (winit) does not give: the X server's
+# XInput 2.4 gestures, read on a connection of the program's own (x11rb, as winit uses).
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", features = ["xinput"] }
+raw-window-handle = "0.6"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Console"] }

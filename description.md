@@ -66,9 +66,11 @@ The window, as the vision draws it:
   beats, empty). The roll's pitches only grow while a pattern is shown, so a note added or moved
   does not move the rows under the pointer.
 - **Zoom**, in the commands and the song alike: Ctrl+wheel, about a fifth a wheel notch, the beat
-  under the pointer staying where it is; a pinch zooms both ways (where one reaches the program:
-  winit 0.30 gives a touchpad's only on macOS, Windows sends it as Ctrl+wheel, Linux not at all;
-  a touch screen's, everywhere); Ctrl+Shift+wheel stretches the rows
+  under the pointer staying where it is; a pinch zooms both ways (winit 0.30 gives a touchpad's
+  only on macOS, so on X11 the program reads the X server's XInput 2.4 pinch gestures itself, on
+  a connection of its own, as Qt does, and hands them to egui as its own zoom; Windows sends a
+  pinch as Ctrl+wheel; on Wayland it would need the toolkit; a touch screen's, everywhere);
+  Ctrl+Shift+wheel stretches the rows
   instead (the roll's semitones, the song's patterns), the row under the pointer staying where it
   is (by the modifiers the wheel turned with, through the frames egui smooths it over); the names
   at the left stay there when the view is scrolled along. The graph zooms too (Ctrl+wheel or a
@@ -403,7 +405,7 @@ transposed), `set` and `ramp` (linear, exponential or smooth; values in beats or
 | `src/listen.rs` | over time: stretches of beats, the notes heard, where two versions differ |
 | `src/tools.rs` | normalize, reverse, cut; quantize a pattern's text |
 | `src/window/` | the window: `app.rs` (reading the files again, playing, previews, the screenshot), `start.rs` (the start page), `layout.rs` (what the views draw), `editing.rs` (the views' edits, as changes to the files' text), and a file per view: `sounds.rs`, `graph.rs`, `commands.rs`, `song.rs`; the Files page: `files.rs` (the tree, the code editor), `editor.rs` (the sound editor), `recorder.rs`, `browser.rs`, `log.rs`, `drafts.rs` (what is not saved yet); `theme.rs` (the look) |
-| `src/platform.rs` | what differs between systems: the program's folder, showing a folder, a display, the console a double-click brings on Windows |
+| `src/platform.rs` | what differs between systems: the program's folder, showing a folder, a display, the console a double-click brings on Windows, a touchpad's pinch on X11 |
 | `src/reference.rs`, `src/starter.rs` | the reference text; the starter project |
 | `src/link.rs` | the linked file: a terminal in the song's folder, for an AI |
 | `src/main.rs` | the command line |

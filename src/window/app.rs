@@ -79,6 +79,8 @@ pub struct App {
     /// A knob's new start was just written, already heard: the song playing keeps going (its
     /// notes not starting again) instead of the new version taking over.
     turned: bool,
+    /// A touchpad's pinches the window toolkit does not give (X11), as zoom factors.
+    pinches: Option<Receiver<f32>>,
 }
 
 impl App {
@@ -143,6 +145,10 @@ impl App {
             undo: Vec::new(),
             redo: Vec::new(),
             turned: false,
+            pinches: {
+                let ctx = cc.egui_ctx.clone();
+                crate::platform::pinches(cc, move || ctx.request_repaint())
+            },
             options,
         };
         if app.has_song() {
@@ -638,6 +644,15 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// A pinch read from the system (X11) goes in as egui's own: every view's zoom takes it.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let Some(pinches) = &self.pinches else { return };
+        let factor: f32 = pinches.try_iter().product();
+        if factor != 1.0 && factor.is_finite() && factor > 0.0 {
+            raw.events.push(egui::Event::Zoom(factor));
+        }
+    }
+
     /// The window closing: what is changed and not saved stays, as drafts.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.files.leave();
