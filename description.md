@@ -194,8 +194,8 @@ a file with a mistake is reported while the last good version goes on playing.
     (`sounds/recording.wav`, then `recording-2.wav` …);
   - a browser of the computer's sound files and openDAW files (`.node`, `.pat`, `.lib`: from
     another song), as svGUI's: folders that hold none hidden (found out in the background), a
-    path to type, Songs (the songs' folder), Up, favourite folders and files (`[*]`, kept in
-    `favourites.txt` next to the program); a click hears a sound (read in the background); a
+    path to type, Up, favourite folders and files (`[*]`, kept in `favourites.txt` next to the
+    program; shown by name, and names alike by as much of their path as tells them apart); a click hears a sound (read in the background); a
     double-click, the button, or dragging it onto the song's files copies it in, under a name
     not taken: a sound into `sounds/` (a WAV as it is; AIFF, FLAC, MP3 and OGG decoded, with
     symphonia, and written as WAV), a `.node` into `nodes/`, a `.pat` into `score/`, a `.lib`

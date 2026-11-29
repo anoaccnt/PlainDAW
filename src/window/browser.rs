@@ -1,6 +1,6 @@
 //! The browser of the computer's sound files and openDAW files (`.node`, `.pat`, `.lib`: from
 //! other songs), at the side of the Files page, as svGUI's. Folders that hold none are hidden
-//! (found out in the background); a path can be typed, Songs goes to the songs' folder; folders and
+//! (found out in the background); a path can be typed; folders and
 //! files can be made favourites (kept next to the program: an AI sees them, and nothing else of the
 //! computer). A click hears a sound; a double-click, the button, or dragging it onto the song's
 //! files copies it into the song (a sound into `sounds/`, an openDAW file into its own folder, only
@@ -139,12 +139,16 @@ impl Browser {
     }
 
     /// One row: a star, then a folder to go into, or a file to copy or drag (a sound, also to hear).
-    fn row(&mut self, ui: &mut egui::Ui, entry: &Entry, full_name: bool, asks: &mut Vec<Ask>) {
+    /// (`whole`: its whole path said on hover, for a name shown without it)
+    fn row(&mut self, ui: &mut egui::Ui, entry: &Entry, whole: bool, asks: &mut Vec<Ask>) {
         ui.horizontal(|ui| {
             self.star(ui, &entry.path);
-            let name = if full_name { entry.path.display().to_string() } else { entry.name.clone() };
+            let name = entry.name.clone();
+            let path = entry.path.display().to_string();
             if entry.folder {
-                if ui.add(egui::Button::selectable(false, format!("{name}/")).truncate()).clicked() {
+                let r = ui.add(egui::Button::selectable(false, format!("{name}/")).truncate());
+                let r = if whole { r.on_hover_text(&path) } else { r };
+                if r.clicked() {
                     self.go(&entry.path);
                 }
                 return;
@@ -155,10 +159,17 @@ impl Browser {
             let r = ui
                 .add(egui::Button::selectable(picked, format!("{name}{lasts}")).truncate())
                 .interact(egui::Sense::click_and_drag())
-                .on_hover_text(if sound {
-                    "click: hear · double-click, or drag onto the song's files: copy into the song"
-                } else {
-                    "double-click, or drag onto the song's files: copy into the song (only this file)"
+                .on_hover_text({
+                    let hint = if sound {
+                        "click: hear · double-click, or drag onto the song's files: copy into the song"
+                    } else {
+                        "double-click, or drag onto the song's files: copy into the song (only this file)"
+                    };
+                    if whole {
+                        format!("{path}\n{hint}")
+                    } else {
+                        hint.to_string()
+                    }
                 });
             if r.drag_started() {
                 egui::DragAndDrop::set_payload(ui.ctx(), Dragged(entry.path.clone()));
@@ -180,9 +191,6 @@ impl Browser {
         ui.horizontal(|ui| {
             if ui.selectable_label(self.only_favourites, "Favourites").on_hover_text("the favourite folders and files").clicked() {
                 self.only_favourites = !self.only_favourites;
-            }
-            if ui.button("Songs").on_hover_text("the songs' folder: files from another song").clicked() {
-                self.go(&crate::platform::songs_folder());
             }
             if ui.button("Up").on_hover_text("the folder this one is in").clicked() {
                 if let Some(up) = self.at.parent().map(Path::to_path_buf) {
@@ -219,12 +227,10 @@ impl Browser {
                 if self.favourites.paths.is_empty() {
                     ui.weak("no favourites yet").on_hover_text("[ ] next to a folder or a sound makes it one; Up, or a path, to browse");
                 }
-                let favourites: Vec<Entry> = self
-                    .favourites
-                    .paths
-                    .iter()
-                    .map(|p| Entry { name: p.display().to_string(), path: p.clone(), folder: p.is_dir() })
-                    .collect();
+                // (each by its name; names alike, by as much of the path as tells them apart)
+                let names = short_names(&self.favourites.paths);
+                let favourites: Vec<Entry> =
+                    self.favourites.paths.iter().zip(names).map(|(p, name)| Entry { name, path: p.clone(), folder: p.is_dir() }).collect();
                 for e in &favourites {
                     self.row(ui, e, true, asks);
                 }
@@ -261,5 +267,44 @@ impl Browser {
                 asks.push(Ask::CopyIn(picked.unwrap()));
             }
         });
+    }
+}
+
+/// Each path by its shortest ending (its name, then the folders it is in, one by one) that no
+/// other path of the list ends with; the whole path when nothing shorter does.
+fn short_names(paths: &[PathBuf]) -> Vec<String> {
+    let parts: Vec<Vec<String>> =
+        paths.iter().map(|p| p.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect()).collect();
+    let ends_alike = |a: &[String], b: &[String], n: usize| a.len() >= n && b.len() >= n && a[a.len() - n..] == b[b.len() - n..];
+    paths
+        .iter()
+        .zip(&parts)
+        .enumerate()
+        .map(|(i, (path, mine))| {
+            let mut n = 1;
+            while n < mine.len() && parts.iter().enumerate().any(|(j, other)| j != i && ends_alike(mine, other, n)) {
+                n += 1;
+            }
+            if n >= mine.len() {
+                path.display().to_string()
+            } else {
+                mine[mine.len() - n..].join("/")
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_alike_are_told_apart_by_their_folders() {
+        let p = |s: &str| PathBuf::from(s);
+        let names =
+            short_names(&[p("/m/songs/a/nodes/bass.node"), p("/m/songs/b/nodes/bass.node"), p("/m/samples/drums"), p("/m/kick.wav")]);
+        assert_eq!(names, ["a/nodes/bass.node", "b/nodes/bass.node", "drums", "kick.wav"]);
+        // The same path twice: nothing tells them apart, so the whole path.
+        assert_eq!(short_names(&[p("/x/y.wav"), p("/x/y.wav")]), ["/x/y.wav", "/x/y.wav"]);
     }
 }
