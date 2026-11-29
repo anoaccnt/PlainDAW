@@ -147,3 +147,23 @@ fn the_files_signature_changes_with_the_files_only() {
     std::fs::write(dir.join("score/beat.pat"), starter::file("score/beat.pat").replace("vel 0.7", "vel 0.6")).unwrap();
     assert_ne!(signature(&dir), a);
 }
+
+#[test]
+fn a_sound_says_where_it_is_until_its_end_is_heard() {
+    // A quarter of a second, through an output paced as a sound card would be.
+    let out = open(OutputKind::Null { paced: true, record: None }, 48000).unwrap();
+    let n = 12_000;
+    let sound = opendaw::player::SoundPlayer::start(vec![0.1; n], vec![0.1; n], 48000, &out);
+    let start = Instant::now();
+    let mut last = 0.0;
+    while sound.is_playing() && start.elapsed() < Duration::from_secs(5) {
+        let at = sound.heard();
+        assert!(at >= last && at <= n as f64 + 1.0, "{at} after {last}");
+        last = at;
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!sound.is_playing());
+    // (it ended once all of it was heard, not when it was all sent: a tenth of a second sooner)
+    assert!(start.elapsed() >= Duration::from_millis(230), "{:?}", start.elapsed());
+    assert!(sound.heard() >= n as f64 - 1.0);
+}

@@ -408,18 +408,25 @@ impl Drop for Player {
 }
 
 /// Plays one sound (a sound file, heard before it is used) once, at the output's rate, through the
-/// same guard. One producer at a time: the song's player is stopped before.
+/// same guard. One producer at a time: the song's player is stopped before. It plays until its
+/// last sample has been heard, and says where it is.
 pub struct SoundPlayer {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    ring: Arc<Ring>,
+    /// The sound's samples sent to the output so far (an f64's bits), and how many of them one of
+    /// the output's makes.
+    sent: Arc<AtomicU64>,
+    step: f64,
 }
 
 impl SoundPlayer {
     pub fn start(left: Vec<f32>, right: Vec<f32>, rate: u32, out: &Output) -> SoundPlayer {
         let stop = Arc::new(AtomicBool::new(false));
-        let (ring, s, out_rate) = (out.ring.clone(), stop.clone(), out.rate);
+        let sent = Arc::new(AtomicU64::new(0f64.to_bits()));
+        let step = rate as f64 / out.rate as f64;
+        let (ring, s, out_rate, told) = (out.ring.clone(), stop.clone(), out.rate, sent.clone());
         let thread = std::thread::spawn(move || {
-            let step = rate as f64 / out_rate as f64;
             let mut guard = Guard::new(out_rate);
             let mut pos = 0.0f64;
             let at = |side: &[f32], p: f64| {
@@ -439,13 +446,23 @@ impl SoundPlayer {
                     ring.push([l, r]);
                     pos += step;
                 }
+                told.store(pos.to_bits(), Ordering::Relaxed);
+            }
+            // (until what is sent has been heard)
+            while !ring.is_empty() && !s.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(2));
             }
         });
-        SoundPlayer { stop, thread: Some(thread) }
+        SoundPlayer { stop, thread: Some(thread), ring: out.ring.clone(), sent, step }
     }
 
     pub fn is_playing(&self) -> bool {
         self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    }
+
+    /// Where it is: the sound's samples heard (those sent, less those still on their way).
+    pub fn heard(&self) -> f64 {
+        (f64::from_bits(self.sent.load(Ordering::Relaxed)) - self.ring.len() as f64 * self.step).max(0.0)
     }
 }
 

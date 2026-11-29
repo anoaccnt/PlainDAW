@@ -4,7 +4,8 @@
 //! dragging across it chooses a part of that row, and the part (or the whole row) is kept, taken
 //! out, made silent (what follows staying where it is: to keep the good part of each of several
 //! sounds), faded, made louder or quieter, normalized, reversed. A row can be muted or soloed to
-//! hear it, or taken away. Hear plays the rows added; Save writes them added (the rows not muted)
+//! hear it, or taken away. Play plays the rows added (a second press stops them), a line across
+//! them where the sound is; Save writes them added (the rows not muted)
 //! as one sound, a new one or over the one opened (a sound of the song only), and then it is one row.
 //! The same edits are `opendaw tool …`, and the adding is `opendaw tool mix`.
 
@@ -85,6 +86,10 @@ pub struct Editor {
     /// When "Save over" was clicked once (a second click saves).
     armed: Option<std::time::Instant>,
     versions: u64,
+    /// Where what Play plays starts (a sample of them all), and how far it is, playing (told by
+    /// the app each frame: none when nothing of the editor's plays).
+    played_from: Option<usize>,
+    pub heard: Option<f64>,
     pub said: Option<String>,
 }
 
@@ -573,15 +578,27 @@ impl Editor {
         let rate = self.rate.max(1);
         let seconds = |k: usize| k as f64 / rate as f64;
         let total = self.rows.iter().map(Row::end).max().unwrap_or(0).max(1);
+        // Where what Play plays is now (a sample of them all), while it plays.
+        let playhead = self.played_from.zip(self.heard).map(|(from, heard)| from + heard as usize);
+        let playing = playhead.is_some();
         let mut drop_at = 0usize;
         if !self.rows.is_empty() {
             ui.horizontal(|ui| {
-                if ui.button("Hear").on_hover_text("the rows added (only the soloed ones, if any): the part chosen, or all").clicked() {
+                if playing {
+                    if ui.button("Stop").clicked() {
+                        asks.push(Ask::Stop);
+                    }
+                } else if ui
+                    .button("Play")
+                    .on_hover_text("the rows added (only the soloed ones, if any): the part chosen, or all")
+                    .clicked()
+                {
                     let (l, r) = self.mixed(true);
                     let (a, b) = match self.part {
                         Some((a, b)) if b > a => (a.min(l.len()), b.min(l.len())),
                         _ => (0, l.len()),
                     };
+                    self.played_from = Some(a);
                     asks.push(Ask::Hear(Arc::new((l[a..b].to_vec(), r[a..b].to_vec(), rate))));
                 }
                 ui.menu_button("Edit", |ui| self.edit_menu(ui)).response.on_hover_text("also a right-click on a row");
@@ -712,7 +729,7 @@ impl Editor {
                     if bar.contains(ui.ctx().pointer_hover_pos().unwrap_or_default()) {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                     }
-                    self.paint_row(ui, k, lane, clip, bar, total, &t);
+                    self.paint_row(ui, k, lane, clip, bar, total, playhead, &t);
                 }
             });
             if let Some(k) = take_away {
@@ -742,7 +759,8 @@ impl Editor {
         }
     }
 
-    /// A row drawn: its lane, its sound (the part chosen inverted; muted, faint), its bar.
+    /// A row drawn: its lane, its sound (the part chosen inverted; muted, faint), its bar, and
+    /// where what plays is.
     #[allow(clippy::too_many_arguments)]
     fn paint_row(
         &mut self,
@@ -752,6 +770,7 @@ impl Editor {
         clip: egui::Rect,
         bar: egui::Rect,
         total: usize,
+        playhead: Option<usize>,
         t: &theme::Palette,
     ) {
         let painter = ui.painter_at(lane);
@@ -797,6 +816,12 @@ impl Editor {
                 let y = |v: f32| mid - v.clamp(-1.0, 1.0) * half * 0.45;
                 painter.line_segment([egui::pos2(x, y(hi)), egui::pos2(x, y(lo) + 0.5)], egui::Stroke::new(1.0, ink));
             }
+        }
+        if let Some(s) = playhead.filter(|&s| s <= total) {
+            // (in the part chosen, in its ink)
+            let ink = if part.is_some_and(|(a, b)| s >= a && s < b) { t.on_pick } else { t.accent };
+            let x = x_of(s);
+            painter.line_segment([egui::pos2(x, lane.top()), egui::pos2(x, lane.bottom())], egui::Stroke::new(2.0, ink));
         }
     }
 }

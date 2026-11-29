@@ -37,7 +37,8 @@ pub struct App {
     output: Option<Output>,
     output_note: String,
     player: Option<Player>,
-    preview: Option<SoundPlayer>,
+    /// A sound playing on its own: a file's (its path), or the sound editor's rows (none).
+    preview: Option<(SoundPlayer, Option<PathBuf>)>,
     /// A sound being read (in the background) to be heard.
     hearing: Option<(PathBuf, Receiver<Result<crate::sounds::Sound, String>>)>,
     page: Page,
@@ -160,6 +161,7 @@ impl App {
         self.editor = Editor::for_song(&folder);
         self.player = None;
         self.preview = None;
+        self.hearing = None;
         self.sounds = Sounds::new(&folder);
         self.files = FilesPage::new(&folder);
         self.log = Log::new(&folder);
@@ -182,6 +184,7 @@ impl App {
         self.editor.leave();
         self.player = None;
         self.preview = None;
+        self.hearing = None;
         self.options.folder = PathBuf::new();
         self.project = None;
         self.mistakes.clear();
@@ -263,7 +266,7 @@ impl App {
             || self.hearing.is_some()
             || self.recorder.is_recording()
             || self.log.is_running()
-            || self.preview.as_ref().is_some_and(|p| p.is_playing())
+            || self.preview.as_ref().is_some_and(|(p, _)| p.is_playing())
         {
             ui.ctx().request_repaint_after(Duration::from_millis(16));
         } else {
@@ -313,6 +316,7 @@ impl App {
 
     fn play(&mut self, from: f64) {
         self.preview = None;
+        self.hearing = None;
         self.player = None; // (one producer at a time: the old one stops first)
         let (Some(p), Some(out)) = (&self.project, &self.output) else { return };
         match Song::new(p, &Start::default(), None, out.rate) {
@@ -337,6 +341,17 @@ impl App {
         self.hearing = Some((path, read));
     }
 
+    /// The sound file playing on its own (or being read to be), if one is.
+    fn heard_file(&self) -> Option<PathBuf> {
+        let playing = self.preview.as_ref().filter(|(p, _)| p.is_playing()).and_then(|(_, f)| f.clone());
+        self.hearing.as_ref().map(|(f, _)| f.clone()).or(playing)
+    }
+
+    /// Where the sound editor's rows are, playing: their samples heard.
+    fn heard_rows(&self) -> Option<f64> {
+        self.preview.as_ref().filter(|(p, f)| f.is_none() && p.is_playing()).map(|(p, _)| p.heard())
+    }
+
     fn take_heard(&mut self) {
         let Some((path, read)) = &self.hearing else { return };
         let Ok(sound) = read.try_recv() else { return };
@@ -345,8 +360,8 @@ impl App {
         let Some(out) = &self.output else { return };
         match sound {
             Ok((l, r, rate)) => {
-                self.preview = Some(SoundPlayer::start(l, r, rate, out));
-                self.status = format!("hearing {}", path.strip_prefix(&self.options.folder).unwrap_or(&path).display());
+                self.preview = Some((SoundPlayer::start(l, r, rate, out), Some(path.clone())));
+                self.status = format!("playing {}", path.strip_prefix(&self.options.folder).unwrap_or(&path).display());
             }
             Err(e) => self.status = format!("{} {e}", path.display()),
         }
@@ -616,7 +631,16 @@ impl eframe::App for App {
         if self.player.as_ref().is_some_and(|p| !p.is_playing()) {
             self.player = None;
         }
+        if self.preview.as_ref().is_some_and(|(p, _)| !p.is_playing()) {
+            self.preview = None;
+            // (heard to its end: what it said is over)
+            if self.status.starts_with("playing ") {
+                self.status.clear();
+            }
+        }
         self.take_heard();
+        let heard = self.heard_file();
+        self.editor.heard = self.heard_rows();
         let mut asks = Vec::new();
         if ui.input(|i| i.key_pressed(egui::Key::Space)) && !ui.ctx().egui_wants_keyboard_input() {
             asks.push(if self.player.is_some() { Ask::Stop } else { Ask::Play { from: self.from } });
@@ -631,6 +655,7 @@ impl eframe::App for App {
             node: &mut self.node,
             pattern: &mut self.pattern,
             playhead,
+            heard: heard.as_deref(),
             asks: &mut asks,
         };
         if self.page == Page::Files {
@@ -663,6 +688,7 @@ impl eframe::App for App {
                 // At the side, whatever is open: recording, and the computer's files to copy in.
                 let from = self.from;
                 let browser = self.browser.get_or_insert_with(Browser::new);
+                browser.heard = heard.clone();
                 let recorder = &mut self.recorder;
                 egui::Panel::right("browser").resizable(true).default_size(360.0).show(ui, |ui| {
                     recorder.show(ui, from, cx.asks);
@@ -705,6 +731,7 @@ impl eframe::App for App {
                 Ask::Stop => {
                     self.player = None;
                     self.preview = None;
+                    self.hearing = None;
                     self.status = "stopped".into();
                 }
                 Ask::Preview(path) => self.preview(path),
@@ -720,9 +747,11 @@ impl eframe::App for App {
                 Ask::Hear(sound) => {
                     self.player = None;
                     self.preview = None;
+                    self.hearing = None;
                     if let Some(out) = &self.output {
                         let (l, r, rate) = (*sound).clone();
-                        self.preview = Some(SoundPlayer::start(l, r, rate, out));
+                        self.preview = Some((SoundPlayer::start(l, r, rate, out), None));
+                        self.status = "playing the rows added".into();
                     }
                 }
                 Ask::SoundEditor { empty } => {

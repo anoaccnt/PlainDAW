@@ -2,7 +2,7 @@
 //! other songs), at the side of the Files page, as svGUI's. Folders that hold none are hidden
 //! (found out in the background); a path can be typed; folders and
 //! files can be made favourites (kept next to the program: an AI sees them, and nothing else of the
-//! computer). A click hears a sound; a double-click, the button, or dragging it onto the song's
+//! computer). A click plays a sound (again, stops it); a double-click, the button, or dragging it onto the song's
 //! files copies it into the song (a sound into `sounds/`, an openDAW file into its own folder, only
 //! the file); a sound dragged onto the sound editor is a row. It only reads: the one thing it
 //! writes is the copy, in the song.
@@ -37,6 +37,8 @@ pub struct Browser {
     /// with it the old search).
     found: Option<Receiver<Found>>,
     said: Option<String>,
+    /// The sound file playing on its own (told by the app each frame).
+    pub heard: Option<PathBuf>,
 }
 
 /// Where browsing starts when there are no favourites: the person's own folder.
@@ -63,6 +65,7 @@ impl Browser {
             lasts: HashMap::new(),
             found: None,
             said: None,
+            heard: None,
         };
         b.go(&home());
         b.only_favourites = only;
@@ -161,7 +164,7 @@ impl Browser {
                 .interact(egui::Sense::click_and_drag())
                 .on_hover_text({
                     let hint = if sound {
-                        "click: hear · double-click, or drag onto the song's files: copy into the song"
+                        "click: play (again: stop) · double-click, or drag onto the song's files: copy into the song"
                     } else {
                         "double-click, or drag onto the song's files: copy into the song (only this file)"
                     };
@@ -179,7 +182,9 @@ impl Browser {
             } else if r.clicked() {
                 self.picked = Some(entry.path.clone());
                 if sound {
-                    asks.push(Ask::Preview(entry.path.clone()));
+                    // (a second press stops it)
+                    let playing = self.heard.as_deref() == Some(entry.path.as_path());
+                    asks.push(if playing { Ask::Stop } else { Ask::Preview(entry.path.clone()) });
                 }
             }
         });

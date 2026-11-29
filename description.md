@@ -30,12 +30,13 @@ folder carries the songs with it. Inside a song, the bar is kept short: "Songs" 
 pages, playing, the song's name, and one Menu with what is used now and then (Show the folder,
 Copy the reference, Link a file… or End the link, Theme ▸, the sound output). Explanations are
 hover tips, not text on the page; menus hold what is not used all the time (Editing's edits and
-saving, Recording's input, a sound's Hear, Edit, Delete); a name too long for its panel is cut
+saving, Recording's input, a sound's Play, Edit, Delete); a name too long for its panel is cut
 short, not wrapped.
 
 The window, as the vision draws it:
 
-- **Sounds** at the left: every WAV file in the project, with its length; click one to hear it.
+- **Sounds** at the left: every WAV file in the project, with its length; click one to play it
+  (again, to stop it).
 - Every panel that draws a file has a switch at the right of its first line: **code** (the file
   as it is written, lines numbered) or **view** (the file drawn). `--code` or `--view` opens every
   panel one way; otherwise the graph and the song open drawn, the pattern as code.
@@ -172,7 +173,8 @@ a file with a mistake is reported while the last good version goes on playing.
   scripts, so that every line can be edited in the views later.
 - **The window has two pages**, switched in its bar: Song (the song's sounds, the instruments, the
   commands, the song along the bottom) and Files. `open --page files` opens on Files. At the side
-  of the Song page, the song's sounds: click to hear one; right-click one to hear, edit (in the
+  of the Song page, the song's sounds: click to play one (again, to stop it); right-click one to
+  play or stop, edit (in the
   sound editor) or delete it, or Delete with the pointer over them (deleting asks first, says
   which nodes play it, and is for good). More… there shows the sound editor.
 - **A sound opens in the sound editor** (on the Files page): rows of sound, added together. New
@@ -184,8 +186,10 @@ a file with a mistake is reported while the last good version goes on playing.
   chooses a part of that row. The Edit menu (also a right-click on a row): Keep, Delete (what
   follows moves up), Silence (made silent, what follows stays: to keep the good part of each of
   several recordings), Fade in, Fade out, ±3 dB, Normalize, Reverse, on the part or the whole row.
-  Each row can be muted (not heard, not saved), soloed (heard alone), or taken away. Hear plays
-  the rows added; Undo; Save writes the rows not muted, added, as a new sound (`NAME-edit.wav`)
+  Each row can be muted (not heard, not saved), soloed (heard alone), or taken away. Play plays
+  the rows added (the part chosen, or all), and is Stop while they play; a line across the rows
+  shows where the sound is, as it is heard (the samples on their way to the sound card not yet
+  counted, and the player going on until its last one is heard); Undo; Save writes the rows not muted, added, as a new sound (`NAME-edit.wav`)
   or over the one opened (a sound of the song only, never a file elsewhere; a second click to be
   sure, the menu staying open for it; shown only for one), and then it is one row. The editor is a workshop: what it saves is
   one sound, and mixing is the song's. Each row's drawing is worked out again only when it, the width or the length
@@ -197,7 +201,8 @@ a file with a mistake is reported while the last good version goes on playing.
   - a browser of the computer's sound files and openDAW files (`.node`, `.pat`, `.lib`: from
     another song), as svGUI's: folders that hold none hidden (found out in the background), a
     path to type, Up, favourite folders and files (`[*]`, kept in `favourites.txt` next to the
-    program; shown by name, and names alike by as much of their path as tells them apart); a click hears a sound (read in the background); a
+    program; shown by name, and names alike by as much of their path as tells them apart); a click plays a sound (read in the
+    background; again, stops it); a
     double-click, the button, or dragging it onto the song's files copies it in, under a name
     not taken: a sound into `sounds/` (a WAV as it is; AIFF, FLAC, MP3 and OGG decoded, with
     symphonia, and written as WAV), a `.node` into `nodes/`, a `.pat` into `score/`, a `.lib`

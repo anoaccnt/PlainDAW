@@ -1,6 +1,6 @@
-//! The song's sounds, at the side of the Song page: every WAV file in its folder. Click one to hear
-//! it; right-click one (or Delete, the pointer over the list) to hear, edit (in the sound editor,
-//! on the Files page) or delete it.
+//! The song's sounds, at the side of the Song page: every WAV file in its folder. Click one to play
+//! it (again, to stop it); right-click one (or Delete, the pointer over the list) to play, edit (in
+//! the sound editor, on the Files page) or delete it.
 
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,8 @@ pub struct Sounds {
     folder: PathBuf,
     files: Vec<(String, PathBuf, f64)>,
     signature: u64,
-    playing: Option<PathBuf>,
+    /// The sound last clicked.
+    picked: Option<PathBuf>,
 }
 
 impl Sounds {
@@ -65,12 +66,15 @@ impl View for Sounds {
             ui.label(theme::quiet("none yet"))
                 .on_hover_text("the song's sounds are its WAV files (sounds/NAME.wav): copy, record or edit one on the Files page");
         }
-        let hint = "click: hear · right-click: more";
+        let hint = "click: play (again: stop) · right-click: more";
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             // (a name too long for the panel is cut short, not wrapped)
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
             for (rel, path, seconds) in &self.files {
-                let picked = self.playing.as_ref() == Some(path);
+                let picked = self.picked.as_ref() == Some(path);
+                let playing = cx.heard == Some(path.as_path());
+                // (a second press stops it)
+                let play = if playing { Ask::Stop } else { Ask::Preview(path.clone()) };
                 let r = ui
                     .add(egui::Button::selectable(picked, format!("{rel}  {seconds:.2} s")).truncate())
                     .interact(egui::Sense::click_and_drag())
@@ -79,12 +83,12 @@ impl View for Sounds {
                     egui::DragAndDrop::set_payload(ui.ctx(), Dragged(path.clone()));
                 }
                 if r.clicked() {
-                    self.playing = Some(path.clone());
-                    cx.asks.push(Ask::Preview(path.clone()));
+                    self.picked = Some(path.clone());
+                    cx.asks.push(play.clone());
                 }
                 r.context_menu(|ui| {
-                    if ui.add(theme::item("Hear")).clicked() {
-                        cx.asks.push(Ask::Preview(path.clone()));
+                    if ui.add(theme::item(if playing { "Stop" } else { "Play" })).clicked() {
+                        cx.asks.push(play.clone());
                     }
                     if ui.add(theme::item("Edit")).on_hover_text("in the sound editor, on the Files page").clicked() {
                         cx.asks.push(Ask::Edit(path.clone()));
@@ -98,7 +102,7 @@ impl View for Sounds {
         // Delete, the pointer over the list: the sound last clicked (once the person is sure).
         let typing = ui.ctx().egui_wants_keyboard_input();
         if !typing && ui.rect_contains_pointer(area) && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
-            if let Some(p) = self.playing.clone().filter(|p| p.is_file()) {
+            if let Some(p) = self.picked.clone().filter(|p| p.is_file()) {
                 cx.asks.push(Ask::DeleteSound(p));
             }
         }

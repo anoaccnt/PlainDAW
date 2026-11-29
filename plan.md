@@ -31,7 +31,7 @@ with a command line.
 
 ## Later, as the music asks for it
 
-- Tempo that ramps; sound that stretches with the tempo.
+- Sound that stretches with the tempo.
 - Recording, live input (MIDI, audio), outside plugins.
 
 ## Last: editing in the views

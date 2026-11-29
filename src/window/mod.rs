@@ -32,7 +32,7 @@ pub enum Ask {
         from: f64,
     },
     Stop,
-    /// Hear a sound file.
+    /// Play a sound file on its own (`Stop` stops it).
     Preview(PathBuf),
     /// Copy a file from the computer into the song: a sound into `sounds/`, an openDAW file into
     /// its own folder.
@@ -43,7 +43,7 @@ pub enum Ask {
     DropDraft(PathBuf),
     /// Delete one of the song's sounds (once the person is sure).
     DeleteSound(PathBuf),
-    /// Hear a sound (one being edited).
+    /// Play a sound on its own: the sound editor's rows.
     Hear(std::sync::Arc<crate::sounds::Sound>),
     /// Show the sound editor (on the Files page); emptied first for a new sound, unless it has
     /// changes not saved.
@@ -77,6 +77,8 @@ pub struct Cx<'a> {
     pub pattern: &'a mut String,
     /// The beat the song is at, while it plays.
     pub playhead: Option<f64>,
+    /// The sound file playing on its own, if one is.
+    pub heard: Option<&'a std::path::Path>,
     pub asks: &'a mut Vec<Ask>,
 }
 
