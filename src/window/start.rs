@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use super::theme;
 use crate::platform;
 
 /// A folder is a song when it has a song's files.
@@ -158,7 +159,7 @@ impl StartPage {
                         "A song is a folder of plain files: instruments that make sound (nodes) and commands that say what \
                          happens when (patterns). You write them, or your AI does, and the window plays every change.",
                     );
-                    ui.weak("A minimal, AI-friendly DAW.");
+                    ui.label(theme::quiet("A minimal, AI-friendly DAW."));
                     ui.add_space(24.0);
                 });
                 // The rest in a narrow column down the middle, its text to the left.
@@ -185,7 +186,7 @@ impl StartPage {
                     });
                     ui.add_space(6.0);
                     if self.songs.is_empty() {
-                        ui.weak("no songs yet");
+                        ui.label(theme::quiet("no songs yet"));
                     }
                     ui.scope(|ui| {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
@@ -201,7 +202,7 @@ impl StartPage {
                     }
                     if !self.said.is_empty() {
                         ui.add_space(12.0);
-                        ui.weak(&self.said);
+                        ui.label(theme::quiet(self.said.as_str()));
                     }
                 });
             });

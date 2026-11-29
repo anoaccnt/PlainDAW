@@ -224,7 +224,7 @@ impl App {
             let r = ui.add(
                 egui::TextEdit::singleline(&mut typed)
                     .desired_width(560.0)
-                    .hint_text("the file's whole path, as /home/me/shared/opendaw.md"),
+                    .hint_text(theme::hint("the file's whole path, as /home/me/shared/opendaw.md")),
             );
             link |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.horizontal(|ui| {
@@ -397,7 +397,7 @@ impl App {
             }
         });
         ui.separator();
-        ui.weak(format!("sound: {}", self.output_note));
+        ui.label(theme::quiet(format!("sound: {}", self.output_note)));
     }
 
     /// Another theme, shown and kept.
@@ -522,9 +522,11 @@ impl App {
             }
             ui.add(egui::DragValue::new(&mut self.from).range(0.0..=100_000.0).speed(0.25).prefix("from beat "));
             ui.checkbox(&mut self.looping, "loop");
-            if let Some(p) = &self.player {
-                ui.monospace(format!("beat {:>7.2}", p.beat()));
-            }
+            // (its room kept when nothing plays, so that the bar does not move when it starts)
+            let beat = self.player.as_ref().map(|p| format!("beat {:>7.2}", p.beat())).unwrap_or_default();
+            let font = theme::mono(theme::BODY);
+            let wide = ui.painter().layout_no_wrap("beat 0000.00".into(), font, egui::Color32::WHITE).size().x;
+            ui.add_sized([wide, ui.spacing().interact_size.y], egui::Label::new(egui::RichText::new(beat).monospace()));
             ui.separator();
             let name = self.options.folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             ui.label(name).on_hover_text(self.options.folder.display().to_string());
@@ -532,7 +534,7 @@ impl App {
             if let Some(f) = &self.link {
                 let name = f.file.file_name().unwrap_or_default().to_string_lossy().to_string();
                 let said = if f.busy() { "linked (running)" } else { "linked" };
-                ui.weak(said).on_hover_text(format!("{name}: an AI's terminal in this song's folder (Menu: End the link)"));
+                ui.label(theme::quiet(said)).on_hover_text(format!("{name}: an AI's terminal in this song's folder (Menu: End the link)"));
             }
             if !self.mistakes.is_empty() {
                 ui.separator();

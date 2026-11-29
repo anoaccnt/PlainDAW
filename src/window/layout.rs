@@ -16,11 +16,11 @@ pub struct Placed {
 }
 
 /// Columns by the longest path from a node nothing feeds; `out` alone in the last column; nodes
-/// that are not in the graph in a column of their own at the left (column 0).
+/// that are not in the graph in rows of their own below it, as wide as it (so that they do not
+/// make it wider).
 pub fn graph(p: &Project) -> Vec<Placed> {
     let wired: BTreeSet<&str> = p.edges.iter().flat_map(|e| [e.from.as_str(), e.to.as_str()]).filter(|n| *n != OUT).collect();
     let unwired: Vec<&str> = p.nodes.keys().map(|s| s.as_str()).filter(|n| !wired.contains(n)).collect();
-    let offset = usize::from(!unwired.is_empty());
     // Longest path from a source: a node's column is one more than its deepest input's.
     let mut depth: BTreeMap<&str, usize> = BTreeMap::new();
     // (sound that goes round in a circle: the wire back into a node being worked out is left out)
@@ -48,17 +48,22 @@ pub fn graph(p: &Project) -> Vec<Placed> {
     let last = depth.values().copied().max().map(|d| d + 1).unwrap_or(0);
     let mut columns: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     for n in &wired {
-        columns.entry(depth[n] + offset).or_default().push(n.to_string());
+        columns.entry(depth[n]).or_default().push(n.to_string());
     }
-    let mut out: Vec<Placed> =
-        unwired.iter().enumerate().map(|(row, n)| Placed { name: n.to_string(), column: 0, row, wired: false }).collect();
+    let rows = columns.values().map(Vec::len).max().unwrap_or(usize::from(!p.edges.is_empty()));
+    let mut out = Vec::new();
     for (column, names) in columns {
         for (row, name) in names.into_iter().enumerate() {
             out.push(Placed { name, column, row, wired: true });
         }
     }
     if !p.edges.is_empty() {
-        out.push(Placed { name: OUT.into(), column: last + offset, row: 0, wired: true });
+        out.push(Placed { name: OUT.into(), column: last, row: 0, wired: true });
+    }
+    // (as wide as the graph, `out` too; three across when there is no graph)
+    let across = if p.edges.is_empty() { 3 } else { last + 1 };
+    for (k, n) in unwired.iter().enumerate() {
+        out.push(Placed { name: n.to_string(), column: k % across, row: rows + k / across, wired: false });
     }
     out
 }
@@ -232,12 +237,17 @@ mod tests {
     use crate::starter;
 
     fn starter_project() -> Project {
+        starter_with(&[])
+    }
+
+    /// The starter song, with more files.
+    fn starter_with(more: &[(&str, &str)]) -> Project {
         // (one folder each: the tests run at the same time)
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("opendaw-layout-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        for (path, text) in starter::FILES {
+        for (path, text) in starter::FILES.iter().chain(more) {
             let full = dir.join(path);
             std::fs::create_dir_all(full.parent().unwrap()).unwrap();
             std::fs::write(full, text).unwrap();
@@ -254,6 +264,20 @@ mod tests {
         assert!(col("bass") < col("echo") && col("keys") < col("echo") && col("echo") < col("out"));
         assert_eq!(col("kick"), col("bass"));
         assert!(placed.iter().all(|p| p.wired));
+    }
+
+    #[test]
+    fn nodes_not_in_the_graph_go_below_it() {
+        let spare = "in notes\nout audio\nvoice {\n out = 0\n}\n";
+        let more: Vec<(&str, &str)> =
+            (0..4).map(|k| (["nodes/a.node", "nodes/b.node", "nodes/c.node", "nodes/d.node"][k], spare)).collect();
+        let placed = graph(&starter_with(&more));
+        let wired: Vec<&Placed> = placed.iter().filter(|p| p.wired).collect();
+        let (columns, rows) = (wired.iter().map(|p| p.column).max().unwrap() + 1, wired.iter().map(|p| p.row).max().unwrap() + 1);
+        let spare: Vec<(usize, usize)> = placed.iter().filter(|p| !p.wired).map(|p| (p.column, p.row)).collect();
+        // As wide as the graph (no wider), in the rows after it.
+        assert_eq!(spare, (0..4).map(|k| (k % columns, rows + k / columns)).collect::<Vec<_>>());
+        assert!(spare.iter().all(|&(c, _)| c < columns));
     }
 
     #[test]

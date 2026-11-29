@@ -40,7 +40,7 @@ The window, as the vision draws it:
   as it is written, lines numbered) or **view** (the file drawn). `--code` or `--view` opens every
   panel one way; otherwise the graph and the song open drawn, the pattern as code.
 - **Instruments**: the `graph` file; drawn, the graph as it wires the nodes, left to right into
-  `out`, nodes in no path apart, dotted. Below it the picked node: its knobs, and its file.
+  `out`, nodes in no path dotted, in rows under it (as wide as it, no wider). Below it the picked node: its knobs, and its file.
 - **Commands**: the pattern picked in the song below (the first it plays, at first). Drawn: what
   it plays (patterns, sounds) at the top, its notes as a piano roll, a lane for each knob it moves
   (ramps drawn in their shape), its tempo. The playhead follows the song into the pattern.
@@ -58,11 +58,13 @@ The window, as the vision draws it:
   and mistakes are listed while the last version that worked stays.
 - `--screenshot FILE.png` draws the window to a file and closes, so the views can be checked
   without a screen (and seen by an AI).
-- Two colours, like a terminal: white on black, or black on white when the system is light
-  (`--theme dark|light` to choose). All text and every line are the one ink; buttons are blocks of
-  ink, inverted under the pointer; what is picked is inverted; what matters less is thinner or
-  dotted, never grey. Colour only for the playhead (amber) and mistakes (red). One monospace
-  face, square corners.
+- Sharp: white on black, or black on white when the system is light (`--theme sharp-dark|sharp-light`
+  to choose). Text and every line are the one ink; buttons are blocks of ink, inverted under the
+  pointer; what matters less is thinner, dotted or slanted (a hint, what is not there yet), never
+  grey, and nothing fades. A few vivid colours, each at least 7:1 on the ground: cyan (dark) or
+  blue (light) for what is picked, with the ground's colour on it; green for what sounds; amber
+  for the playhead; red for mistakes; the code's words, numbers, quoted text and comments. One
+  monospace face, square corners.
 
 `render`, `measure` and `play` can also play a single pattern, listen to one node inside the
 song, or play one node alone on one note (`--node bass --note A1`), which is how a sound is
@@ -204,7 +206,7 @@ a file with a mistake is reported while the last good version goes on playing.
 - **The Files page is the song as code.** At its side every file of the song as a tree (New →
   Sound, or File… for any path inside the song, not a sound; right-click to delete, asking
   first); a sound opens in the sound editor (above), any other text file in the code editor: line numbers, the languages' words,
-  numbers, quoted text and comments in colour (Soft; Terminal stays one ink), the open file's
+  numbers, quoted text and comments in colour (as in every view that shows code), the open file's
   mistakes above it and marked on their lines (`8!`). Ctrl+S saves (the tree marks a file not
   saved with `*`); the window plays it at once. Ctrl+wheel (or a pinch) over the code makes it
   larger or smaller, about a point a notch, as a code editor does; the size is kept in
@@ -286,13 +288,15 @@ a file with a mistake is reported while the last good version goes on playing.
 - **The look is one file** (`window/theme.rs`): the palettes, the type, egui's style for both
   shades, and how a button and a text field are drawn (egui's widget themes, behind its
   `experimental` feature: if a later egui changes them, only this file follows). Two looks, each
-  dark or light (or as the system has it): Terminal, the two colours (the default), and Soft,
-  rounder and gentler on the eyes (charcoal or warm paper, boxes a shade off the ground, quieter
-  lines, muted blue for what is picked, green for what sounds). Views take colours by role
-  (text, line, faint, boxes, pick, button, content, roundness), never from a look, so Terminal
-  draws as it did. Picked in the bar or on the start page, kept in `settings.txt` next to the
-  program; `--theme` names one (`terminal`, `dark`, `light`, `soft`, `soft-dark`,
-  `soft-light`). A test holds the contrast (21:1 for Terminal's ink; Soft's text between 7:1 and
+  dark or light (or as the system has it): Sharp, high contrast (the default), and Soft, rounder
+  and gentler on the eyes (charcoal or warm paper, boxes a shade off the ground, quieter lines,
+  muted blue for what is picked, green for what sounds). Views take colours by role (text, line,
+  faint, boxes, pick, button, content, code, roundness), never from a look. What cannot be used
+  now is not shown, rather than greyed out (Save without changes, the part's edits without a
+  part, Copy with nothing picked); a submenu is an item like the others. Picked in the bar or on
+  the start page, kept in `settings.txt` next to the program; `--theme` names one (`sharp`,
+  `sharp-dark`, `sharp-light`, `soft`, `soft-dark`, `soft-light`). A test holds the contrast
+  (21:1 for Sharp's ink, 7:1 for its colours and on what is picked; Soft's text between 7:1 and
   15:1, its colours and what is picked readable).
 - **Tools are not instruments or commands**: edits done once, over the files. A sound is written
   next to the old one (never over it, unless asked); `quantize` edits a pattern's times in place

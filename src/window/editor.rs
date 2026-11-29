@@ -394,29 +394,32 @@ impl Editor {
             clicked
         };
         if let Some(row) = self.rows.get(self.current) {
-            ui.weak(format!("row: {}", row.name));
+            ui.label(theme::quiet(format!("row: {}", row.name)));
         }
-        let r = ui.add_enabled(part, theme::item("Keep the part")).on_hover_text("cut the rest of the row away");
-        if done(ui, r) {
-            self.edit("kept the part", |row, rate, a, b| {
-                (row.left, row.right) = tools::keep(&row.left, &row.right, rate, a, b);
-                row.at += a;
-                None
-            });
-        }
-        let r = ui.add_enabled(part, theme::item("Delete the part")).on_hover_text("taken out: what follows moves up");
-        if done(ui, r) {
-            self.edit("took the part out", |row, rate, a, b| {
-                (row.left, row.right) = tools::take_out(&row.left, &row.right, rate, a, b);
-                None
-            });
-        }
-        let r = ui.add_enabled(part, theme::item("Silence the part")).on_hover_text("made silent: what follows stays where it is");
-        if done(ui, r) {
-            self.edit("silenced the part", |row, _, a, b| {
-                tools::silence(&mut row.left, &mut row.right, a, b);
-                Some((a, b))
-            });
+        // (the part's edits only with a part chosen: what cannot be used is not shown)
+        if part {
+            let r = ui.add(theme::item("Keep the part")).on_hover_text("cut the rest of the row away");
+            if done(ui, r) {
+                self.edit("kept the part", |row, rate, a, b| {
+                    (row.left, row.right) = tools::keep(&row.left, &row.right, rate, a, b);
+                    row.at += a;
+                    None
+                });
+            }
+            let r = ui.add(theme::item("Delete the part")).on_hover_text("taken out: what follows moves up");
+            if done(ui, r) {
+                self.edit("took the part out", |row, rate, a, b| {
+                    (row.left, row.right) = tools::take_out(&row.left, &row.right, rate, a, b);
+                    None
+                });
+            }
+            let r = ui.add(theme::item("Silence the part")).on_hover_text("made silent: what follows stays where it is");
+            if done(ui, r) {
+                self.edit("silenced the part", |row, _, a, b| {
+                    tools::silence(&mut row.left, &mut row.right, a, b);
+                    Some((a, b))
+                });
+            }
         }
         ui.separator();
         let edits: [(&str, &str, RowEdit); 6] = [
@@ -441,6 +444,9 @@ impl Editor {
     }
 
     fn undo_last(&mut self) {
+        if self.undo.is_empty() {
+            self.said = Some("nothing to undo".into());
+        }
         if let Some(rows) = self.undo.pop() {
             self.rows = rows;
             self.versions += 1;
@@ -472,15 +478,18 @@ impl Editor {
             self.save(song, false);
             ui.close();
         }
-        // (only a sound of the song can be saved over)
-        let Some(ours) =
-            self.file.as_ref().filter(|f| f.starts_with(song)).map(|f| f.strip_prefix(song).unwrap_or(f).display().to_string())
+        // (only a sound of the song can be saved over, and only with changes)
+        let Some(ours) = self
+            .file
+            .as_ref()
+            .filter(|f| f.starts_with(song) && self.changed)
+            .map(|f| f.strip_prefix(song).unwrap_or(f).display().to_string())
         else {
             return;
         };
         let armed = waiting(self.armed);
         let label = if armed { format!("Sure? Over {ours}") } else { format!("Over {ours}") };
-        if ui.add_enabled(self.changed, theme::item(label)).on_hover_text("the nodes that play it hear the new one").clicked() {
+        if ui.add(theme::item(label)).on_hover_text("the nodes that play it hear the new one").clicked() {
             if armed {
                 self.armed = None;
                 self.save(song, true);
@@ -556,7 +565,9 @@ impl Editor {
             ui.heading("Sound");
             match &name {
                 Some(n) => ui.label(n.as_str()),
-                None => ui.weak("drop a sound here").on_hover_text("from the computer (at the side) or the song's files; or record one"),
+                None => ui
+                    .label(theme::quiet("drop a sound here"))
+                    .on_hover_text("from the computer (at the side) or the song's files; or record one"),
             };
         });
         let rate = self.rate.max(1);
@@ -574,7 +585,7 @@ impl Editor {
                     asks.push(Ask::Hear(Arc::new((l[a..b].to_vec(), r[a..b].to_vec(), rate))));
                 }
                 ui.menu_button("Edit", |ui| self.edit_menu(ui)).response.on_hover_text("also a right-click on a row");
-                if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo")).clicked() {
+                if ui.button("Undo").clicked() {
                     self.undo_last();
                 }
                 // (open until a click outside: "Over …" asks for a second click, there)
@@ -584,10 +595,10 @@ impl Editor {
                     self.close();
                     return;
                 }
-                ui.weak(match self.part {
+                ui.label(theme::quiet(match self.part {
                     Some((a, b)) if b > a => format!("{:.3} - {:.3} s ({:.3} s)", seconds(a), seconds(b), seconds(b - a)),
                     _ => format!("{:.3} s · {} row{}", seconds(total), self.rows.len(), if self.rows.len() == 1 { "" } else { "s" }),
-                })
+                }))
                 .on_hover_text("drag across a row to choose a part; drag the bar along its top to move it; drop a sound to add a row");
             });
         }
@@ -603,7 +614,7 @@ impl Editor {
                         choice = Some(false);
                     }
                 } else {
-                    ui.weak("Save writes it again");
+                    ui.label(theme::quiet("Save writes it again"));
                 }
             });
             match choice {
@@ -622,8 +633,11 @@ impl Editor {
         if !self.rows.is_empty() {
             let names = 120.0;
             let lanes = ui.available_rect_before_wrap();
-            let height = (lanes.height() / self.rows.len() as f32).clamp(56.0, 240.0);
-            let width = (lanes.width() - names).max(40.0);
+            // (the rows and the gaps between them fill the room, and no more: nothing to scroll)
+            let n = self.rows.len() as f32;
+            let height = ((lanes.height() - ui.spacing().item_spacing.y * (n - 1.0)) / n).clamp(56.0, 240.0);
+            // (clear of the scroll bar's room, so that each lane's right side shows)
+            let width = (lanes.width() - names - ui.spacing().scroll.allocated_width()).max(40.0);
             let sample_at = |x: f32| (((x - lanes.left() - names) / width).clamp(0.0, 1.0) as f64 * total as f64) as usize;
             if let Some(p) = ui.ctx().pointer_latest_pos() {
                 drop_at = sample_at(p.x);

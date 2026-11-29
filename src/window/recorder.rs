@@ -76,7 +76,11 @@ impl RecordPanel {
             let fill = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * part, rect.height()));
             ui.painter().rect_filled(fill, t.round.min(7.0), if self.level > 1.0 { t.bad } else { t.content });
             ui.painter().rect_stroke(rect, t.round.min(7.0), egui::Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
-            ui.add_enabled_ui(!busy, |ui| {
+            // (the input is not changed while it records: the options are not shown then)
+            ui.scope(|ui| {
+                if busy {
+                    ui.set_invisible();
+                }
                 let input = self.input.clone().unwrap_or_else(|| "the system's input".into());
                 ui.menu_button("Options", |ui| {
                     ui.menu_button(format!("Input: {input}"), |ui| {
@@ -91,7 +95,7 @@ impl RecordPanel {
                             }
                         }
                         if inputs.is_empty() {
-                            ui.weak("no sound card inputs found");
+                            ui.label(theme::quiet("no sound card inputs found"));
                         }
                     });
                     ui.checkbox(&mut self.with_song, "With the song")

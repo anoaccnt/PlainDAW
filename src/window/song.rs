@@ -55,7 +55,7 @@ impl View for Song {
             .on_hover_text("every pattern: those inside another, or played by none, too");
         });
         if self.mode == Mode::Code {
-            show_code(ui, "song code", self.text.read(ui, project.root.join(&file)), f32::INFINITY);
+            show_code(ui, "song code", self.text.read(ui, project.root.join(&file)), f32::INFINITY, &file);
             return;
         }
         // A row for each pattern the song plays, in the order they first play (the others are in

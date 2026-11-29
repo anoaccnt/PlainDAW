@@ -242,7 +242,7 @@ impl FilesPage {
         });
         ui.separator();
         if let Some(typed) = &mut self.naming {
-            let r = ui.add(egui::TextEdit::singleline(typed).hint_text("nodes/lead.node").desired_width(f32::INFINITY));
+            let r = ui.add(egui::TextEdit::singleline(typed).hint_text(theme::hint("nodes/lead.node")).desired_width(f32::INFINITY));
             // (the keys go to it once, when it opens; a click elsewhere takes them, and closes it
             // when nothing was typed)
             if std::mem::take(&mut self.focus_naming) {
@@ -288,7 +288,7 @@ impl FilesPage {
                 ui.horizontal(|ui| {
                     ui.add_space(depth as f32 * 14.0);
                     if folder {
-                        ui.weak(format!("{name}/"));
+                        ui.label(theme::quiet(format!("{name}/")));
                         return;
                     }
                     let (draft, missing) = (unsaved.contains(&rel), self.missing.contains(&rel));
@@ -341,7 +341,7 @@ impl FilesPage {
         let t = theme::palette(ui);
         let Some(o) = &mut self.open else {
             ui.add_space(8.0);
-            ui.weak("pick a file at the side");
+            ui.label(theme::quiet("pick a file at the side"));
             return;
         };
         let rel = o.path.strip_prefix(&self.folder).unwrap_or(&o.path).to_string_lossy().replace('\\', "/");
@@ -350,11 +350,12 @@ impl FilesPage {
         ui.horizontal(|ui| {
             ui.heading(&rel);
             if changed {
-                ui.weak("not saved");
+                ui.label(theme::quiet("not saved"));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 close = ui.button("Close").on_hover_text("its changes stay, not saved, to come back to").clicked();
-                save = ui.add_enabled(changed, egui::Button::new("Save")).on_hover_text("Ctrl+S: the window plays it at once").clicked();
+                // (only with changes: what cannot be used is not shown)
+                save = changed && ui.button("Save").on_hover_text("Ctrl+S: the window plays it at once").clicked();
             });
         });
         if let Some(theirs) = o.theirs.clone() {
@@ -476,7 +477,7 @@ fn place(tree: &mut Vec<(String, PathBuf, bool, usize)>, rel: &str, root: &Path)
 }
 
 /// A file's text in colour: the words of its language, numbers, text in quotes, comments.
-fn colour(text: &str, font: &egui::FontId, t: &theme::Palette, file: &str) -> LayoutJob {
+pub(crate) fn colour(text: &str, font: &egui::FontId, t: &theme::Palette, file: &str) -> LayoutJob {
     const NODE: &[&str] = &[
         "in",
         "out",

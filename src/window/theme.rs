@@ -1,11 +1,12 @@
 //! The look. Two of them, each dark or light (as the system has it, or as picked; kept in
 //! `settings.txt` next to the program):
 //!
-//! - Terminal: two colours. A ground and an ink: white on black, or (light) black on white, the
-//!   same two swapped. All text is the ink, and so is every line that sets panels or boxes apart;
-//!   a button is a block of ink with its text in the ground; what is picked is inverted. No greys:
-//!   what matters less is drawn thinner or dotted, never fainter. Colour only for the two things
-//!   that need it: the playhead, and a mistake.
+//! - Sharp: high contrast, square. A ground and an ink: white on black, or (light) black on white,
+//!   the same two swapped. Text is the ink, and so is every line that sets panels or boxes apart;
+//!   a button is a block of ink with its text in the ground. No greys: what matters less is drawn
+//!   thinner or dotted, never fainter. A few vivid colours, each at least 7:1 on the ground: what
+//!   is picked (with the ground's colour on it), what sounds, the playhead, a mistake, and the
+//!   code's words, numbers, quoted text and comments.
 //! - Soft: rounder and gentler on the eyes. A ground that is not quite black (or white), text that
 //!   is not quite white (or black), boxes a shade off the ground, lines that are quieter than the
 //!   text, and a few muted colours: blue for what is picked, green for what sounds (notes, a
@@ -54,31 +55,66 @@ pub struct Palette {
     pub round: f32,
 }
 
-const fn terminal(bg: Color32, fg: Color32, accent: Color32, bad: Color32) -> Palette {
+/// Sharp's colours: what is picked, what sounds, the playhead, a mistake, and the code's.
+struct Vivid {
+    pick: Color32,
+    content: Color32,
+    accent: Color32,
+    bad: Color32,
+    word: Color32,
+    quoted: Color32,
+    comment: Color32,
+}
+
+const fn sharp(bg: Color32, fg: Color32, c: Vivid) -> Palette {
     Palette {
         bg,
         fg,
-        accent,
-        bad,
+        accent: c.accent,
+        bad: c.bad,
         line: fg,
         faint: fg,
         boxes: bg,
-        pick: fg,
+        pick: c.pick,
         on_pick: bg,
         button: fg,
         on_button: bg,
-        content: fg,
-        word: fg,
-        number: fg,
-        quoted: fg,
-        comment: fg,
+        content: c.content,
+        word: c.word,
+        number: c.content,
+        quoted: c.quoted,
+        comment: c.comment,
         round: 0.0,
     }
 }
 
-pub const DARK: Palette = terminal(Color32::BLACK, Color32::WHITE, Color32::from_rgb(255, 176, 0), Color32::from_rgb(255, 85, 85));
+pub const DARK: Palette = sharp(
+    Color32::BLACK,
+    Color32::WHITE,
+    Vivid {
+        pick: Color32::from_rgb(0x00, 0xd7, 0xff),
+        content: Color32::from_rgb(0x44, 0xff, 0x88),
+        accent: Color32::from_rgb(0xff, 0xb0, 0x00),
+        bad: Color32::from_rgb(0xff, 0x6b, 0x6b),
+        word: Color32::from_rgb(0x6c, 0xb6, 0xff),
+        quoted: Color32::from_rgb(0xff, 0xd7, 0x5f),
+        comment: Color32::from_rgb(0xc7, 0x92, 0xea),
+    },
+);
 
-pub const LIGHT: Palette = terminal(Color32::WHITE, Color32::BLACK, Color32::from_rgb(190, 90, 0), Color32::from_rgb(200, 0, 0));
+pub const LIGHT: Palette = sharp(
+    Color32::WHITE,
+    Color32::BLACK,
+    Vivid {
+        pick: Color32::from_rgb(0x00, 0x4b, 0xbd),
+        content: Color32::from_rgb(0x00, 0x5f, 0x24),
+        accent: Color32::from_rgb(0x8a, 0x45, 0x00),
+        bad: Color32::from_rgb(0xb0, 0x00, 0x00),
+        word: Color32::from_rgb(0x00, 0x40, 0xb0),
+        quoted: Color32::from_rgb(0x7a, 0x4a, 0x00),
+        comment: Color32::from_rgb(0x6a, 0x1b, 0x9a),
+    },
+);
 
 pub const SOFT_DARK: Palette = Palette {
     bg: Color32::from_rgb(0x23, 0x26, 0x2e),
@@ -124,7 +160,7 @@ pub const SOFT_LIGHT: Palette = Palette {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Look {
     #[default]
-    Terminal,
+    Sharp,
     Soft,
 }
 
@@ -146,21 +182,21 @@ pub struct Choice {
 
 impl Choice {
     pub const ALL: [Choice; 6] = [
-        Choice { look: Look::Terminal, shade: Shade::System },
-        Choice { look: Look::Terminal, shade: Shade::Dark },
-        Choice { look: Look::Terminal, shade: Shade::Light },
+        Choice { look: Look::Sharp, shade: Shade::System },
+        Choice { look: Look::Sharp, shade: Shade::Dark },
+        Choice { look: Look::Sharp, shade: Shade::Light },
         Choice { look: Look::Soft, shade: Shade::System },
         Choice { look: Look::Soft, shade: Shade::Dark },
         Choice { look: Look::Soft, shade: Shade::Light },
     ];
 
-    /// As it is written (in `settings.txt`, after `--theme`): `terminal`, `dark`, `light`,
-    /// `soft`, `soft-dark`, `soft-light`.
+    /// As it is written (in `settings.txt`, after `--theme`): `sharp`, `sharp-dark`,
+    /// `sharp-light`, `soft`, `soft-dark`, `soft-light`.
     pub fn name(self) -> &'static str {
         match (self.look, self.shade) {
-            (Look::Terminal, Shade::System) => "terminal",
-            (Look::Terminal, Shade::Dark) => "dark",
-            (Look::Terminal, Shade::Light) => "light",
+            (Look::Sharp, Shade::System) => "sharp",
+            (Look::Sharp, Shade::Dark) => "sharp-dark",
+            (Look::Sharp, Shade::Light) => "sharp-light",
             (Look::Soft, Shade::System) => "soft",
             (Look::Soft, Shade::Dark) => "soft-dark",
             (Look::Soft, Shade::Light) => "soft-light",
@@ -174,9 +210,9 @@ impl Choice {
     /// As the picker says it.
     pub fn said(self) -> &'static str {
         match (self.look, self.shade) {
-            (Look::Terminal, Shade::System) => "terminal, as the system",
-            (Look::Terminal, Shade::Dark) => "terminal, dark",
-            (Look::Terminal, Shade::Light) => "terminal, light",
+            (Look::Sharp, Shade::System) => "sharp, as the system",
+            (Look::Sharp, Shade::Dark) => "sharp, dark",
+            (Look::Sharp, Shade::Light) => "sharp, light",
             (Look::Soft, Shade::System) => "soft, as the system",
             (Look::Soft, Shade::Dark) => "soft, dark",
             (Look::Soft, Shade::Light) => "soft, light",
@@ -191,14 +227,14 @@ fn look() -> Look {
     if LOOK.load(Ordering::Relaxed) == 1 {
         Look::Soft
     } else {
-        Look::Terminal
+        Look::Sharp
     }
 }
 
 pub fn of(look: Look, dark: bool) -> Palette {
     match (look, dark) {
-        (Look::Terminal, true) => DARK,
-        (Look::Terminal, false) => LIGHT,
+        (Look::Sharp, true) => DARK,
+        (Look::Sharp, false) => LIGHT,
         (Look::Soft, true) => SOFT_DARK,
         (Look::Soft, false) => SOFT_LIGHT,
     }
@@ -238,7 +274,7 @@ pub fn set_setting(name: &str, value: &str) -> Result<(), String> {
     std::fs::write(&file, lines.join("\n") + "\n").map_err(|e| format!("{} could not be written: {e}", file.display()))
 }
 
-/// The theme kept (terminal, as the system, when none).
+/// The theme kept (sharp, as the system, when none).
 pub fn kept() -> Choice {
     setting("theme").and_then(|v| Choice::parse(&v)).unwrap_or_default()
 }
@@ -246,6 +282,17 @@ pub fn kept() -> Choice {
 /// Keeps a theme.
 pub fn keep(choice: Choice) -> Result<(), String> {
     set_setting("theme", choice.name())
+}
+
+/// Text that says less than the rest (what is not there yet, a hint): slanted, so that it never
+/// reads as content, in Sharp too where it keeps the ink.
+pub fn quiet(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text).weak().italics()
+}
+
+/// What an empty field takes, shown in it: slanted, so that it does not read as typed.
+pub fn hint(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text).italics()
 }
 
 /// An item of a menu: its text alone, framed only under the pointer.
@@ -308,15 +355,18 @@ fn apply(style: &mut egui::Style, p: Palette, dark: bool) {
     .into();
     style.spacing.item_spacing = egui::vec2(8.0, 5.0);
     style.spacing.button_padding = egui::vec2(8.0, 3.0);
-    // (terminal: the scroll bar in ink; soft: a shade off the ground)
-    style.spacing.scroll = ScrollStyle { foreground_color: p.round == 0.0, ..ScrollStyle::thin() };
-    style.animation_time = 0.0; // (a terminal does not fade: things are there, or not)
+    // (sharp: the scroll bar in ink, and what goes on past a scroll area's edge not faded into
+    // grey; soft: a shade off the ground, the edges faded)
+    let sharp = p.round == 0.0;
+    let fade = egui::style::ScrollFadeStyle { strength: if sharp { 0.0 } else { 0.5 }, ..Default::default() };
+    style.spacing.scroll = ScrollStyle { foreground_color: sharp, fade, ..ScrollStyle::thin() };
+    style.animation_time = 0.0; // (nothing fades: things are there, or not)
     let soft = p.round > 0.0;
     let round = CornerRadius::same(p.round as u8);
     let v = &mut style.visuals;
     v.dark_mode = dark;
     v.override_text_color = None;
-    v.weak_text_color = Some(if soft { p.faint } else { p.fg }); // (terminal: one ink, nothing said in grey)
+    v.weak_text_color = Some(if soft { p.faint } else { p.fg }); // (sharp: one ink, nothing said in grey)
     v.panel_fill = p.bg;
     v.window_fill = if soft { p.boxes } else { p.bg };
     v.extreme_bg_color = if soft { p.boxes } else { p.bg };
@@ -332,13 +382,13 @@ fn apply(style: &mut egui::Style, p: Palette, dark: bool) {
     v.window_shadow =
         if soft { Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(60) } } else { Shadow::NONE };
     v.popup_shadow = if soft { Shadow { offset: [0, 2], blur: 8, spread: 0, color: Color32::from_black_alpha(50) } } else { Shadow::NONE };
-    v.selection.bg_fill = p.pick; // (what is picked, and picked text: terminal inverts)
+    v.selection.bg_fill = p.pick; // (what is picked, and picked text: in the ground's colour on it)
     v.selection.stroke = Stroke::new(1.0, p.on_pick);
     v.text_cursor.stroke = Stroke::new(2.0, if soft { p.pick } else { p.fg });
     v.striped = false;
     v.button_frame = true;
     let w = &mut v.widgets;
-    // Terminal: ink on the ground, with a line of ink around what can be used; buttons are
+    // Sharp: ink on the ground, with a line of ink around what can be used; buttons are
     // inverted on top of this (by `Widgets`), the rest (a checkbox, a field, a scroll bar) stays
     // like this. Soft: buttons a shade off the ground, lighter under the pointer, no lines round
     // them; the lines between panels quieter than the text.
@@ -373,7 +423,7 @@ fn apply(style: &mut egui::Style, p: Palette, dark: bool) {
     }
 }
 
-/// Buttons, in the terminal look: a block of ink with the text in the ground; under the pointer,
+/// Buttons, in the sharp look: a block of ink with the text in the ground; under the pointer,
 /// the other way round, so it is plain which one a click goes to. A button that marks a choice
 /// (one of a list) is inverted only when it is the one chosen. A text field keeps its line of ink
 /// when it has the cursor (egui would draw it in the selection's colour, which is the ground). In
@@ -383,12 +433,15 @@ struct Widgets;
 impl StyleProvider<ButtonStyle> for Widgets {
     fn style(&mut self, args: &StyleArgs<'_>) -> ButtonStyle {
         let mut s = StyleProvider::<ButtonStyle>::style(&mut DefaultStyle, args);
-        // (a drop-down is a choice too: a line round it, its arrow in ink)
+        // (a drop-down is a choice too: a line round it, its arrow in ink; so is anything in a
+        // menu, as a submenu's item: an item like the others)
         let choice = [Button::CLASS_SELECTED, Button::CLASS_HIDE_FRAME_WHEN_INACTIVE, Button::CLASS_NO_FRAME, egui::ComboBox::CLASS]
             .iter()
-            .any(|c| args.classes.has_class(c));
-        if look() == Look::Terminal && !choice && matches!(args.state, WidgetState::Inactive | WidgetState::Active) {
-            let p = of(Look::Terminal, args.style.visuals.dark_mode);
+            .any(|c| args.classes.has_class(c))
+            || args.stack.contained_in(egui::UiKind::Menu)
+            || args.stack.contained_in(egui::UiKind::Popup);
+        if look() == Look::Sharp && !choice && matches!(args.state, WidgetState::Inactive | WidgetState::Active) {
+            let p = of(Look::Sharp, args.style.visuals.dark_mode);
             s.atom_layout.frame.fill = p.button;
             s.atom_layout.text_style.color = p.on_button;
         }
@@ -400,7 +453,7 @@ impl StyleProvider<TextEditStyle> for Widgets {
     fn style(&mut self, args: &StyleArgs<'_>) -> TextEditStyle {
         let mut s = StyleProvider::<TextEditStyle>::style(&mut DefaultStyle, args);
         let p = of(look(), args.style.visuals.dark_mode);
-        s.atom_layout.frame.stroke.color = if look() == Look::Terminal { p.fg } else { p.faint };
+        s.atom_layout.frame.stroke.color = if look() == Look::Sharp { p.fg } else { p.faint };
         s
     }
 }
@@ -409,7 +462,8 @@ impl StyleProvider<TextEditStyle> for Widgets {
 mod tests {
     use super::*;
 
-    /// The ink on the ground is as far apart as it gets; the two colours read on it too.
+    /// The ink on the ground is as far apart as it gets; Sharp's colours are AAA on it (and its
+    /// ground on what is picked).
     #[test]
     fn contrast() {
         let luminance = |c: Color32| {
@@ -429,8 +483,10 @@ mod tests {
         };
         for p in [DARK, LIGHT] {
             assert_eq!(ratio(p.fg, p.bg), 21.0);
-            assert!(ratio(p.accent, p.bg) >= 4.5, "{:?}", p.accent); // (WCAG's AA for text)
-            assert!(ratio(p.bad, p.bg) >= 4.5, "{:?}", p.bad);
+            for c in [p.pick, p.content, p.accent, p.bad, p.word, p.number, p.quoted, p.comment] {
+                assert!(ratio(c, p.bg) >= 7.0, "{c:?} {}", ratio(c, p.bg)); // (WCAG's AAA for text)
+            }
+            assert!(ratio(p.on_pick, p.pick) >= 7.0);
         }
         assert_eq!((DARK.bg, DARK.fg), (LIGHT.fg, LIGHT.bg)); // (light is dark, swapped)
                                                               // Soft: gentler, still easy to read (AAA for text, AA for the colours and on what is picked).

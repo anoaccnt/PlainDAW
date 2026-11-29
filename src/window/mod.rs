@@ -190,14 +190,21 @@ impl FileText {
     }
 }
 
-/// A file's text as code: its lines numbered (a mistake says where by line), never wrapped. At
-/// most `max_height` tall (shrunk to the text), or all the room there is when that is infinite.
-pub(crate) fn show_code(ui: &mut egui::Ui, id: &str, text: &str, max_height: f32) {
+/// A file's text as code, in colour as in the Files page's editor (`file` says its language): its
+/// lines numbered (a mistake says where by line), never wrapped. At most `max_height` tall
+/// (shrunk to the text), or all the room there is when that is infinite.
+pub(crate) fn show_code(ui: &mut egui::Ui, id: &str, text: &str, max_height: f32, file: &str) {
     let area = egui::ScrollArea::both().id_salt(id).max_height(max_height).auto_shrink([false, max_height.is_finite()]);
+    let t = theme::palette(ui);
     area.show(ui, |ui| {
-        let width = text.lines().count().max(1).to_string().len();
-        let numbered: String = text.lines().enumerate().map(|(i, line)| format!("{:>width$} │ {line}\n", i + 1)).collect();
-        ui.add(egui::Label::new(egui::RichText::new(numbered).monospace()).wrap_mode(egui::TextWrapMode::Extend));
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let width = text.lines().count().max(1).to_string().len();
+            let numbers: String = (1..=text.lines().count().max(1)).map(|i| format!("{i:>width$} │ \n")).collect();
+            ui.add(egui::Label::new(egui::RichText::new(numbers).monospace().color(t.faint)).wrap_mode(egui::TextWrapMode::Extend));
+            let job = files::colour(text, &theme::mono(theme::BODY), &t, file);
+            ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
+        });
     });
 }
 

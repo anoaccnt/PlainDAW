@@ -48,7 +48,7 @@ impl View for Commands {
             return;
         };
         if self.mode == Mode::Code {
-            show_code(ui, "pattern code", self.text.read(ui, project.root.join(file)), f32::INFINITY);
+            show_code(ui, "pattern code", self.text.read(ui, project.root.join(&file)), f32::INFINITY, &file);
             return;
         }
         let d: Drawn = pattern(project, cx.pattern);

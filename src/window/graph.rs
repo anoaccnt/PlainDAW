@@ -104,8 +104,10 @@ impl Graph {
                     clicked = Some(p.name.clone());
                 }
             }
-            if placed.iter().any(|p| !p.wired) {
-                painter.text(origin - vec2(0.0, 2.0), Align2::LEFT_BOTTOM, "dotted: not in the graph", theme::mono(theme::SMALL), t.faint);
+            // (over the first of those not in the graph, in the gap above it)
+            if let Some(first) = placed.iter().find(|p| !p.wired) {
+                let at = rect_of(first, origin).left_top() - vec2(0.0, 3.0);
+                painter.text(at, Align2::LEFT_BOTTOM, "dotted: not in the graph", theme::mono(theme::SMALL), t.faint);
             }
             if let Some(name) = clicked {
                 *cx.node = Some(name);
@@ -132,7 +134,7 @@ impl View for Graph {
         let size = vec2(columns as f32 * (BOX.x + GAP_X) + 16.0, rows as f32 * (BOX.y + GAP_Y) + 28.0);
         let height = (ui.available_height() * 0.5).max(160.0);
         if self.mode == Mode::Code {
-            show_code(ui, "graph code", self.graph.read(ui, project.root.join("graph")), height);
+            show_code(ui, "graph code", self.graph.read(ui, project.root.join("graph")), height, "graph");
         } else {
             Self::drawn(ui, cx, project, &placed, size, height);
         }
@@ -162,6 +164,6 @@ impl View for Graph {
         }
         // The file itself: the node is what it says.
         ui.separator();
-        show_code(ui, "source", self.node.read(ui, project.root.join(&node.file)), f32::INFINITY);
+        show_code(ui, "source", self.node.read(ui, project.root.join(&node.file)), f32::INFINITY, &node.file);
     }
 }

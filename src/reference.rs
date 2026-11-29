@@ -491,7 +491,7 @@ Examples:
   `--null` plays nowhere (for a machine without a sound card). `opendaw devices` lists the outputs.
 - `opendaw` alone (or a double-click on the program): the window, on its start page: the songs in
   the `songs` folder next to the program, a new one, any other folder.
-- `opendaw open FOLDER [--play] [--from BEAT] [--pattern NAME] [--node NAME] [--code|--view] [--theme dark|light] [--link FILE]`:
+- `opendaw open FOLDER [--play] [--from BEAT] [--pattern NAME] [--node NAME] [--code|--view] [--theme sharp|soft|sharp-dark|sharp-light|soft-dark|soft-light] [--link FILE]`:
   the window, the files drawn and played, again whenever one changes. `--screenshot FILE.png` draws
   the window to a file and closes: a way to look at the views without a screen. `--link FILE`
   links a file to the song: a terminal in its folder for an AI that has only that file.

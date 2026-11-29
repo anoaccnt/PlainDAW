@@ -62,7 +62,7 @@ impl View for Sounds {
         });
         ui.separator();
         if self.files.is_empty() {
-            ui.weak("none yet")
+            ui.label(theme::quiet("none yet"))
                 .on_hover_text("the song's sounds are its WAV files (sounds/NAME.wav): copy, record or edit one on the Files page");
         }
         let hint = "click: hear · right-click: more";

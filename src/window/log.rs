@@ -233,7 +233,8 @@ impl Log {
         egui::ScrollArea::vertical().id_salt("log").auto_shrink([false, false]).stick_to_bottom(true).show(&mut ui_list, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
             if self.entries.is_empty() {
-                ui.weak("nothing yet").on_hover_text("what the AI runs through the linked file, the files that change, the mistakes");
+                ui.label(theme::quiet("nothing yet"))
+                    .on_hover_text("what the AI runs through the linked file, the files that change, the mistakes");
             }
             for e in self.entries.iter_mut() {
                 let who = match e.who {
@@ -266,15 +267,13 @@ impl Log {
         let ui = &mut ui_line;
         ui.monospace("$");
         let busy = self.running.is_some();
-        let r = ui.add_enabled(
-            !busy,
-            egui::TextEdit::singleline(&mut self.typed).desired_width(f32::INFINITY).hint_text(if busy {
-                "running…"
-            } else {
-                "ls, cat FILE, opendaw check ."
-            }),
-        );
-        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.typed.trim().is_empty() {
+        // (while one runs, the next can be typed: Enter waits for it)
+        let r = ui.add(egui::TextEdit::singleline(&mut self.typed).desired_width(f32::INFINITY).hint_text(theme::hint(if busy {
+            "running…"
+        } else {
+            "ls, cat FILE, opendaw check ."
+        })));
+        if !busy && r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.typed.trim().is_empty() {
             let line = std::mem::take(&mut self.typed).trim().to_string();
             let (tell, done) = channel();
             let (program, song, job) = (crate::platform::program(), self.folder.clone(), line.clone());

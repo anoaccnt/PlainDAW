@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 
-use super::{Ask, Dragged};
+use super::{theme, Ask, Dragged};
 use crate::sounds::{self, Entry, Favourites};
 
 /// What the background finds out about a folder's entries.
@@ -201,7 +201,8 @@ impl Browser {
             if !self.only_favourites {
                 self.star(ui, &at);
             }
-            let r = ui.add(egui::TextEdit::singleline(&mut self.typed).desired_width(f32::INFINITY).hint_text("a folder's path"));
+            let r =
+                ui.add(egui::TextEdit::singleline(&mut self.typed).desired_width(f32::INFINITY).hint_text(theme::hint("a folder's path")));
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 let typed = PathBuf::from(self.typed.trim());
                 if typed.is_dir() {
@@ -225,7 +226,8 @@ impl Browser {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
             if self.only_favourites {
                 if self.favourites.paths.is_empty() {
-                    ui.weak("no favourites yet").on_hover_text("[ ] next to a folder or a sound makes it one; Up, or a path, to browse");
+                    ui.label(theme::quiet("no favourites yet"))
+                        .on_hover_text("[ ] next to a folder or a sound makes it one; Up, or a path, to browse");
                 }
                 // (each by its name; names alike, by as much of the path as tells them apart)
                 let names = short_names(&self.favourites.paths);
@@ -250,21 +252,19 @@ impl Browser {
                 self.row(ui, e, false, asks);
             }
             if shown == 0 && self.trouble.is_none() {
-                ui.weak("nothing to copy here");
+                ui.label(theme::quiet("nothing to copy here"));
             }
         });
         ui.horizontal(|ui| {
-            let picked = self.picked.clone().filter(|p| p.is_file());
-            let label = match &picked {
-                Some(p) => format!("Copy {} into the song", p.file_name().unwrap_or_default().to_string_lossy()),
-                None => "Copy into the song".into(),
-            };
+            // (only when a file is picked: what cannot be used is not shown)
+            let Some(picked) = self.picked.clone().filter(|p| p.is_file()) else { return };
+            let label = format!("Copy {} into the song", picked.file_name().unwrap_or_default().to_string_lossy());
             if ui
-                .add_enabled(picked.is_some(), egui::Button::new(label))
+                .button(label)
                 .on_hover_text("a sound (WAV, AIFF, FLAC, MP3, OGG: as WAV) into sounds/; a .node, .pat or .lib into its folder")
                 .clicked()
             {
-                asks.push(Ask::CopyIn(picked.unwrap()));
+                asks.push(Ask::CopyIn(picked));
             }
         });
     }
