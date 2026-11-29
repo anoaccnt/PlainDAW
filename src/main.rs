@@ -50,6 +50,10 @@ render and measure also take:
   --json           measures as JSON (measure)
   --over BEATS     measure: a row for each stretch of that many beats
   --notes          measure: the notes heard, one after another
+  --partials       measure: the strongest frequencies, from where it is loudest
+  --decay          measure: when it is loudest, and how long it takes to fall 20, 40, 60 dB
+  --bands          measure: its energy in each octave band
+  --samples FROM TO  measure: the samples from FROM to TO seconds, as numbers
 
 tools:
   opendaw tool normalize TAKE.wav [--peak DB] [-o OUT.wav]    the loudest sample to DB (-1 if not said)
@@ -93,6 +97,10 @@ struct Options {
     interpret: bool,
     over: Option<f64>,
     notes: bool,
+    partials: bool,
+    decay: bool,
+    bands: bool,
+    samples: Option<(f64, f64)>,
     other: Option<PathBuf>,
 }
 
@@ -118,6 +126,10 @@ fn options(args: &[String]) -> Result<Options, String> {
         interpret: false,
         over: None,
         notes: false,
+        partials: false,
+        decay: false,
+        bands: false,
+        samples: None,
         other: None,
     };
     let mut folder = None;
@@ -177,6 +189,14 @@ fn options(args: &[String]) -> Result<Options, String> {
                 o.over = Some(v);
             }
             "--notes" => o.notes = true,
+            "--partials" => o.partials = true,
+            "--decay" => o.decay = true,
+            "--bands" => o.bands = true,
+            "--samples" => {
+                let from = number(value()?, "--samples FROM")?;
+                let to = number(value()?, "--samples TO")?;
+                o.samples = Some((from, to));
+            }
             _ if a.starts_with('-') => return Err(format!("`{a}` is not an option (see `opendaw help`)")),
             _ if folder.is_none() => folder = Some(PathBuf::from(a)),
             _ if o.other.is_none() => o.other = Some(PathBuf::from(a)),
@@ -331,6 +351,30 @@ fn main() -> ExitCode {
             };
             for w in &rendered.warnings {
                 eprintln!("warning: {w}");
+            }
+            if command == "measure" && (o.partials || o.decay || o.bands || o.samples.is_some()) {
+                use opendaw::analyse;
+                if o.partials {
+                    println!("{}", if o.json { analyse::partials_json(&rendered) } else { analyse::partials_text(&rendered) });
+                }
+                if o.decay {
+                    println!("{}", if o.json { analyse::decay_json(&rendered) } else { analyse::decay_text(&rendered) });
+                }
+                if o.bands {
+                    println!("{}", if o.json { analyse::bands_json(&rendered) } else { analyse::bands_text(&rendered) });
+                }
+                if let Some((from, to)) = o.samples {
+                    match analyse::samples(&rendered, from, to, o.json) {
+                        Ok(s) => print!("{s}"),
+                        Err(e) => {
+                            eprintln!("{e}");
+                            return ExitCode::from(1);
+                        }
+                    }
+                }
+                if o.over.is_none() && !o.notes {
+                    return ExitCode::SUCCESS;
+                }
             }
             if command == "measure" && (o.over.is_some() || o.notes) {
                 if let Some(beats) = o.over {

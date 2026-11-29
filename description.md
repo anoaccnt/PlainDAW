@@ -238,6 +238,12 @@ a file with a mistake is reported while the last good version goes on playing.
   card's callback only takes samples from it. When the ring runs dry, the player says so, with the
   nodes that take the most time.
 - **A new version fades in over 20 ms**, so a change heard while playing does not click.
+- **A sound looked at closer** (`analyse.rs`): `measure --partials` (the strongest frequencies
+  from where it is loudest, a Hann window of 0.68 s, peaks found between bins by a parabola,
+  with levels, nearest notes and ratios to the lowest), `--decay` (loudest, attack, and the last
+  times 20, 40 and 60 dB below it, from a 10 ms envelope), `--bands` (octave bands' shares of
+  the energy), `--samples FROM TO` (the samples as text, 20000 at most): for an AI with only the
+  linked file, its own analysis on what it cannot open.
 - **Listening is for checking.** The notes heard start where the level (over 40 ms, a low note's
   whole cycle) rises 6 dB, or where the pitch moves half a semitone and stays moved, placed to
   about 10 ms. That last was measured, not guessed: the first window of 4096 samples to hear a new

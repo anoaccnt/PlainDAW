@@ -452,6 +452,16 @@ Examples:
     note is heard where the sound rises sharply or its pitch moves and stays moved; one at a time
     (a chord is heard as one sound; the same note again without a dip is not heard again). Listen
     to one node with `--node` to check a part.
+  - `--partials`: the strongest frequencies (16 at most, within 60 dB), from where it is loudest
+    over 0.68 s, with their levels, nearest notes and ratios to the lowest: to tune a sound
+    (inharmonic, FM) and catch a pitch an octave off. Best on one note: `--node bell --note C4`.
+  - `--decay`: when it is loudest, how long it took to get there, and how long after that until
+    it is last 20, 40 and 60 dB below (for tails and reverbs).
+  - `--bands`: each octave band's share of the energy, 31.5 Hz to 16 kHz.
+  - `--samples FROM TO`: the samples from FROM to TO seconds as numbers (frame, left, right; 20000
+    at most at once): any analysis of your own, on a render or a take, as text.
+  `--over` takes any stretch (`--over 0.01`: 5 ms at 120 BPM). Each of these with `--json` too;
+  through the linked file as well, on the song or on a favourite's sound file.
 - `opendaw compare A B`: where two versions differ, each a project folder (rendered now, with the
   same choices as render) or a WAV file: by beat, with the level and brightness on each side. To
   check an edit: `opendaw render song -o before.wav`, edit, `opendaw compare before.wav song`.

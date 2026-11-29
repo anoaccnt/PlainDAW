@@ -4,6 +4,7 @@
 // `!(a < b)` is meant: it is also true when a value is not a number, which must fail a check.
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
+pub mod analyse;
 pub mod engine;
 pub mod error;
 pub mod lang;
