@@ -1,0 +1,433 @@
+//! The Files page: the song as its files, for those who want it as code. At the side every file of
+//! the song as a tree; a text file opens in the editor (line numbers, the languages' words in
+//! colour, the mistakes marked on their lines), Ctrl+S saves it. A take opens in the Sounds page's
+//! editing. A file changed outside while it is open is taken in when it was not edited here; when
+//! it was, the person picks. The log and the command line are the page's bottom (`log.rs`).
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use egui::text::{LayoutJob, TextFormat};
+
+use super::{theme, Ask};
+use crate::error::Diag;
+
+/// A file open in the editor.
+struct Open {
+    path: PathBuf,
+    /// As it is in the editor, and as it was on the disk when last read or saved.
+    text: String,
+    disk: String,
+    /// What is on the disk now, when it changed outside while this was edited.
+    theirs: Option<Option<String>>,
+}
+
+#[derive(Default)]
+pub struct FilesPage {
+    folder: PathBuf,
+    /// Every file and folder of the song: its path from the song's folder, whether a folder, how
+    /// deep.
+    tree: Vec<(String, PathBuf, bool, usize)>,
+    scanned: Option<std::time::Instant>,
+    open: Option<Open>,
+    /// A new file's path being typed (from the song's folder).
+    naming: Option<String>,
+    /// What it has to say (taken by the app into its bar), and the files saved here (for the log).
+    pub said: Option<String>,
+    pub saved: Vec<(PathBuf, String, String)>,
+}
+
+/// What can be opened in the editor: a file that is text.
+fn read_text(path: &Path) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    String::from_utf8(bytes).map_err(|_| "not text: it cannot be opened here".to_string())
+}
+
+impl FilesPage {
+    pub fn new(folder: &Path) -> Self {
+        FilesPage { folder: folder.to_path_buf(), ..Default::default() }
+    }
+
+    pub fn open(&mut self, path: &Path) {
+        if self.open.as_ref().is_some_and(|o| o.path == path) {
+            return;
+        }
+        if let Some(o) = &self.open {
+            if o.text != o.disk {
+                self.said = Some(format!("{} has changes not saved: Ctrl+S, or Close it first", self.rel(&o.path)));
+                return;
+            }
+        }
+        match read_text(path) {
+            Ok(text) => self.open = Some(Open { path: path.to_path_buf(), disk: text.clone(), text, theirs: None }),
+            Err(e) => self.said = Some(format!("{} {e}", self.rel(path))),
+        }
+    }
+
+    fn rel(&self, p: &Path) -> String {
+        p.strip_prefix(&self.folder).unwrap_or(p).to_string_lossy().replace('\\', "/")
+    }
+
+    /// The song's files again (every second at most), and the open file against the disk.
+    pub fn look(&mut self) {
+        if self.scanned.is_none_or(|t| t.elapsed().as_secs_f32() > 1.0) {
+            self.scanned = Some(std::time::Instant::now());
+            let mut tree = Vec::new();
+            fn walk(dir: &Path, root: &Path, depth: usize, out: &mut Vec<(String, PathBuf, bool, usize)>) {
+                let Ok(entries) = std::fs::read_dir(dir) else { return };
+                let mut entries: Vec<_> = entries.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).collect();
+                // (the files of a folder first, then its folders, each by name)
+                entries.sort_by_key(|e| (e.path().is_dir(), e.file_name()));
+                for e in entries {
+                    let path = e.path();
+                    let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+                    let folder = path.is_dir();
+                    out.push((rel, path.clone(), folder, depth));
+                    if folder && depth < 4 {
+                        walk(&path, root, depth + 1, out);
+                    }
+                }
+            }
+            walk(&self.folder, &self.folder, 0, &mut tree);
+            self.tree = tree;
+        }
+        let Some(o) = &mut self.open else { return };
+        let now = std::fs::read(&o.path).ok().and_then(|b| String::from_utf8(b).ok());
+        if now.as_deref() == Some(o.disk.as_str()) {
+            return;
+        }
+        if o.text == o.disk && now.is_some() {
+            // (not edited here: what is on the disk now is what is shown)
+            o.text = now.clone().unwrap();
+            o.disk = o.text.clone();
+            o.theirs = None;
+        } else {
+            o.theirs = Some(now);
+        }
+    }
+
+    /// A file that was deleted (by the person, here): if it is open, it stays, as not saved.
+    pub fn forget(&mut self, path: &Path) {
+        if let Some(o) = &mut self.open {
+            if o.path == path {
+                o.disk = String::new();
+            }
+        }
+    }
+
+    fn save(&mut self) {
+        let Some(o) = &mut self.open else { return };
+        let rel = o.path.strip_prefix(&self.folder).unwrap_or(&o.path).to_string_lossy().replace('\\', "/");
+        let made = o.path.parent().map(std::fs::create_dir_all).unwrap_or(Ok(()));
+        match made.and_then(|_| std::fs::write(&o.path, &o.text)) {
+            Ok(()) => {
+                self.saved.push((o.path.clone(), o.disk.clone(), o.text.clone()));
+                o.disk = o.text.clone();
+                o.theirs = None;
+                self.said = Some(format!("saved {rel}"));
+            }
+            Err(e) => self.said = Some(format!("{rel} could not be saved: {e}")),
+        }
+    }
+
+    /// The tree of the song's files, at the page's side.
+    pub fn show_tree(&mut self, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
+        ui.horizontal(|ui| {
+            ui.heading("Files");
+            if ui.small_button("New…").on_hover_text("a new file in the song (its path, as nodes/lead.node)").clicked() {
+                self.naming = Some(String::new());
+            }
+        });
+        ui.separator();
+        if let Some(typed) = &mut self.naming {
+            let r = ui.add(egui::TextEdit::singleline(typed).hint_text("nodes/lead.node").desired_width(f32::INFINITY));
+            r.request_focus();
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.naming = None;
+            } else if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                let typed = typed.trim().to_string();
+                self.naming = None;
+                let leaves = Path::new(&typed).is_absolute() || typed.split(['/', '\\']).any(|p| p == ".." || p.is_empty());
+                let path = self.folder.join(&typed);
+                if typed.is_empty() || leaves {
+                    self.said = Some(format!("`{typed}` is not a path inside the song"));
+                } else if path.exists() {
+                    self.said = Some(format!("{typed} is there already"));
+                } else {
+                    let made = path.parent().map(std::fs::create_dir_all).unwrap_or(Ok(())).and_then(|_| std::fs::write(&path, ""));
+                    match made {
+                        Ok(()) => {
+                            self.scanned = None;
+                            self.open(&path);
+                            self.said = Some(format!("made {typed}"));
+                        }
+                        Err(e) => self.said = Some(format!("{typed} could not be made: {e}")),
+                    }
+                }
+            }
+        }
+        let unsaved = self.open.as_ref().filter(|o| o.text != o.disk).map(|o| o.path.clone());
+        let open = self.open.as_ref().map(|o| o.path.clone());
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+            for (rel, path, folder, depth) in self.tree.clone() {
+                let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
+                ui.horizontal(|ui| {
+                    ui.add_space(depth as f32 * 14.0);
+                    if folder {
+                        ui.weak(format!("{name}/"));
+                        return;
+                    }
+                    let mark = if unsaved.as_ref() == Some(&path) { "* " } else { "" };
+                    let r = ui.add(egui::Button::selectable(open.as_ref() == Some(&path), format!("{mark}{name}")).truncate());
+                    if r.clicked() {
+                        if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav")) {
+                            asks.push(Ask::Edit(path.clone()));
+                        } else {
+                            self.open(&path);
+                        }
+                    }
+                    r.context_menu(|ui| {
+                        if ui.add(theme::item("Delete…")).clicked() {
+                            asks.push(Ask::DeleteSound(path.clone()));
+                            ui.close();
+                        }
+                    });
+                });
+            }
+        });
+    }
+
+    /// The editor, with the open file's mistakes on their lines.
+    pub fn show_editor(&mut self, ui: &mut egui::Ui, mistakes: &[Diag]) {
+        let t = theme::palette(ui);
+        let Some(o) = &mut self.open else {
+            ui.add_space(8.0);
+            ui.weak("pick a file at the side");
+            return;
+        };
+        let rel = o.path.strip_prefix(&self.folder).unwrap_or(&o.path).to_string_lossy().replace('\\', "/");
+        let changed = o.text != o.disk;
+        let (mut save, mut close) = (false, false);
+        ui.horizontal(|ui| {
+            ui.heading(&rel);
+            if changed {
+                ui.weak("not saved");
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close = ui.button("Close").clicked();
+                save = ui.add_enabled(changed, egui::Button::new("Save")).on_hover_text("Ctrl+S: the window plays it at once").clicked();
+            });
+        });
+        if let Some(theirs) = o.theirs.clone() {
+            ui.horizontal(|ui| {
+                ui.colored_label(t.bad, if theirs.is_some() { "it changed outside, and here too:" } else { "it is not there any more:" });
+                if ui.button("Keep mine").on_hover_text("Save then writes this over it").clicked() {
+                    o.disk = theirs.clone().unwrap_or_default();
+                    o.theirs = None;
+                }
+                if theirs.is_some() && ui.button("Take theirs").clicked() {
+                    o.text = theirs.clone().unwrap();
+                    o.disk = o.text.clone();
+                    o.theirs = None;
+                }
+            });
+        }
+        // Its mistakes: under the name, and marked on their lines.
+        let own: Vec<&Diag> = mistakes.iter().filter(|d| d.file == rel).collect();
+        for d in own.iter().take(3) {
+            ui.colored_label(t.bad, format!("{}:{}: {}", d.line, d.col, d.message));
+        }
+        let bad_lines: Vec<usize> = own.iter().map(|d| d.line).collect();
+        let font = theme::mono(theme::BODY);
+        let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _wrap: f32| -> Arc<egui::Galley> {
+            let job = colour(text.as_str(), &font, &theme::palette(ui), &rel);
+            ui.fonts_mut(|f| f.layout_job(job))
+        };
+        egui::ScrollArea::both().id_salt("file").auto_shrink([false, false]).show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                let lines = o.text.lines().count().max(1);
+                let gutter = 10.0 + 8.0 * (lines.to_string().len() as f32);
+                let (gutter_rect, _) = ui.allocate_exact_size(egui::vec2(gutter, 0.0), egui::Sense::hover());
+                let out = egui::TextEdit::multiline(&mut o.text)
+                    .code_editor()
+                    .frame(egui::Frame::NONE)
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(30)
+                    .layouter(&mut layouter)
+                    .show(ui);
+                // The line numbers, each by its line; a line with a mistake marked.
+                let painter = ui.painter();
+                let mut line = 1;
+                let mut start = true;
+                for row in &out.galley.rows {
+                    if start {
+                        let y = out.galley_pos.y + row.pos.y;
+                        let bad = bad_lines.contains(&line);
+                        let text = if bad { format!("{line}!") } else { line.to_string() };
+                        painter.text(
+                            egui::pos2(gutter_rect.left() + gutter - 6.0, y),
+                            egui::Align2::RIGHT_TOP,
+                            text,
+                            font.clone(),
+                            if bad { t.bad } else { t.faint },
+                        );
+                        line += 1;
+                    }
+                    start = row.ends_with_newline;
+                }
+            });
+        });
+        if save || (ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S))) {
+            self.save();
+        }
+        if close {
+            if changed {
+                self.said = Some(format!("{rel} has changes not saved: Save, or undo them (Ctrl+Z), before closing it"));
+            } else {
+                self.open = None;
+            }
+        }
+    }
+}
+
+/// A file's text in colour: the words of its language, numbers, text in quotes, comments.
+fn colour(text: &str, font: &egui::FontId, t: &theme::Palette, file: &str) -> LayoutJob {
+    const NODE: &[&str] = &[
+        "in",
+        "out",
+        "knob",
+        "expression",
+        "voices",
+        "take",
+        "side",
+        "legato",
+        "fn",
+        "object",
+        "use",
+        "voice",
+        "process",
+        "var",
+        "let",
+        "if",
+        "else",
+        "for",
+        "while",
+        "break",
+        "continue",
+        "end",
+        "delay",
+        "filter",
+        "env",
+        "notes",
+        "audio",
+    ];
+    const PATTERN: &[&str] = &[
+        "note",
+        "play",
+        "set",
+        "ramp",
+        "bend",
+        "tempo",
+        "as",
+        "len",
+        "vel",
+        "times",
+        "transpose",
+        "from",
+        "over",
+        "beat",
+        "beats",
+        "linear",
+        "exp",
+        "smooth",
+        "clock",
+        "length",
+        "->",
+    ];
+    const GRAPH: &[&str] = &["->", "is", "out"];
+    let words: &[&str] = if file.ends_with(".pat") {
+        PATTERN
+    } else if file == "graph" {
+        GRAPH
+    } else if file.ends_with(".node") || file.ends_with(".lib") {
+        NODE
+    } else {
+        &[]
+    };
+    let mut job = LayoutJob::default();
+    let mut add = |s: &str, color: egui::Color32| job.append(s, 0.0, TextFormat { font_id: font.clone(), color, ..Default::default() });
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let (at, c) = chars[i];
+        let end_of = |k: usize| chars.get(k).map(|c| c.0).unwrap_or(text.len());
+        if c == '#' {
+            let mut k = i;
+            while k < chars.len() && chars[k].1 != '\n' {
+                k += 1;
+            }
+            add(&text[at..end_of(k)], t.comment);
+            i = k;
+        } else if c == '"' {
+            let mut k = i + 1;
+            while k < chars.len() && chars[k].1 != '"' && chars[k].1 != '\n' {
+                k += 1;
+            }
+            let k = (k + 1).min(chars.len());
+            add(&text[at..end_of(k)], t.quoted);
+            i = k;
+        } else if c.is_ascii_digit() || (c == '.' && chars.get(i + 1).is_some_and(|n| n.1.is_ascii_digit())) {
+            let mut k = i;
+            while k < chars.len() && (chars[k].1.is_ascii_alphanumeric() || chars[k].1 == '.') {
+                k += 1;
+            }
+            add(&text[at..end_of(k)], t.number);
+            i = k;
+        } else if c.is_alphabetic() || c == '_' {
+            let mut k = i;
+            while k < chars.len() && (chars[k].1.is_alphanumeric() || chars[k].1 == '_' || chars[k].1 == '#') {
+                k += 1;
+            }
+            let w = &text[at..end_of(k)];
+            add(w, if words.contains(&w) { t.word } else { t.fg });
+            i = k;
+        } else if c == '-' && chars.get(i + 1).is_some_and(|n| n.1 == '>') {
+            add("->", if words.contains(&"->") { t.word } else { t.fg });
+            i += 2;
+        } else {
+            add(&text[at..end_of(i + 1)], t.fg);
+            i += 1;
+        }
+    }
+    job.wrap.max_width = f32::INFINITY;
+    job
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_is_coloured_by_what_it_is() {
+        let t = theme::SOFT_DARK;
+        let font = theme::mono(theme::BODY);
+        let job = colour("knob cutoff 40 .. 8000 = 900 hz # the cutoff\ntake v \"takes/v.wav\"\n", &font, &t, "nodes/x.node");
+        let part = |s: &str| {
+            job.sections
+                .iter()
+                .find(|x| job.text[x.byte_range.start.0..x.byte_range.end.0].contains(s))
+                .map(|x| x.format.color)
+                .unwrap_or_else(|| panic!("{s}"))
+        };
+        assert_eq!(part("knob"), t.word);
+        assert_eq!(part("cutoff"), t.fg);
+        assert_eq!(part("8000"), t.number);
+        assert_eq!(part("# the cutoff"), t.comment);
+        assert_eq!(part("\"takes/v.wav\""), t.quoted);
+        assert_eq!(job.text, "knob cutoff 40 .. 8000 = 900 hz # the cutoff\ntake v \"takes/v.wav\"\n");
+        // A note name is a word, not a number and a word; `C#3` stays whole.
+        let job = colour("0 bass note C#3 vel 0.8\n", &font, &t, "score/a.pat");
+        assert!(job.sections.iter().any(|x| job.text[x.byte_range.start.0..x.byte_range.end.0].contains("C#3")));
+    }
+}

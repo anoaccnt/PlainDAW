@@ -22,7 +22,7 @@ const USAGE: &str = "opendaw: a minimal, AI-friendly DAW
   opendaw open FOLDER       the window: the project's files drawn, live, and played
                             (--play to start at once; --screenshot FILE.png draws it to a file;
                             --code or --view: every panel on its file as code, or drawn;
-                            --page song|sounds: the page it opens on;
+                            --page song|sounds|files: the page it opens on;
                             --link FILE: link a file, an AI's terminal in the song's folder;
                             --theme terminal|dark|light|soft|soft-dark|soft-light)
   opendaw new FOLDER        a starter project
@@ -445,7 +445,8 @@ fn main() -> ExitCode {
                     "--page" => match value().as_deref() {
                         Some("song") => w.page = opendaw::window::Page::Song,
                         Some("sounds") => w.page = opendaw::window::Page::Sounds,
-                        _ => return usage("--page is song or sounds".into()),
+                        Some("files") => w.page = opendaw::window::Page::Files,
+                        _ => return usage("--page is song, sounds or files".into()),
                     },
                     "--code" => w.mode = Some(opendaw::window::Mode::Code),
                     "--view" => w.mode = Some(opendaw::window::Mode::View),

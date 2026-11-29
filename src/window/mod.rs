@@ -9,8 +9,10 @@ mod app;
 mod browser;
 mod commands;
 mod editor;
+mod files;
 mod graph;
 pub mod layout;
+mod log;
 mod recorder;
 mod song;
 mod sounds;
@@ -52,6 +54,8 @@ pub enum Page {
     /// The song's sounds, and where more come from: the computer's sound files, recording,
     /// editing.
     Sounds,
+    /// The song's files, edited as code; the song's log and a command line.
+    Files,
 }
 
 /// A sound file being dragged (from the browser or the song's sounds).
@@ -89,6 +93,12 @@ pub fn draw_all(ui: &mut egui::Ui, cx: &mut Cx, folder: &std::path::Path) {
     let favourites = crate::sounds::Favourites::load(&folder.join("no-favourites.txt"));
     browser::Browser::with(favourites).show(ui, cx.asks);
     editor::Editor::default().show(ui, folder, cx.asks);
+    // The Files page's.
+    let mut files = files::FilesPage::new(folder);
+    files.look();
+    files.show_tree(ui, cx.asks);
+    files.show_editor(ui, &[]);
+    log::Log::new(folder).show(ui);
 }
 
 /// How a panel shows its file: every panel that draws a file can show the file itself instead.

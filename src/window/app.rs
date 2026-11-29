@@ -10,8 +10,10 @@ use std::time::{Duration, Instant};
 use super::browser::Browser;
 use super::commands::Commands;
 use super::editor::Editor;
+use super::files::FilesPage;
 use super::graph::Graph;
 use super::layout::{song_blocks, Block};
+use super::log::{Log, Who};
 use super::recorder::RecordPanel;
 use super::song::Song as SongView;
 use super::sounds::Sounds;
@@ -43,8 +45,12 @@ pub struct App {
     browser: Option<Browser>,
     recorder: RecordPanel,
     editor: Editor,
-    /// A take the person asked to delete, until they say they are sure.
+    /// A file the person asked to delete, until they say they are sure.
     deleting: Option<PathBuf>,
+    files: FilesPage,
+    log: Log,
+    /// The files' mistakes, as found (the strings in `mistakes` are these, said).
+    diags: Vec<crate::error::Diag>,
     theme: theme::Choice,
     from: f64,
     looping: bool,
@@ -109,6 +115,9 @@ impl App {
             recorder: RecordPanel::default(),
             editor: Editor::default(),
             deleting: None,
+            files: FilesPage::new(&options.folder),
+            log: Log::new(&options.folder),
+            diags: Vec::new(),
             theme: choice,
             from: 0.0,
             looping: false,
@@ -145,6 +154,8 @@ impl App {
         self.player = None;
         self.preview = None;
         self.sounds = Sounds::new(&folder);
+        self.files = FilesPage::new(&folder);
+        self.log = Log::new(&folder);
         self.options.folder = folder;
         self.project = None;
         self.mistakes.clear();
@@ -242,6 +253,7 @@ impl App {
         } else if self.player.is_some()
             || self.hearing.is_some()
             || self.recorder.is_recording()
+            || self.log.is_running()
             || self.preview.as_ref().is_some_and(|p| p.is_playing())
         {
             ui.ctx().request_repaint_after(Duration::from_millis(16));
@@ -260,6 +272,8 @@ impl App {
         match project::load(&self.options.folder) {
             Ok(p) => {
                 self.mistakes.clear();
+                self.diags.clear();
+                self.log.mistakes(&[]);
                 self.blocks = song_blocks(&p);
                 // The song is the panel along the bottom; the commands show a pattern it plays
                 // (the first, unless one is picked), or any other.
@@ -280,7 +294,11 @@ impl App {
                 }
                 self.project = Some(p);
             }
-            Err(errors) => self.mistakes = errors.iter().map(|e| e.to_string()).collect(),
+            Err(errors) => {
+                self.mistakes = errors.iter().map(|e| e.to_string()).collect();
+                self.log.mistakes(&errors);
+                self.diags = errors;
+            }
         }
     }
 
@@ -395,7 +413,7 @@ impl App {
             .map(|n| n.file.clone())
             .collect();
         let (mut yes, mut no) = (false, false);
-        egui::Window::new("Delete a take")
+        egui::Window::new("Delete a file")
             .collapsible(false)
             .resizable(false)
             .fade_in(false)
@@ -425,6 +443,7 @@ impl App {
             self.status = match std::fs::remove_file(&path) {
                 Ok(()) => {
                     self.editor.forget(&path);
+                    self.files.forget(&path);
                     format!("deleted {rel}")
                 }
                 Err(e) => format!("{rel} could not be deleted: {e}"),
@@ -451,6 +470,7 @@ impl App {
             ui.separator();
             ui.selectable_value(&mut self.page, Page::Song, "Song").on_hover_text("the song: instruments, commands");
             ui.selectable_value(&mut self.page, Page::Sounds, "Sounds").on_hover_text("find, record and edit the song's sounds");
+            ui.selectable_value(&mut self.page, Page::Files, "Files").on_hover_text("the song's files, as code; what the AI does");
             ui.separator();
             let playing = self.player.as_ref().is_some_and(|p| p.is_playing());
             if ui.button(if playing { "Stop" } else { "Play" }).on_hover_text("Space").clicked() {
@@ -504,9 +524,14 @@ impl eframe::App for App {
         if self.last_look.elapsed() >= Duration::from_millis(300) {
             self.last_look = Instant::now();
             let now = player::signature(&self.options.folder);
+            for (path, old, new) in std::mem::take(&mut self.files.saved) {
+                self.log.saved(&path, &old, &new);
+            }
             if now != self.signature {
+                self.log.changes();
                 self.reload();
             }
+            self.files.look();
             if let Some(f) = &mut self.link {
                 match f.step() {
                     Ok(Some(said)) => self.status = said,
@@ -515,6 +540,11 @@ impl eframe::App for App {
                         self.status = e;
                         self.link = None;
                     }
+                }
+            }
+            if let Some(f) = &mut self.link {
+                for (line, said) in std::mem::take(&mut f.done) {
+                    self.log.add(Who::Ai, format!("$ {line}"), said);
                 }
             }
         }
@@ -550,10 +580,15 @@ impl eframe::App for App {
             playhead,
             asks: &mut asks,
         };
+        if self.page == Page::Files {
+            let log = &mut self.log;
+            egui::Panel::bottom("log").resizable(true).default_size(220.0).show(ui, |ui| log.show(ui));
+        }
         if self.page == Page::Song {
             egui::Panel::bottom("song").resizable(true).default_size(180.0).show(ui, |ui| self.song.show(ui, &mut cx));
         }
-        if !self.mistakes.is_empty() {
+        // (on the Files page the mistakes are on their lines, and in the log)
+        if !self.mistakes.is_empty() && self.page != Page::Files {
             let mistakes = self.mistakes.clone();
             let said = if project.is_some() {
                 "The files have mistakes; what is shown (and played) is the last version that worked:"
@@ -567,12 +602,20 @@ impl eframe::App for App {
                 }
             });
         }
+        if self.page == Page::Files {
+            let (files, diags) = (&mut self.files, &self.diags);
+            egui::Panel::left("files").resizable(true).default_size(240.0).show(ui, |ui| files.show_tree(ui, cx.asks));
+            egui::CentralPanel::default().show(ui, |ui| files.show_editor(ui, diags));
+        }
         self.sounds.on_sounds_page = self.page == Page::Sounds;
-        egui::Panel::left("sounds")
-            .resizable(true)
-            .default_size(if self.page == Page::Sounds { 320.0 } else { 220.0 })
-            .show(ui, |ui| self.sounds.show(ui, &mut cx));
+        if self.page != Page::Files {
+            egui::Panel::left("sounds")
+                .resizable(true)
+                .default_size(if self.page == Page::Sounds { 320.0 } else { 220.0 })
+                .show(ui, |ui| self.sounds.show(ui, &mut cx));
+        }
         match self.page {
+            Page::Files => {}
             Page::Song => {
                 egui::Panel::left("instruments").resizable(true).default_size(440.0).show(ui, |ui| self.graph.show(ui, &mut cx));
                 egui::CentralPanel::default().show(ui, |ui| self.commands.show(ui, &mut cx));
@@ -599,7 +642,7 @@ impl eframe::App for App {
         if let Some(sound) = self.recorder.recorded.take() {
             self.editor.take_recording(sound);
         }
-        if let Some(said) = self.recorder.said.take().or_else(|| self.editor.said.take()) {
+        if let Some(said) = self.recorder.said.take().or_else(|| self.editor.said.take()).or_else(|| self.files.said.take()) {
             self.status = said;
         }
         for ask in asks {

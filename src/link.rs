@@ -403,6 +403,8 @@ pub struct Follower {
     seen: Option<String>,
     wrote: Option<String>,
     running: Option<(Asked, mpsc::Receiver<String>)>,
+    /// The commands run since the window last looked, each with what it printed (for its log).
+    pub done: Vec<(String, String)>,
 }
 
 impl Follower {
@@ -421,6 +423,7 @@ impl Follower {
             seen: None,
             wrote: None,
             running: None,
+            done: Vec::new(),
         };
         Ok(f)
     }
@@ -461,6 +464,7 @@ impl Follower {
             };
             let asked = asked.clone();
             self.running = None;
+            self.done.push((asked.line.clone(), said.clone()));
             let text = self.read()?;
             if let Some(new) = with_answer(&text, &asked, &said) {
                 self.write(&text, new)?;

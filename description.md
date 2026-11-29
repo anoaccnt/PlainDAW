@@ -190,6 +190,19 @@ a file with a mistake is reported while the last good version goes on playing.
     a file elsewhere; a second click to be sure); Close empties it (a second click when it holds
     something not saved). The drawing is worked out again only when the sound or the width
     changes.
+- **The Files page is the song as code.** At its side every file of the song as a tree (New… for
+  a new one, any path inside the song; right-click to delete, asking first); a take opens in the
+  Sounds page's editing, any other text file in the editor: line numbers, the languages' words,
+  numbers, quoted text and comments in colour (Soft; Terminal stays one ink), the open file's
+  mistakes above it and marked on their lines (`8!`). Ctrl+S saves (the tree marks a file not
+  saved with `*`); the window plays it at once. A file changed outside while open is taken in
+  when it was not edited here; when it was, the person keeps theirs or takes the other. The
+  main page stays read-only.
+- **The song's log**, at the bottom of the Files page: what the AI runs through the linked file
+  (a click shows what it answered), every file that changed, from anywhere (a click shows the
+  lines, `- ` and `+ `, by their line numbers), the person's saves, the mistakes as they come
+  and go; kept while the window is open, written nowhere. Under it a command line with the
+  linked file's commands (`ls`, `cat`, `opendaw check .` …), run in the song's folder.
 - **The AI does what the Sounds page does, through commands:** `opendaw sounds` (the
   favourites), `sounds list`, `sounds find`, `measure FILE` (any of the kinds), `sounds add SONG
   FILE`, and `tool cut|remove|fade|gain|normalize|reverse`. Through the linked file it reads the

@@ -45,6 +45,11 @@ pub struct Palette {
     pub on_button: Color32,
     /// What sounds: notes, a knob's line, a sound's shape, a level.
     pub content: Color32,
+    /// Code: the languages' own words, numbers, text in quotes, comments.
+    pub word: Color32,
+    pub number: Color32,
+    pub quoted: Color32,
+    pub comment: Color32,
     /// How round the corners are.
     pub round: f32,
 }
@@ -63,6 +68,10 @@ const fn terminal(bg: Color32, fg: Color32, accent: Color32, bad: Color32) -> Pa
         button: fg,
         on_button: bg,
         content: fg,
+        word: fg,
+        number: fg,
+        quoted: fg,
+        comment: fg,
         round: 0.0,
     }
 }
@@ -84,6 +93,10 @@ pub const SOFT_DARK: Palette = Palette {
     button: Color32::from_rgb(0x37, 0x3c, 0x47),
     on_button: Color32::from_rgb(0xd5, 0xd9, 0xe0),
     content: Color32::from_rgb(0x8c, 0xc5, 0xa8),
+    word: Color32::from_rgb(0x8f, 0xb4, 0xe3),
+    number: Color32::from_rgb(0x9c, 0xcf, 0xb4),
+    quoted: Color32::from_rgb(0xe0, 0xbd, 0x84),
+    comment: Color32::from_rgb(0x80, 0x88, 0x96),
     round: 6.0,
 };
 
@@ -100,6 +113,10 @@ pub const SOFT_LIGHT: Palette = Palette {
     button: Color32::from_rgb(0xe2, 0xdd, 0xd1),
     on_button: Color32::from_rgb(0x36, 0x3b, 0x46),
     content: Color32::from_rgb(0x3b, 0x8a, 0x6e),
+    word: Color32::from_rgb(0x3d, 0x68, 0x9a),
+    number: Color32::from_rgb(0x2f, 0x7a, 0x5e),
+    quoted: Color32::from_rgb(0x95, 0x5a, 0x12),
+    comment: Color32::from_rgb(0x7a, 0x76, 0x6c),
     round: 6.0,
 };
 
@@ -414,7 +431,7 @@ mod tests {
         for p in [SOFT_DARK, SOFT_LIGHT] {
             let r = ratio(p.fg, p.bg);
             assert!((7.0..15.0).contains(&r), "{r}");
-            for c in [p.accent, p.bad, p.pick, p.content] {
+            for c in [p.accent, p.bad, p.pick, p.content, p.word, p.number, p.quoted, p.comment] {
                 assert!(ratio(c, p.bg) >= 3.0, "{c:?} {}", ratio(c, p.bg));
             }
             assert!(ratio(p.on_pick, p.pick) >= 4.5, "{}", ratio(p.on_pick, p.pick));

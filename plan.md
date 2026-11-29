@@ -17,7 +17,9 @@ of a node, knob values in beats, transposed patterns). The language is as low-le
 be: an agent writes it, and conveniences can come later, as libraries. The score stays a flat
 list of commands, so that the views can edit it line by line. The window has pages, and the
 Sounds page fills a song's sounds: the computer's sound files browsed, recording, editing; an AI
-does the same through commands, seeing only the favourite folders.
+does the same through commands, seeing only the favourite folders. The Files page shows the song
+as code: its files edited, and a log of what the AI runs, the files that change and the mistakes,
+with a command line.
 
 ## Next: make music with it
 
