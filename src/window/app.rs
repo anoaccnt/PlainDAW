@@ -45,6 +45,7 @@ pub struct App {
     editor: Editor,
     /// A take the person asked to delete, until they say they are sure.
     deleting: Option<PathBuf>,
+    theme: theme::Choice,
     from: f64,
     looping: bool,
     status: String,
@@ -66,14 +67,11 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, options: Options) -> Self {
-        // Two colours, as the system prefers them: white on black, or black on white.
-        theme::install(&cc.egui_ctx);
+        // The theme given, or the one picked last (kept next to the program).
+        let choice = options.theme.unwrap_or_else(theme::kept);
+        theme::install(&cc.egui_ctx, choice);
         // Ctrl+wheel zooms by about a fifth a notch (egui's own is half again faster).
         cc.egui_ctx.options_mut(|o| o.input_options.scroll_zoom_speed = 1.0 / 400.0);
-        cc.egui_ctx.set_theme(match options.theme {
-            Some(t) => t.into(),
-            None => egui::ThemePreference::System,
-        });
         let kind = if options.null || options.screenshot.is_some() {
             OutputKind::Null { paced: true, record: None }
         } else {
@@ -111,6 +109,7 @@ impl App {
             recorder: RecordPanel::default(),
             editor: Editor::default(),
             deleting: None,
+            theme: choice,
             from: 0.0,
             looping: false,
             status: String::new(),
@@ -326,6 +325,15 @@ impl App {
         }
     }
 
+    /// Another theme, shown and kept.
+    fn set_theme(&mut self, ctx: &egui::Context, c: theme::Choice) {
+        self.theme = c;
+        theme::choose(ctx, c);
+        if let Err(e) = theme::keep(c) {
+            self.status = e;
+        }
+    }
+
     /// The small window that asks whether a take is to be deleted for good.
     fn ask_delete(&mut self, ctx: &egui::Context) {
         let Some(path) = self.deleting.clone() else { return };
@@ -442,6 +450,9 @@ impl App {
                 }
             }
             ui.separator();
+            if let Some(c) = theme::picker(ui, self.theme) {
+                self.set_theme(ui.ctx(), c);
+            }
             ui.label(&self.output_note);
             if !self.mistakes.is_empty() {
                 ui.separator();
@@ -462,6 +473,10 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if !self.has_song() {
+            if let Some(c) = self.start.theme_picked.take() {
+                self.set_theme(&ui.ctx().clone(), c);
+            }
+            self.start.theme = self.theme;
             if let Some(folder) = self.start.show(ui) {
                 let ctx = ui.ctx().clone();
                 self.open_song(&ctx, folder);
@@ -560,10 +575,10 @@ impl eframe::App for App {
             let name = d.0.file_name().unwrap_or_default().to_string_lossy().to_string();
             let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("dragged")));
             let t = theme::palette(ui);
-            let galley = painter.layout_no_wrap(name, theme::mono(theme::BODY), t.bg);
+            let galley = painter.layout_no_wrap(name, theme::mono(theme::BODY), t.on_pick);
             let rect = egui::Rect::from_min_size(at + egui::vec2(12.0, 8.0), galley.size() + egui::vec2(12.0, 6.0));
-            painter.rect_filled(rect, 0.0, t.fg);
-            painter.galley(rect.min + egui::vec2(6.0, 3.0), galley, t.bg);
+            painter.rect_filled(rect, t.round, t.pick);
+            painter.galley(rect.min + egui::vec2(6.0, 3.0), galley, t.on_pick);
         }
         if let Some(sound) = self.recorder.recorded.take() {
             self.editor.take_recording(sound);

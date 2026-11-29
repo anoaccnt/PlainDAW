@@ -98,19 +98,19 @@ impl View for Commands {
             // dotted down through the rest. The end of the pattern: a solid line.
             let total = d.length.max(1.0).ceil() as usize;
             let bottom = o.y + height;
-            painter.line_segment([pos2(x(0.0), o.y - 1.0), pos2(x(d.length), o.y - 1.0)], Stroke::new(1.0, t.fg));
+            painter.line_segment([pos2(x(0.0), o.y - 1.0), pos2(x(d.length), o.y - 1.0)], Stroke::new(1.0, t.line));
             for b in 0..=total {
                 let bar = b % 4 == 0;
                 let at = x(b as f64);
-                painter.line_segment([pos2(at, o.y - if bar { 8.0 } else { 4.0 }), pos2(at, o.y - 1.0)], Stroke::new(1.0, t.fg));
+                painter.line_segment([pos2(at, o.y - if bar { 8.0 } else { 4.0 }), pos2(at, o.y - 1.0)], Stroke::new(1.0, t.line));
                 if bar || beat_width > 30.0 {
                     painter.text(pos2(at + 3.0, o.y - 17.0), Align2::LEFT_TOP, b.to_string(), small.clone(), t.fg);
                 }
                 if bar && b > 0 && (b as f64) < d.length {
-                    theme::dotted(&painter, &[pos2(at, o.y + 2.0), pos2(at, bottom)], t.fg);
+                    theme::dotted(&painter, &[pos2(at, o.y + 2.0), pos2(at, bottom)], t.faint);
                 }
             }
-            painter.line_segment([pos2(x(d.length), o.y - 17.0), pos2(x(d.length), bottom)], Stroke::new(2.0, t.fg));
+            painter.line_segment([pos2(x(d.length), o.y - 17.0), pos2(x(d.length), bottom)], Stroke::new(2.0, t.line));
             // What it plays: a box for each time, with what it is.
             for (row, target) in play_rows.iter().enumerate() {
                 let y = o.y + row as f32 * PLAYS;
@@ -118,8 +118,9 @@ impl View for Commands {
                 for p in d.plays.iter().filter(|p| &p.target == target) {
                     let end = p.beats.map(|b| p.beat + b).unwrap_or(p.beat + 0.5);
                     let r = Rect::from_min_max(pos2(x(p.beat) + 1.0, y + 3.0), pos2(x(end).max(x(p.beat) + 4.0) - 1.0, y + PLAYS - 3.0));
-                    painter.rect_filled(r, 0.0, t.bg);
-                    painter.rect_stroke(r, 0.0, Stroke::new(1.0, t.fg), egui::StrokeKind::Inside);
+                    let round = t.round.min(r.height() / 2.0);
+                    painter.rect_filled(r, round, t.boxes);
+                    painter.rect_stroke(r, round, Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
                     if r.width() > 24.0 {
                         painter.with_clip_rect(r.shrink(1.0)).text(
                             r.left_center() + vec2(5.0, 0.0),
@@ -143,7 +144,7 @@ impl View for Commands {
                     let y = y_of(pitch);
                     let c = (pitch.round() as i64).rem_euclid(12) == 0;
                     if c {
-                        theme::dotted(&painter, &[pos2(o.x + KEYS, y + ROW), pos2(x(d.length), y + ROW)], t.fg);
+                        theme::dotted(&painter, &[pos2(o.x + KEYS, y + ROW), pos2(x(d.length), y + ROW)], t.faint);
                     }
                     if c || pitches <= 16 {
                         labels.push((KEYS - 6.0, y + ROW / 2.0, Align2::RIGHT_CENTER, note_name(pitch)));
@@ -155,10 +156,11 @@ impl View for Commands {
                     let r =
                         Rect::from_min_max(pos2(x(n.beat) + 1.0, y - half), pos2(x(n.beat + n.beats).max(x(n.beat) + 3.0) - 1.0, y + half));
                     let own = cx.node.as_deref().is_none_or(|picked| picked == n.node || !project.nodes.contains_key(picked));
+                    let round = (t.round / 2.0).min(r.height() / 2.0);
                     if own {
-                        painter.rect_filled(r, 0.0, t.fg);
+                        painter.rect_filled(r, round, t.content);
                     } else {
-                        painter.rect_stroke(r, 0.0, Stroke::new(1.0, t.fg), egui::StrokeKind::Inside);
+                        painter.rect_stroke(r, round, Stroke::new(1.0, t.content), egui::StrokeKind::Inside);
                     }
                 }
             }
@@ -166,11 +168,11 @@ impl View for Commands {
             for (i, lane) in d.lanes.iter().enumerate() {
                 let top = o.y + lanes_top + i as f32 * LANE;
                 let r = Rect::from_min_max(pos2(x(0.0), top), pos2(x(d.length), top + LANE - 8.0));
-                painter.rect_stroke(r, 0.0, Stroke::new(1.0, t.fg), egui::StrokeKind::Inside);
+                painter.rect_stroke(r, t.round, Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
                 labels.push((4.0, top + 2.0, Align2::LEFT_TOP, format!("{}\n{}", lane.node, lane.knob)));
                 let y = |v: f64| r.bottom() - 2.0 - ((v - lane.min) / (lane.max - lane.min)) as f32 * (r.height() - 4.0);
                 let points: Vec<egui::Pos2> = lane.points.iter().map(|(b, v)| pos2(x(*b), y(*v))).collect();
-                painter.add(egui::Shape::line(points, Stroke::new(1.5, t.fg)));
+                painter.add(egui::Shape::line(points, Stroke::new(1.5, t.content)));
             }
             if !d.tempos.is_empty() {
                 let top = o.y + lanes_top + d.lanes.len() as f32 * LANE;
@@ -186,7 +188,7 @@ impl View for Commands {
             if left > o.x {
                 let (top, end) = (response.rect.top(), response.rect.bottom());
                 painter.rect_filled(Rect::from_min_max(pos2(left, top), pos2(left + KEYS, end)), 0.0, t.bg);
-                painter.line_segment([pos2(left + KEYS, top), pos2(left + KEYS, end)], Stroke::new(1.0, t.fg));
+                painter.line_segment([pos2(left + KEYS, top), pos2(left + KEYS, end)], Stroke::new(1.0, t.line));
             }
             for (dx, y, align, text) in labels {
                 painter.text(pos2(left + dx, y), align, text, small.clone(), t.fg);

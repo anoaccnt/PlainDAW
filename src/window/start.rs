@@ -34,6 +34,9 @@ pub struct StartPage {
     browse: PathBuf,
     typed: String,
     said: String,
+    /// The theme shown, and one picked here (taken by the app).
+    pub theme: super::theme::Choice,
+    pub theme_picked: Option<super::theme::Choice>,
 }
 
 impl Default for StartPage {
@@ -52,6 +55,8 @@ impl StartPage {
             typed: here.display().to_string(),
             browse: here,
             said: String::new(),
+            theme: Default::default(),
+            theme_picked: None,
         }
     }
 
@@ -166,6 +171,13 @@ impl StartPage {
                         ui.add_space(8.0);
                         ui.label(&self.said);
                     }
+                    ui.add_space(18.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Theme");
+                        if let Some(c) = super::theme::picker(ui, self.theme) {
+                            self.theme_picked = Some(c);
+                        }
+                    });
                 });
             });
         });

@@ -106,7 +106,8 @@ impl View for Sounds {
         let zone = ui.interact(area, ui.scope_id().with("drop"), egui::Sense::hover());
         if let Some(d) = zone.dnd_hover_payload::<Dragged>() {
             if !d.0.starts_with(&self.folder) {
-                ui.painter().rect_stroke(area.shrink(2.0), 0.0, egui::Stroke::new(2.0, theme::palette(ui).fg), egui::StrokeKind::Inside);
+                let t = theme::palette(ui);
+                ui.painter().rect_stroke(area.shrink(2.0), t.round, egui::Stroke::new(2.0, t.pick), egui::StrokeKind::Inside);
             }
         }
         if let Some(d) = zone.dnd_release_payload::<Dragged>() {

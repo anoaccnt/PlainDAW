@@ -65,26 +65,26 @@ impl View for Song {
             // A name in the column at the left: the one shown above, inverted.
             let name_at = |r: Rect, name: &str, picked: bool| {
                 if picked {
-                    painter.rect_filled(r, 0.0, t.fg);
+                    painter.rect_filled(r, t.round, t.pick);
                 }
                 painter.with_clip_rect(r).text(
                     r.left_center() + vec2(4.0, 0.0),
                     Align2::LEFT_CENTER,
                     name,
                     small.clone(),
-                    if picked { t.bg } else { t.fg },
+                    if picked { t.on_pick } else { t.fg },
                 );
             };
             // The ruler (click it to play from there): ticks every 4 beats, or 16 when far out.
             let ruler = Rect::from_min_size(pos2(o.x + NAMES, o.y), vec2(width - NAMES, RULER));
-            painter.line_segment([pos2(x(0.0), o.y + RULER - 1.0), pos2(x(length), o.y + RULER - 1.0)], Stroke::new(1.0, t.fg));
+            painter.line_segment([pos2(x(0.0), o.y + RULER - 1.0), pos2(x(length), o.y + RULER - 1.0)], Stroke::new(1.0, t.line));
             let step = if beat_width < 6.0 { 16 } else { 4 };
             for b in (0..=length.ceil() as usize).step_by(step) {
                 let at = x(b as f64);
-                painter.line_segment([pos2(at, o.y + RULER - 5.0), pos2(at, o.y + RULER - 1.0)], Stroke::new(1.0, t.fg));
+                painter.line_segment([pos2(at, o.y + RULER - 5.0), pos2(at, o.y + RULER - 1.0)], Stroke::new(1.0, t.line));
                 painter.text(pos2(at + 2.0, o.y + 1.0), Align2::LEFT_TOP, b.to_string(), small.clone(), t.fg);
             }
-            painter.line_segment([pos2(x(length), o.y), pos2(x(length), o.y + height)], Stroke::new(2.0, t.fg));
+            painter.line_segment([pos2(x(length), o.y), pos2(x(length), o.y + height)], Stroke::new(2.0, t.line));
             // Each row: the pattern's name, and a box for each time the song plays it; the pattern
             // shown above, inverted. The names are drawn last, in a column that stays at the left
             // when the song is scrolled along.
@@ -95,15 +95,16 @@ impl View for Song {
                 let y = o.y + RULER + b.row as f32 * ROW;
                 let r = Rect::from_min_max(pos2(x(b.beat) + 1.0, y + 3.0), pos2(x(b.beat + b.beats) - 1.0, y + ROW - 3.0));
                 let picked = b.pattern == *cx.pattern;
-                painter.rect_filled(r, 0.0, if picked { t.fg } else { t.bg });
-                painter.rect_stroke(r, 0.0, Stroke::new(1.0, t.fg), StrokeKind::Inside);
+                let round = t.round.min(r.height() / 2.0);
+                painter.rect_filled(r, round, if picked { t.pick } else { t.boxes });
+                painter.rect_stroke(r, round, Stroke::new(1.0, if picked { t.pick } else { t.line }), StrokeKind::Inside);
                 if r.width() > 24.0 {
                     painter.with_clip_rect(r.shrink(1.0)).text(
                         r.left_center() + vec2(4.0, 0.0),
                         Align2::LEFT_CENTER,
                         &b.pattern,
                         small.clone(),
-                        if picked { t.bg } else { t.fg },
+                        if picked { t.on_pick } else { t.fg },
                     );
                 }
                 if response.clicked() && response.interact_pointer_pos().is_some_and(|q| r.contains(q)) {
@@ -116,7 +117,7 @@ impl View for Song {
             if left > o.x {
                 let (top, end) = (response.rect.top(), response.rect.bottom());
                 painter.rect_filled(Rect::from_min_max(pos2(left, top), pos2(left + NAMES - 2.0, end)), 0.0, t.bg);
-                painter.line_segment([pos2(left + NAMES - 2.0, top), pos2(left + NAMES - 2.0, end)], Stroke::new(1.0, t.fg));
+                painter.line_segment([pos2(left + NAMES - 2.0, top), pos2(left + NAMES - 2.0, end)], Stroke::new(1.0, t.line));
             }
             for (row, name) in rows.iter().enumerate() {
                 name_at(row_rect(row), name, name == cx.pattern.as_str());

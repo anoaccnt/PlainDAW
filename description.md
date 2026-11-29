@@ -231,10 +231,17 @@ a file with a mistake is reported while the last good version goes on playing.
   view is a type behind one small interface (`View::show` with a shared `Cx`: the project, what is
   picked, the playhead, and asks to the app such as play or preview). What the views draw is
   worked out by pure functions (`window/layout.rs`), tested on their own.
-- **The look is one file** (`window/theme.rs`): the two colours, the type, egui's style for both
-  themes, and how a button and a text field are drawn (egui's widget themes, behind its
-  `experimental` feature: if a later egui changes them, only this file follows). The views take
-  every colour from it; a test holds the contrast (21:1 for the ink, AA for the two colours).
+- **The look is one file** (`window/theme.rs`): the palettes, the type, egui's style for both
+  shades, and how a button and a text field are drawn (egui's widget themes, behind its
+  `experimental` feature: if a later egui changes them, only this file follows). Two looks, each
+  dark or light (or as the system has it): Terminal, the two colours (the default), and Soft,
+  rounder and gentler on the eyes (charcoal or warm paper, boxes a shade off the ground, quieter
+  lines, muted blue for what is picked, green for what sounds). Views take colours by role
+  (text, line, faint, boxes, pick, button, content, roundness), never from a look, so Terminal
+  draws as it did. Picked in the bar or on the start page, kept in `settings.txt` next to the
+  program; `--theme` names one (`terminal`, `dark`, `light`, `soft`, `soft-dark`,
+  `soft-light`). A test holds the contrast (21:1 for Terminal's ink; Soft's text between 7:1 and
+  15:1, its colours and what is picked readable).
 - **Tools are not instruments or commands**: edits done once, over the files. A take is written
   next to the old one (never over it, unless asked); `quantize` edits a pattern's times in place
   and leaves the rest of each line as it was.

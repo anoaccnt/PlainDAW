@@ -87,9 +87,10 @@ impl RecordPanel {
             let t = theme::palette(ui);
             let db = 20.0 * self.level.max(1e-6).log10();
             let part = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
-            ui.painter().rect_stroke(rect, 0.0, egui::Stroke::new(1.0, t.fg), egui::StrokeKind::Inside);
+            ui.painter().rect_filled(rect, t.round.min(7.0), t.boxes);
             let fill = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * part, rect.height()));
-            ui.painter().rect_filled(fill, 0.0, if self.level > 1.0 { t.bad } else { t.fg });
+            ui.painter().rect_filled(fill, t.round.min(7.0), if self.level > 1.0 { t.bad } else { t.content });
+            ui.painter().rect_stroke(rect, t.round.min(7.0), egui::Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
             if inputs.is_empty() {
                 ui.label("(no sound card inputs found)");
             }

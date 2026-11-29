@@ -191,8 +191,8 @@ pub struct Options {
     /// Start playing when it opens, from this beat.
     pub play: bool,
     pub from: f64,
-    /// Dark or light; the system's when not given.
-    pub theme: Option<egui::Theme>,
+    /// The theme; the one picked in the window (kept next to the program) when not given.
+    pub theme: Option<theme::Choice>,
     /// Every panel on its file as code, or drawn; each its own way when not given.
     pub mode: Option<Mode>,
     /// A file to link at once: a terminal in the song's folder for an AI.

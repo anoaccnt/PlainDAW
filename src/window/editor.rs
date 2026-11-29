@@ -198,11 +198,12 @@ impl Editor {
                 self.part = None;
             }
             let painter = ui.painter_at(rect);
-            painter.rect_stroke(rect, 0.0, egui::Stroke::new(1.0, t.fg), egui::StrokeKind::Inside);
+            painter.rect_filled(rect, t.round, t.boxes);
+            painter.rect_stroke(rect, t.round, egui::Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
             let x_of = |k: usize| rect.left() + rect.width() * k as f32 / n as f32;
             let chosen = self.part.filter(|(a, b)| b > a);
             if let Some((a, b)) = chosen {
-                painter.rect_filled(egui::Rect::from_x_y_ranges(x_of(a)..=x_of(b), rect.y_range()), 0.0, t.fg);
+                painter.rect_filled(egui::Rect::from_x_y_ranges(x_of(a)..=x_of(b), rect.y_range()), 0.0, t.pick);
             }
             let columns = rect.width().max(1.0) as usize;
             // (worked out again only when the sound or the width changes)
@@ -230,7 +231,7 @@ impl Editor {
                     let s0 = c * n / columns;
                     let (lo, hi) = col[side];
                     let x = rect.left() + c as f32 + 0.5;
-                    let ink = if chosen.is_some_and(|(a, b)| s0 >= a && s0 < b) { t.bg } else { t.fg };
+                    let ink = if chosen.is_some_and(|(a, b)| s0 >= a && s0 < b) { t.on_pick } else { t.content };
                     let y = |v: f32| mid - v.clamp(-1.0, 1.0) * half * 0.45;
                     painter.line_segment([egui::pos2(x, y(hi)), egui::pos2(x, y(lo) + 0.5)], egui::Stroke::new(1.0, ink));
                 }
@@ -333,7 +334,7 @@ impl Editor {
         // A sound dropped here is the one edited.
         let zone = ui.interact(area, ui.scope_id().with("edit-drop"), egui::Sense::hover());
         if zone.dnd_hover_payload::<Dragged>().is_some() {
-            ui.painter().rect_stroke(area.shrink(2.0), 0.0, egui::Stroke::new(2.0, t.fg), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(area.shrink(2.0), t.round, egui::Stroke::new(2.0, t.pick), egui::StrokeKind::Inside);
         }
         if let Some(d) = zone.dnd_release_payload::<Dragged>() {
             self.open(&d.0);

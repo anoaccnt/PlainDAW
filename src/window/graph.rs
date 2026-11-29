@@ -47,14 +47,14 @@ impl Graph {
                     [from, from + vec2(pull, 0.0), to - vec2(pull, 0.0), to],
                     false,
                     Color32::TRANSPARENT,
-                    Stroke::new(if lit { 2.0 } else { 1.0 }, t.fg),
+                    Stroke::new(if lit { 2.0 } else { 1.0 }, if lit { t.fg } else { t.faint }),
                 );
                 match &e.port {
                     None => {
                         painter.add(curve);
                     }
                     Some(port) => {
-                        theme::dotted(&painter, &curve.flatten(Some(0.5)), t.fg);
+                        theme::dotted(&painter, &curve.flatten(Some(0.5)), if lit { t.fg } else { t.faint });
                         painter.text(to + vec2(-4.0, -3.0), Align2::RIGHT_BOTTOM, port, theme::mono(theme::SMALL), t.fg);
                     }
                 }
@@ -82,16 +82,21 @@ impl Graph {
                     };
                     (p.name.clone(), kind)
                 };
-                let (fill, ink) = if picked { (t.fg, t.bg) } else { (t.bg, t.fg) };
-                painter.rect_filled(r, 0.0, fill);
+                let (fill, ink) = if picked { (t.pick, t.on_pick) } else { (t.boxes, t.fg) };
+                painter.rect_filled(r, t.round, fill);
                 if p.wired {
-                    painter.rect_stroke(r, 0.0, Stroke::new(1.0, t.fg), StrokeKind::Inside);
+                    painter.rect_stroke(r, t.round, Stroke::new(1.0, if picked { t.pick } else { t.line }), StrokeKind::Inside);
                 } else {
                     let r = r.shrink(0.5);
-                    theme::dotted(&painter, &[r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()], t.fg);
+                    theme::dotted(&painter, &[r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()], t.faint);
                 }
                 if p.name == OUT {
-                    painter.rect_stroke(r.shrink(3.0), 0.0, Stroke::new(1.0, ink), StrokeKind::Inside);
+                    painter.rect_stroke(
+                        r.shrink(3.0),
+                        (t.round - 2.0).max(0.0),
+                        Stroke::new(1.0, if picked { ink } else { t.content }),
+                        StrokeKind::Inside,
+                    );
                 }
                 painter.text(r.left_top() + vec2(8.0, 7.0), Align2::LEFT_TOP, name, theme::mono(theme::BODY), ink);
                 painter.text(r.left_bottom() + vec2(8.0, -6.0), Align2::LEFT_BOTTOM, kind, theme::mono(theme::SMALL), ink);
@@ -100,7 +105,7 @@ impl Graph {
                 }
             }
             if placed.iter().any(|p| !p.wired) {
-                painter.text(origin - vec2(0.0, 2.0), Align2::LEFT_BOTTOM, "dotted: not in the graph", theme::mono(theme::SMALL), t.fg);
+                painter.text(origin - vec2(0.0, 2.0), Align2::LEFT_BOTTOM, "dotted: not in the graph", theme::mono(theme::SMALL), t.faint);
             }
             if let Some(name) = clicked {
                 *cx.node = Some(name);
