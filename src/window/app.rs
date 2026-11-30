@@ -552,7 +552,7 @@ impl App {
     fn set_octave(&mut self, octave: u8) {
         self.octave = octave;
         let low = crate::score::note_name(((octave as i32 + 1) * 12) as f64);
-        self.status = format!("the note keys: octave {octave} (the lower row from {low})");
+        self.status = format!("the note keys: octave {octave} (from {low})");
     }
 
     /// A note key pressed: the instrument picked plays its note, while the song plays into it,

@@ -209,10 +209,12 @@ a file with a mistake is reported while the last good version goes on playing.
   version take over: the notes sounding go on.
 - **The computer's keys play the instrument picked** in the graph (only it: one that does not
   play notes plays nothing, and the bar says so), from any page, not while a field takes the keys.
-  svGUI's layout, as SunVox's: the Z row the lower octave (Z S X D C V G B H N J M , L .), the Q
-  row the upper (Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 P); F1 to F9 an octave (3 at first: Z is C3),
-  Shift+9 and Shift+0 an octave down and up; all of them, and Space, Ctrl+Z, Ctrl+Shift+Z (and
-  Ctrl+Y), Delete, bound again in Menu → Keys. Note keys go by where they are on the keyboard (a
+  svGUI's default layout: chromatic, reading like text, a key a semitone (the number row from 1,
+  C, to =, then the Q, A and Z rows on: 45 notes); the other two of svGUI's a click away in Menu →
+  Keys (rows a fourth apart, the Z row lowest; SunVox's piano, the Z row the lower octave and the
+  Q row the upper). F1 to F9 an octave (3 at first: 1 is C3), Shift+9 and Shift+0 an octave down
+  and up; all of them, and Space, Ctrl+Z, Ctrl+Shift+Z (and Ctrl+Y), Delete, bound again in Menu
+  → Keys, one by one. Note keys go by where they are on the keyboard (a
   QWERTY's places, whatever the layout says), the others by what they say; a key held down plays
   once, and a note ends when its key is let go (or the window loses the keys). While the song
   plays, the notes go into it; else a player of their own plays the song's graph with none of

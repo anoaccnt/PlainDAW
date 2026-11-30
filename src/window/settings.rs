@@ -197,6 +197,19 @@ impl Menu {
                         group = act.group();
                         ui.label(egui::RichText::new(group).strong().size(theme::BODY + 2.0));
                         ui.end_row();
+                        // (the note keys: laid out one of svGUI's ways, at a click)
+                        if matches!(act, Act::Note(_)) {
+                            let now = keys::layout();
+                            for l in keys::Layout::ALL {
+                                ui.label("");
+                                if ui.selectable_label(now == Some(l), l.said()).clicked() {
+                                    if let Err(e) = keys::lay_out(l) {
+                                        said.push(Said::Status(e));
+                                    }
+                                }
+                                ui.end_row();
+                            }
+                        }
                     }
                     ui.label(act.said());
                     let binds = map.of(act);
@@ -205,7 +218,7 @@ impl Menu {
                     } else if binds.is_empty() {
                         theme::quiet("none")
                     } else {
-                        egui::RichText::new(binds.iter().map(Bind::said).collect::<Vec<_>>().join(", "))
+                        egui::RichText::new(binds.iter().map(Bind::shown).collect::<Vec<_>>().join(", "))
                     };
                     if ui
                         .selectable_label(self.waiting == Some(act), text)
@@ -214,7 +227,8 @@ impl Menu {
                     {
                         self.waiting = if self.waiting == Some(act) { None } else { Some(act) };
                     }
-                    if binds != act.defaults().as_slice() {
+                    // (the note keys go back by their layout, above)
+                    if binds != act.defaults().as_slice() && !matches!(act, Act::Note(_)) {
                         if ui.small_button("default").clicked() {
                             if let Err(e) = keys::bind(act, act.defaults()) {
                                 said.push(Said::Status(e));

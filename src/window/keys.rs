@@ -1,8 +1,10 @@
 //! The keys: what each one does, bound as the person likes (Menu → Keys) and kept in
 //! `settings.txt` next to the program (`key.play = Space`). Note keys are matched by where they
 //! are on the keyboard (a QWERTY's places, whatever the layout says), the others by what they say.
-//! The defaults are svGUI's: the Z row the lower octave and the Q row the upper (as SunVox's),
-//! F1 to F9 an octave, Shift+9 and Shift+0 an octave down and up.
+//! The defaults are svGUI's: the note keys chromatic, reading like text (a key a semitone, from the
+//! number row's 1 on, then the Q, A and Z rows), F1 to F9 an octave, Shift+9 and Shift+0 an
+//! octave down and up. Two other layouts, as svGUI's, are a click away: rows a fourth apart, and
+//! SunVox's piano.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{OnceLock, RwLock};
@@ -45,6 +47,18 @@ impl Bind {
         s + self.key.name()
     }
 
+    /// As it is shown: its key by its symbol where it has one (`-`, not `Minus`).
+    pub fn shown(&self) -> String {
+        let said = self.said();
+        let name = self.key.name();
+        // (the arrows' symbols are not in every font: their names, then)
+        let symbol = match self.key {
+            Key::Minus => "-",
+            k => Some(k.symbol_or_name()).filter(|s| s.is_ascii()).unwrap_or(name),
+        };
+        format!("{}{symbol}", &said[..said.len() - name.len()])
+    }
+
     pub fn parse(text: &str) -> Option<Bind> {
         let mut bind = Bind::plain(Key::Space);
         let mut rest = text.trim();
@@ -85,12 +99,78 @@ pub enum Act {
     OctaveUp,
     /// An octave for the note keys, 0 to 8.
     Octave(u8),
-    /// A note key: semitones above the octave's C, 0 to 28.
+    /// A note key: semitones above the octave's C, 0 to [`NOTES`].
     Note(u8),
 }
 
-/// The highest note key (an octave and a half above the upper row's C).
-pub const NOTES: u8 = 28;
+/// The highest note key: four octaves above the octave's C (as svGUI's).
+pub const NOTES: u8 = 47;
+
+/// The four main rows of a keyboard, left to right, by where their keys are (a QWERTY's names).
+const ROWS: [&[Key]; 4] = {
+    use Key::*;
+    [
+        &[Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9, Num0, Minus, Equals],
+        &[Q, W, E, R, T, Y, U, I, O, P, OpenBracket, CloseBracket],
+        &[A, S, D, F, G, H, J, K, L, Semicolon, Quote],
+        &[Z, X, C, V, B, N, M, Comma, Period, Slash],
+    ]
+};
+
+/// The ways the note keys can lie on the keyboard (svGUI's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layout {
+    /// A key a semitone, reading like text: the number row from C, then the Q, A and Z rows.
+    Chromatic,
+    /// A key a semitone along each row, each row a fourth above the one below (the Z row lowest).
+    Fourths,
+    /// SunVox's piano: the Z row the lower octave (its black keys on the A row), the Q row the upper.
+    Piano,
+}
+
+impl Layout {
+    pub const ALL: [Layout; 3] = [Layout::Chromatic, Layout::Fourths, Layout::Piano];
+
+    pub fn said(&self) -> &'static str {
+        match self {
+            Layout::Chromatic => "Chromatic: like reading, from the number row down",
+            Layout::Fourths => "Chromatic: rows a fourth apart",
+            Layout::Piano => "Piano, as SunVox's",
+        }
+    }
+
+    /// The note keys (semitone, key), in this layout.
+    pub fn keys(&self) -> Vec<(u8, Key)> {
+        use Key::*;
+        let mut out = Vec::new();
+        match self {
+            Layout::Chromatic => {
+                let mut n = 0u8;
+                for row in ROWS {
+                    for k in row.iter() {
+                        if n <= NOTES {
+                            out.push((n, *k));
+                        }
+                        n += 1;
+                    }
+                }
+            }
+            Layout::Fourths => {
+                for (r, row) in ROWS.iter().enumerate() {
+                    let start = (3 - r) as u8 * 5;
+                    out.extend(row.iter().enumerate().map(|(i, k)| ((start + i as u8).min(NOTES), *k)));
+                }
+            }
+            Layout::Piano => {
+                const LOW: [Key; 15] = [Z, S, X, D, C, V, G, B, H, N, J, M, Comma, L, Period];
+                const HIGH: [Key; 17] = [Q, Num2, W, Num3, E, R, Num5, T, Num6, Y, Num7, U, I, Num9, O, Num0, P];
+                out.extend(LOW.iter().enumerate().map(|(i, k)| (i as u8, *k)));
+                out.extend(HIGH.iter().enumerate().map(|(i, k)| (12 + i as u8, *k)));
+            }
+        }
+        out
+    }
+}
 
 impl Act {
     pub fn all() -> Vec<Act> {
@@ -148,10 +228,6 @@ impl Act {
 
     pub fn defaults(&self) -> Vec<Bind> {
         use Key::*;
-        // (svGUI's, as SunVox's: the Z row the lower octave, the Q row the upper; where the rows
-        // overlap, both)
-        const LOW: [Key; 15] = [Z, S, X, D, C, V, G, B, H, N, J, M, Comma, L, Period];
-        const HIGH: [Key; 17] = [Q, Num2, W, Num3, E, R, Num5, T, Num6, Y, Num7, U, I, Num9, O, Num0, P];
         match self {
             Act::Play => vec![Bind::plain(Space)],
             Act::Undo => vec![Bind::ctrl(Z)],
@@ -160,17 +236,7 @@ impl Act {
             Act::OctaveDown => vec![Bind::shift(Num9)],
             Act::OctaveUp => vec![Bind::shift(Num0)],
             Act::Octave(o) => vec![Bind::plain([F1, F2, F3, F4, F5, F6, F7, F8, F9][*o as usize])],
-            Act::Note(n) => {
-                let n = *n as usize;
-                let mut keys = Vec::new();
-                if n < LOW.len() {
-                    keys.push(Bind::plain(LOW[n]));
-                }
-                if n >= 12 && n - 12 < HIGH.len() {
-                    keys.push(Bind::plain(HIGH[n - 12]));
-                }
-                keys
-            }
+            Act::Note(n) => Layout::Chromatic.keys().into_iter().filter(|(m, _)| m == n).map(|(_, k)| Bind::plain(k)).collect(),
         }
     }
 }
@@ -264,6 +330,39 @@ pub fn bind(act: Act, binds: Vec<Bind>) -> Result<Vec<Act>, String> {
     Ok(taken)
 }
 
+/// The note keys laid out another way (every note key's, and only theirs), and kept.
+pub fn lay_out(layout: Layout) -> Result<(), String> {
+    let all = {
+        let mut m = global().write().map_err(|_| "the keys could not be changed".to_string())?;
+        let keys = layout.keys();
+        for n in 0..=NOTES {
+            let binds = keys.iter().filter(|(m, _)| *m == n).map(|(_, k)| Bind::plain(*k)).collect();
+            m.set(Act::Note(n), binds);
+        }
+        m.clone()
+    };
+    for n in 0..=NOTES {
+        let text: Vec<String> = all.of(Act::Note(n)).iter().map(Bind::said).collect();
+        super::theme::set_setting(&format!("key.{}", Act::Note(n).name()), &text.join(", "))?;
+    }
+    Ok(())
+}
+
+/// The layout the note keys are in, if they are one of them.
+pub fn layout() -> Option<Layout> {
+    let map = map();
+    Layout::ALL.into_iter().find(|l| {
+        let keys = l.keys();
+        (0..=NOTES).all(|n| {
+            let mut want: Vec<Key> = keys.iter().filter(|(m, _)| *m == n).map(|(_, k)| *k).collect();
+            let mut have: Vec<Key> = map.of(Act::Note(n)).iter().filter(|b| !b.ctrl && !b.shift && !b.alt).map(|b| b.key).collect();
+            want.sort_by_key(|k| k.name());
+            have.sort_by_key(|k| k.name());
+            want == have
+        })
+    })
+}
+
 /// Whether `act`'s key was pressed this frame (not while a field takes the keys).
 pub fn pressed(ui: &egui::Ui, act: Act) -> bool {
     if ui.ctx().egui_wants_keyboard_input() || WAITING.load(Ordering::Relaxed) {
@@ -297,7 +396,10 @@ mod tests {
         });
         assert_eq!(map.of(Act::Play), &[Bind::plain(Key::Enter)]);
         assert!(map.of(Act::Undo).is_empty());
-        assert_eq!(map.of(Act::Note(12)).len(), 2); // (Comma and Q: the rows overlap)
+        assert_eq!(map.of(Act::Note(0)), &[Bind::plain(Key::Num1)]); // (the number row's 1: C)
+        assert_eq!(map.of(Act::Note(12)), &[Bind::plain(Key::Q)]);
+        assert_eq!(map.of(Act::Note(44)), &[Bind::plain(Key::Slash)]);
+        assert!(map.of(Act::Note(45)).is_empty());
     }
 
     #[test]
@@ -317,15 +419,37 @@ mod tests {
         assert!(map.read_events(&[repeat]).0.is_empty());
         let up =
             egui::Event::Key { key: Key::Z, physical_key: Some(Key::Z), pressed: false, repeat: false, modifiers: egui::Modifiers::SHIFT };
-        assert_eq!(map.read_events(&[up]).1, vec![0]);
+        assert_eq!(map.read_events(&[up]).1, vec![35]);
     }
 
     #[test]
     fn a_key_bound_again_leaves_the_act_that_had_it() {
         let mut map = KeyMap::defaults();
         let taken = map.set(Act::Play, vec![Bind::plain(Key::Z)]);
-        assert_eq!(taken, vec![Act::Note(0)]);
-        assert!(map.of(Act::Note(0)).is_empty());
+        assert_eq!(taken, vec![Act::Note(35)]);
+        assert!(map.of(Act::Note(35)).is_empty());
         assert_eq!(map.of(Act::Play), &[Bind::plain(Key::Z)]);
+    }
+
+    #[test]
+    fn keys_are_shown_by_their_symbols() {
+        assert_eq!(Bind::plain(Key::Minus).shown(), "-");
+        assert_eq!(Bind::plain(Key::Equals).shown(), "=");
+        assert_eq!(Bind::shift(Key::Num9).shown(), "Shift+9");
+        assert_eq!(Bind::plain(Key::ArrowUp).shown(), "Up");
+    }
+
+    #[test]
+    fn the_layouts_are_svguis() {
+        let at = |l: Layout, n: u8| -> Vec<Key> { l.keys().into_iter().filter(|(m, _)| *m == n).map(|(_, k)| k).collect() };
+        // Reading: 1 is C, = is B, Q the next C, the A row from C two octaves up, the Z row on.
+        assert_eq!((at(Layout::Chromatic, 0), at(Layout::Chromatic, 11)), (vec![Key::Num1], vec![Key::Equals]));
+        assert_eq!((at(Layout::Chromatic, 24), at(Layout::Chromatic, 35)), (vec![Key::A], vec![Key::Z]));
+        // Fourths: the Z row from C, the A row from F, the Q row from A#, the number row from D#.
+        assert_eq!((at(Layout::Fourths, 0), at(Layout::Fourths, 5)), (vec![Key::Z], vec![Key::A, Key::N]));
+        assert!(at(Layout::Fourths, 15).contains(&Key::Num1));
+        // Piano: where the rows overlap, both.
+        assert_eq!(at(Layout::Piano, 12), vec![Key::Comma, Key::Q]);
+        assert_eq!(at(Layout::Piano, 1), vec![Key::S]);
     }
 }
