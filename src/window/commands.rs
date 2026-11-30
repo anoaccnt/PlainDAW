@@ -6,8 +6,9 @@
 //! A few edits, each written into the pattern's file at once: a click on an empty spot of the
 //! roll adds a note for the instrument picked (a grid step long); a note dragged moves (in time and
 //! pitch), its right end lengthens it. Each block of what it plays is a `play` line, edited as a
-//! note is, with no end to drag: a click on an empty spot of a row plays that row's pattern there;
-//! dragged, a block moves in time, and up or down to play another row's pattern. Delete (the
+//! note is, with no end to drag and only along: a click on an empty spot of a row plays that row's
+//! pattern there; dragged, a block moves in time (another pattern there: delete it, click the
+//! other's row). Delete (the
 //! pointer over one) or the right-click menu deletes either. A right-click on an empty spot plays a pattern there, or a new one. A note or block
 //! clicked (dragged, right-clicked, or just added) is the one chosen, drawn in the pick's colour:
 //! Delete deletes it (else what the pointer is over); Escape, or a click on an empty spot where no
@@ -91,19 +92,9 @@ pub(crate) fn grid(beat_width: f32) -> f64 {
 }
 
 /// A drag's end, as the change it makes (none: nothing changed). `dx` in beats; `dy` in semitones
-/// (up is more) for a note, in rows of `rows` (down is more) for a block, which moves only onto a
-/// row of another pattern. Times snap to `step`, or (not `snapping`) to a hundredth of a beat.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn dragged(
-    p: &Project,
-    pattern: &str,
-    hit: &Hit,
-    dx: f64,
-    dy: f64,
-    step: f64,
-    snapping: bool,
-    rows: &[String],
-) -> Option<editing::Change> {
+/// (up is more), for a note (a block moves only in time). Times snap to `step`, or (not
+/// `snapping`) to a hundredth of a beat.
+pub(crate) fn dragged(p: &Project, pattern: &str, hit: &Hit, dx: f64, dy: f64, step: f64, snapping: bool) -> Option<editing::Change> {
     let step = if snapping { step } else { 0.01 };
     let snap = |v: f64| (v / step).round() * step;
     let moved = dx.abs() >= step / 2.0;
@@ -116,16 +107,7 @@ pub(crate) fn dragged(
             let at = if moved { snap(beat + dx).max(0.0) } else { *beat };
             editing::move_note(p, pattern, *line, at, pitch + dy.round())
         }
-        Hit::Play { line, beat, target, .. } => {
-            let at = if moved { snap(beat + dx).max(0.0) } else { *beat };
-            // (onto another pattern's row: it plays that pattern; never onto a sound's, or off the rows)
-            let row = rows.iter().position(|r| r == target).map(|k| k as i64 + dy.round() as i64);
-            let to = match row.and_then(|k| usize::try_from(k).ok()).and_then(|k| rows.get(k)) {
-                Some(other) if p.patterns.contains_key(other) && p.patterns.contains_key(target) => other.as_str(),
-                _ => target.as_str(),
-            };
-            editing::move_play(p, pattern, *line, at, to)
-        }
+        Hit::Play { line, beat, .. } if moved => editing::move_play(p, pattern, *line, snap(beat + dx).max(0.0)),
         _ => None,
     }
 }
@@ -440,14 +422,11 @@ impl View for Commands {
                     self.chosen = Some((cx.pattern.clone(), *line));
                 }
             }
-            // (a note's drag up in semitones; a block's down in rows)
-            let deltas = |hit: &Hit, q: egui::Pos2, from: egui::Pos2| match hit {
-                Hit::Play { .. } => (((q.x - from.x) / beat_width) as f64, ((q.y - from.y) / plays) as f64),
-                _ => (((q.x - from.x) / beat_width) as f64, -((q.y - from.y) / row) as f64),
-            };
+            // (along in beats, up in semitones)
+            let deltas = |q: egui::Pos2, from: egui::Pos2| (((q.x - from.x) / beat_width) as f64, -((q.y - from.y) / row) as f64);
             if let (Some((hit, from)), Some(q)) = (&self.drag, response.interact_pointer_pos()) {
-                let (dx, dy) = deltas(hit, q, *from);
-                if let Some(change) = dragged(project, cx.pattern, hit, dx, dy, step, snapping, &play_rows) {
+                let (dx, dy) = deltas(q, *from);
+                if let Some(change) = dragged(project, cx.pattern, hit, dx, dy, step, snapping) {
                     // (where it goes: the change, drawn from what it would make)
                     let after = change.files[0].to.as_deref().unwrap_or("");
                     if let Ok(new) = crate::score::parse_pattern(cx.pattern, &file, after) {
@@ -464,12 +443,10 @@ impl View for Commands {
                                         pos2(x(ev.time + len), y + row / 2.0 - 1.0),
                                     ))
                                 }
-                                (crate::score::Verb::Play { len, .. }, Hit::Play { one, .. }) => {
-                                    // (on the row of what it plays now, as long as that is)
+                                (crate::score::Verb::Play { .. }, Hit::Play { one, .. }) => {
                                     let k = play_rows.iter().position(|r| *r == ev.target).unwrap_or(0) as f32;
                                     let y = o.y + k * plays;
-                                    let long =
-                                        len.or_else(|| project.pattern_length(&ev.target, &mut Vec::new()).ok()).or(*one).unwrap_or(0.5);
+                                    let long = one.unwrap_or(0.5);
                                     Some(Rect::from_min_max(pos2(x(ev.time), y + 2.0), pos2(x(ev.time + long), y + plays - 2.0)))
                                 }
                                 _ => None,
@@ -483,8 +460,8 @@ impl View for Commands {
             }
             if response.drag_stopped() {
                 if let (Some((hit, from)), Some(q)) = (self.drag.take(), response.interact_pointer_pos()) {
-                    let (dx, dy) = deltas(&hit, q, from);
-                    if let Some(change) = dragged(project, cx.pattern, &hit, dx, dy, step, snapping, &play_rows) {
+                    let (dx, dy) = deltas(q, from);
+                    if let Some(change) = dragged(project, cx.pattern, &hit, dx, dy, step, snapping) {
                         cx.asks.push(Ask::Write(change));
                     }
                 }

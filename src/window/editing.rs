@@ -126,24 +126,15 @@ pub fn delete_command(p: &Project, pattern: &str, line: usize) -> Option<Change>
     Change::one(file, text, to, format!("{file}:{line}: `{was}` deleted"))
 }
 
-/// A `play` moved: to another beat, to play another pattern (or both).
-pub fn move_play(p: &Project, pattern: &str, line: usize, beat: f64, target: &str) -> Option<Change> {
+/// A `play` moved to another beat.
+pub fn move_play(p: &Project, pattern: &str, line: usize, beat: f64) -> Option<Change> {
     let (file, text) = pattern_text(p, pattern)?;
     let ev = command(p, pattern, line)?;
-    if !matches!(ev.verb, Verb::Play { .. }) {
+    if !matches!(ev.verb, Verb::Play { .. }) || beat == ev.time {
         return None;
     }
-    let mut to = text.to_string();
-    let mut said = Vec::new();
-    if beat != ev.time {
-        to = edit::set_word(&to, line, 0, &edit::number(beat))?;
-        said.push(format!("beat {} → {}", edit::number(ev.time), edit::number(beat)));
-    }
-    if target != ev.target {
-        to = edit::set_word(&to, line, 1, target)?;
-        said.push(format!("{} → {target}", ev.target));
-    }
-    Change::one(file, text, to, format!("{file}:{line}: a play moved, {}", said.join(", ")))
+    let to = edit::set_word(text, line, 0, &edit::number(beat))?;
+    Change::one(file, text, to, format!("{file}:{line}: {} moved from beat {} to {}", ev.target, edit::number(ev.time), edit::number(beat)))
 }
 
 /// `target` played at `beat` in a pattern (after the commands at that beat or before).
@@ -295,12 +286,11 @@ mod tests {
     #[test]
     fn blocks_move_repeat_and_new_patterns_are_played() {
         let p = starter_project();
-        // song.pat:3 is `0  beat play        # beat.pat is …`; :16 `24 chords play`.
-        let c = move_play(&p, "song", 3, 2.0, "beat").unwrap();
+        // song.pat:3 is `0  beat play        # beat.pat is …`.
+        let c = move_play(&p, "song", 3, 2.0).unwrap();
         assert_eq!(line(&c, 3), "2  beat play        # beat.pat is 4 beats long: 32 beats of drums");
-        let c = move_play(&p, "song", 16, 24.0, "bassline").unwrap();
-        assert_eq!((line(&c, 16).as_str(), c.said.as_str()), ("24 bassline play", "score/song.pat:16: a play moved, chords → bassline"));
-        assert!(move_play(&p, "song", 3, 0.0, "beat").is_none()); // (nothing moved)
+        assert_eq!(c.said, "score/song.pat:3: beat moved from beat 0 to 2");
+        assert!(move_play(&p, "song", 3, 0.0).is_none()); // (nothing moved)
         let c = add_play(&p, "song", "chords", 8.0).unwrap();
         // (among chords' own plays, in time: just before `16 chords play`, line 15)
         assert_eq!(play_line(&p.texts["score/song.pat"], "chords", 8.0), 15);

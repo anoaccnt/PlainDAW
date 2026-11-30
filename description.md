@@ -65,8 +65,8 @@ The window, as the vision draws it:
   is there for it even in an empty pattern), a grid step long; a note dragged moves in time and
   pitch, its right end lengthens it. A block of what it plays is a `play` line, edited as a note
   is, with no end to drag: a click on an empty spot of a row plays that row's pattern there (among
-  that pattern's plays, in time, as a note goes among its instrument's); dragged, it moves in time,
-  and up or down onto another pattern's row to play that one instead. The grid is quarter beats, half beats or beats, by
+  that pattern's plays, in time, as a note goes among its instrument's); dragged, it moves in time
+  only (another pattern there: delete it, and click that pattern's row). The grid is quarter beats, half beats or beats, by
   the zoom, or one picked in the right-click menu's Grid (1 beat to 1/16, thirds and sixths too:
   its ticks on the ruler), where Snap is turned off too (then to a hundredth of a beat). Delete (the pointer over one) or the right-click menu deletes a note or a block; the
   menu also copies its place (`score/bass.pat:12`), and a block's opens its pattern. The note or
@@ -93,7 +93,7 @@ The window, as the vision draws it:
   none) have no row, which would stay empty: they are in its Patterns menu (each saying which
   pattern plays it), and a pattern's own play boxes open them too. Its tempo and knob ramps are
   in its code. Its blocks are edited as a pattern's are (a click on a row's empty spot, a drag
-  along or onto another row, the one clicked chosen and outlined), snapping to bars (to beats when
+  along, the one clicked chosen and outlined), snapping to bars (to beats when
   a beat is drawn wide enough); a right-click on an empty spot plays a pattern there, or a new one.
 - A bar at the top: play and stop (Space), from which beat, loop, where it is, where the sound
   goes. The files are read again a few times a second; a new version takes over while playing,

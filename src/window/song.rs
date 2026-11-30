@@ -5,7 +5,8 @@
 //!
 //! Its blocks are edited as a pattern's (in the commands) are, written into song.pat at once, each
 //! block a `play` line: a click on an empty spot of a row plays that row's pattern there; dragged, a
-//! block moves in time, and up or down to play another row's pattern; the one clicked is chosen
+//! block moves in time only (another pattern there: delete it, click the other's row); the one
+//! clicked is chosen
 //! (outlined), Delete or the right-click menu deletes it; a right-click on an empty spot plays a
 //! pattern there, or a new one.
 
@@ -174,12 +175,12 @@ impl View for Song {
                     self.chosen = Some(*line);
                 }
             }
-            // (along in beats, down in rows)
-            let deltas = |q: egui::Pos2, from: egui::Pos2| (((q.x - from.x) / beat_width) as f64, ((q.y - from.y) / row) as f64);
+            // (along, in beats)
+            let deltas = |q: egui::Pos2, from: egui::Pos2| (((q.x - from.x) / beat_width) as f64, 0.0);
             // A block dragged: drawn where it goes; written when the drag ends.
             if let (Some((hit @ Hit::Play { line, .. }, from)), Some(q)) = (&self.drag, response.interact_pointer_pos()) {
                 let (dx, dy) = deltas(q, *from);
-                if let Some(change) = dragged(project, SONG, hit, dx, dy, step, true, &rows) {
+                if let Some(change) = dragged(project, SONG, hit, dx, dy, step, true) {
                     let after = change.files[0].to.as_deref().unwrap_or("");
                     if let Ok(new) = crate::score::parse_pattern(SONG, &file, after) {
                         if let Some(ev) = new.events.iter().find(|e| e.line == *line) {
@@ -199,7 +200,7 @@ impl View for Song {
             if response.drag_stopped() {
                 if let (Some((hit, from)), Some(q)) = (self.drag.take(), response.interact_pointer_pos()) {
                     let (dx, dy) = deltas(q, from);
-                    if let Some(change) = dragged(project, SONG, &hit, dx, dy, step, true, &rows) {
+                    if let Some(change) = dragged(project, SONG, &hit, dx, dy, step, true) {
                         cx.asks.push(Ask::Write(change));
                     }
                 }
