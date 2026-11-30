@@ -51,7 +51,8 @@ The window, as the vision draws it:
 - **Instruments**: the `graph` file; drawn, the graph as it wires the nodes, left to right into
   `out`, nodes in no path dotted, in rows under it (as wide as it, no wider). A node's right-click
   menu: Duplicate (its file copied under a name of its own, dotted until it is wired), Copy its
-  place (`nodes/bass.node`, to tell an AI). Below it the picked node, view or code: its knobs, or
+  place (`nodes/bass.node`, to tell an AI). A click on a node picks it, a click on no node lets
+  it go. Below it the picked node, view or code: its knobs, or
   its file. A knob is a ring drawn up to its starting value; dragged up or down (Shift: finely,
   the wheel never turning it; by ratios over a range of a hundredfold or more) it is heard as it
   turns, and its starting value is written into the node's file when the drag ends (only that
@@ -66,7 +67,10 @@ The window, as the vision draws it:
   its last time plays it more or fewer times. The grid is quarter beats, half beats or beats, by
   the zoom, or one picked in the right-click menu's Grid (1 beat to 1/16, thirds and sixths too:
   its ticks on the ruler), where Snap is turned off too (then to a hundredth of a beat). Delete (the pointer over one) or the right-click menu deletes a note or a block; the
-  menu also copies its place (`score/bass.pat:12`), and a block's opens its pattern. A right-click
+  menu also copies its place (`score/bass.pat:12`), and a block's opens its pattern. The note or
+  block clicked (or dragged, right-clicked, just added) is the one chosen, in the pick's colour
+  (a note a row high): Delete deletes it, else what the pointer is over; Escape, or a click on an
+  empty spot where no note is added, lets it go. A right-click
   on an empty spot plays a pattern there, or a new one (its name typed in the menu, Enter: four
   beats, empty). The roll's pitches only grow while a pattern is shown, so a note added or moved
   does not move the rows under the pointer.
@@ -199,7 +203,10 @@ a file with a mistake is reported while the last good version goes on playing.
   are the only truth: an edit rewrites a file and the window draws it again from there, keeping no
   model of its own. An edit is made on the text the view was drawn from (the project keeps each
   file's text) and written only if the file still holds it, whole (a new text next to it, then in
-  its place): else it is not made, and the bar says why. Only the words that change are
+  its place): else it is not made, and the bar says why. Nor is one that would make a mistake (a
+  named note deleted that a bend still names, a pattern played inside one it plays, a command
+  past its pattern's end): the song is read first as the edit would leave it, in memory
+  (`project::load_with`), and a mistake it does not have already says why the edit was not made. Only the words that change are
   rewritten, the lines staying where their writer put them (a moved note keeps its line; a new one
   goes among its instrument's, by time), numbers as short as they read. A drag writes once, when
   it ends. Ctrl+Z takes the views' edits back and Ctrl+Shift+Z (or Ctrl+Y) makes them again, on

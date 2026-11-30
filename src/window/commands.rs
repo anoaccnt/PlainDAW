@@ -7,7 +7,10 @@
 //! roll adds a note for the instrument picked (a grid step long); a note dragged moves (in time and
 //! pitch), its right end lengthens it; a block of what it plays dragged moves, the end of its last
 //! time plays it more or fewer times; Delete (the pointer over one) or the right-click menu deletes
-//! either. A right-click on an empty spot plays a pattern there, or a new one. The edits snap to a
+//! either. A right-click on an empty spot plays a pattern there, or a new one. A note or block
+//! clicked (dragged, right-clicked, or just added) is the one chosen, drawn in the pick's colour:
+//! Delete deletes it (else what the pointer is over); Escape, or a click on an empty spot where no
+//! note is added, lets it go. The edits snap to a
 //! grid (by the zoom, or one picked), or (snap off, in the right-click menu's Grid) to a hundredth
 //! of a beat.
 
@@ -33,6 +36,8 @@ pub struct Commands {
     text: FileText,
     /// What a drag is doing, and where it began.
     drag: Option<(Hit, egui::Pos2)>,
+    /// The note or block chosen: its pattern, and its line there.
+    chosen: Option<(String, usize)>,
     /// What a right-click menu is for, and the name typed there for a new pattern.
     menu: Option<Hit>,
     naming: String,
@@ -175,6 +180,7 @@ impl Commands {
             menu: None,
             naming: String::new(),
             range: None,
+            chosen: None,
             grid: None,
             snap: true,
         }
@@ -250,6 +256,14 @@ impl View for Commands {
         let width = KEYS + (d.length.max(1.0) as f32) * beat_width + 40.0;
         let playhead = cx.playhead.and_then(|b| local_beat(cx.blocks, cx.pattern, b));
         let mut pick = None;
+        // (the one chosen, while its line in this pattern still holds a note or a play)
+        let chosen = self.chosen.as_ref().filter(|(p, _)| p == cx.pattern.as_str()).map(|(_, l)| *l).filter(|l| {
+            project.patterns.get(cx.pattern.as_str()).is_some_and(|pat| {
+                pat.events
+                    .iter()
+                    .any(|e| e.line == *l && matches!(e.verb, crate::score::Verb::Note { .. } | crate::score::Verb::Play { .. }))
+            })
+        });
         let shown = area.show(ui, |ui| {
             let (response, painter) =
                 ui.allocate_painter(vec2(width.max(ui.available_width()), height.max(ui.available_height())), Sense::click_and_drag());
@@ -298,15 +312,16 @@ impl View for Commands {
                     let end = p.beats.map(|b| p.beat + b).unwrap_or(p.beat + 0.5);
                     let r = Rect::from_min_max(pos2(x(p.beat) + 1.0, y + 3.0), pos2(x(end).max(x(p.beat) + 4.0) - 1.0, y + plays - 3.0));
                     let round = t.round.min(r.height() / 2.0);
-                    painter.rect_filled(r, round, t.boxes);
-                    painter.rect_stroke(r, round, Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
+                    let lit = chosen == Some(p.line);
+                    painter.rect_filled(r, round, if lit { t.pick } else { t.boxes });
+                    painter.rect_stroke(r, round, Stroke::new(1.0, if lit { t.pick } else { t.line }), egui::StrokeKind::Inside);
                     if r.width() > 24.0 {
                         painter.with_clip_rect(r.shrink(1.0)).text(
                             r.left_center() + vec2(5.0, 0.0),
                             Align2::LEFT_CENTER,
                             target,
                             small.clone(),
-                            t.fg,
+                            if lit { t.on_pick } else { t.fg },
                         );
                     }
                     if p.is_pattern && response.double_clicked() && response.interact_pointer_pos().is_some_and(|q| r.contains(q)) {
@@ -356,7 +371,11 @@ impl View for Commands {
                         Rect::from_min_max(pos2(x(n.beat) + 1.0, y - half), pos2(x(n.beat + n.beats).max(x(n.beat) + 3.0) - 1.0, y + half));
                     let own = cx.node.as_deref().is_none_or(|picked| picked == n.node || !project.nodes.contains_key(picked));
                     let round = (t.round / 2.0).min(r.height() / 2.0);
-                    if own {
+                    if chosen == Some(n.line) {
+                        // (the one chosen: in the pick's colour, a row high)
+                        let tall = Rect::from_min_max(pos2(r.left(), y - row / 2.0 + 1.0), pos2(r.right(), y + row / 2.0 - 1.0));
+                        painter.rect_filled(tall, round, t.pick);
+                    } else if own {
                         painter.rect_filled(r, round, t.content);
                     } else {
                         painter.rect_stroke(r, round, Stroke::new(1.0, t.content), egui::StrokeKind::Inside);
@@ -413,6 +432,9 @@ impl View for Commands {
             if response.drag_started() {
                 let from = ui.input(|i| i.pointer.press_origin()).or(response.interact_pointer_pos());
                 self.drag = from.and_then(|q| hit_at(q).filter(|h| !matches!(h, Hit::Empty { .. })).map(|h| (h, q)));
+                if let Some(Hit::Note { line, .. } | Hit::Play { line, .. }) = self.drag.as_ref().map(|d| &d.0) {
+                    self.chosen = Some((cx.pattern.clone(), *line));
+                }
             }
             if let (Some((hit, from)), Some(q)) = (&self.drag, response.interact_pointer_pos()) {
                 let (dx, dy) = (((q.x - from.x) / beat_width) as f64, -((q.y - from.y) / row) as f64);
@@ -456,26 +478,41 @@ impl View for Commands {
                     }
                 }
             }
-            // A click on an empty spot of the roll: a note of the instrument picked, there.
+            // A click: a note or block chosen; on an empty spot of the roll, a note of the
+            // instrument picked, there (and chosen); elsewhere, none chosen.
             if response.clicked() {
-                if let (Some(Hit::Empty { beat, pitch: Some(pitch) }), Some(node)) =
-                    (response.interact_pointer_pos().and_then(hit_at), drawing.as_deref())
-                {
-                    if let Some(c) = editing::add_note(project, cx.pattern, node, beat, pitch, step) {
-                        cx.asks.push(Ask::Write(c));
+                match (response.interact_pointer_pos().and_then(hit_at), drawing.as_deref()) {
+                    (Some(Hit::Note { line, .. } | Hit::Play { line, .. }), _) => self.chosen = Some((cx.pattern.clone(), line)),
+                    (Some(Hit::Empty { beat, pitch: Some(pitch) }), Some(node)) => {
+                        if let Some(c) = editing::add_note(project, cx.pattern, node, beat, pitch, step) {
+                            // (its line: where it goes, among its instrument's)
+                            let line = project.texts.get(&file).map(|text| crate::edit::place_for(text, node, beat) + 1);
+                            self.chosen = line.map(|l| (cx.pattern.clone(), l));
+                            cx.asks.push(Ask::Write(c));
+                        }
                     }
+                    _ => self.chosen = None,
                 }
             }
-            // Delete, the pointer over a note or a block.
+            // Delete: the one chosen, else what the pointer is over.
             if super::keys::pressed(ui, super::keys::Act::Delete) {
-                if let Some(Hit::Note { line, .. } | Hit::Play { line, .. }) = &hover {
-                    if let Some(c) = editing::delete_command(project, cx.pattern, *line) {
-                        cx.asks.push(Ask::Write(c));
-                    }
+                let line = chosen.or(match &hover {
+                    Some(Hit::Note { line, .. } | Hit::Play { line, .. }) => Some(*line),
+                    _ => None,
+                });
+                if let Some(c) = line.and_then(|l| editing::delete_command(project, cx.pattern, l)) {
+                    cx.asks.push(Ask::Write(c));
+                    self.chosen = None;
                 }
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) && !ui.ctx().egui_wants_keyboard_input() {
+                self.chosen = None;
             }
             if response.secondary_clicked() {
                 self.menu = response.interact_pointer_pos().and_then(hit_at);
+                if let Some(Hit::Note { line, .. } | Hit::Play { line, .. }) = &self.menu {
+                    self.chosen = Some((cx.pattern.clone(), *line));
+                }
                 self.naming.clear();
             }
             // (open until a click outside: a new pattern's name is typed in it)

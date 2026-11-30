@@ -386,6 +386,11 @@ impl App {
                 return false;
             }
         }
+        // (an edit that would make a mistake is not made: the song read as it would be, first)
+        if let Some(mistake) = new_mistake(&root, change) {
+            self.status = format!("not made: it would make a mistake ({mistake})");
+            return false;
+        }
         for f in &change.files {
             let path = root.join(&f.file);
             let done = match &f.to {
@@ -995,6 +1000,18 @@ impl eframe::App for App {
         }
         self.after_frame(ui);
     }
+}
+
+/// The first mistake a change would make in the song (none: it reads as well as before). Mistakes
+/// it has already (in other files) do not count.
+fn new_mistake(root: &std::path::Path, change: &Change) -> Option<String> {
+    let changed: Vec<(String, Option<String>)> = change.files.iter().map(|f| (f.file.clone(), f.to.as_deref().map(String::from))).collect();
+    let after = match project::load_with(root, &changed) {
+        Ok(_) => return None,
+        Err(e) => e,
+    };
+    let before: Vec<String> = project::load(root).err().unwrap_or_default().iter().map(|d| d.to_string()).collect();
+    after.iter().map(|d| d.to_string()).find(|d| !before.contains(d))
 }
 
 /// A file written whole, or not at all: its new text goes next to it first, then takes its place

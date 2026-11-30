@@ -1,5 +1,6 @@
 //! The instruments: the graph as the `graph` file wires it, sound going left to right into `out`
-//! (or the file itself, as code); a node's right-click menu duplicates it. Ctrl+wheel (or a pinch)
+//! (or the file itself, as code); a click on a node picks it, a click on no node lets it go; a
+//! node's right-click menu duplicates it. Ctrl+wheel (or a pinch)
 //! zooms it, the point under the pointer staying where it is. Below it, the picked
 //! node: its knobs (dragged up or down, they are heard as they turn, and their starting value is
 //! written into the node's file when the drag ends), or its file as code.
@@ -262,6 +263,11 @@ impl Graph {
                     ui.close();
                 }
             });
+            // (a click on no box at all: no instrument picked)
+            let on_a_box = |q: egui::Pos2| placed.iter().any(|p| rect_of(p, origin).contains(q));
+            if response.clicked() && clicked.is_none() && response.interact_pointer_pos().is_some_and(|q| !on_a_box(q)) {
+                *cx.node = None;
+            }
             if let Some(name) = clicked {
                 *cx.node = Some(name);
             }

@@ -966,3 +966,28 @@ fn instruments_are_compiled_to_native_code() {
     let a = song(&p);
     assert!(a.warnings.iter().any(|w| w.contains("did not end")), "{:?}", a.warnings);
 }
+
+#[test]
+fn a_song_is_read_as_an_edit_would_leave_it_with_nothing_written() {
+    let files = [
+        ("graph", "lead -> out\n"),
+        ("nodes/lead.node", "in notes\nout audio\nvoice {\n out = gate * 0.1\n}\n"),
+        ("score/song.pat", "length 4\n0 riff play\n"),
+        ("score/riff.pat", "length 4\n0 lead note C4 len 2 as a\n1 a bend 2\n"),
+    ];
+    let dir = folder("load-with");
+    write(&dir, &files);
+    let with = |changed: &[(&str, Option<&str>)]| {
+        let changed: Vec<(String, Option<String>)> = changed.iter().map(|(r, t)| (r.to_string(), t.map(String::from))).collect();
+        opendaw::project::load_with(&dir, &changed)
+    };
+    // The named note taken out: its bend names no note any more, a mistake.
+    let e = with(&[("score/riff.pat", Some("length 4\n1 a bend 2\n"))]).unwrap_err();
+    assert!(e.iter().any(|d| d.to_string().starts_with("score/riff.pat:2")), "{e:?}");
+    // A new pattern, played: there, as it would be; the folder untouched.
+    let p = with(&[("score/verse.pat", Some("length 4\n")), ("score/song.pat", Some("length 8\n0 riff play\n4 verse play\n"))]).unwrap();
+    assert!(p.patterns.contains_key("verse") && !dir.join("score/verse.pat").exists());
+    // A pattern taken away: gone (and the song that plays it says so).
+    assert!(with(&[("score/riff.pat", None)]).is_err());
+    assert!(load(&dir).is_ok());
+}

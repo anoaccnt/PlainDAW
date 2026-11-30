@@ -41,13 +41,25 @@ fn valid_name(name: &str) -> bool {
 }
 
 /// Every file of a kind in a folder of the project, sorted by name: (name, path as the project says it).
-fn files(root: &Path, folder: &str, ext: &str, errors: &mut Vec<Diag>) -> Vec<(String, String, PathBuf)> {
+/// Files changed in memory (as the project says each, its new text; none: taken away), read
+/// instead of the folder's: what an edit would make, checked before it is written.
+pub type Changed = [(String, Option<String>)];
+
+fn files(root: &Path, folder: &str, ext: &str, changed: &Changed, errors: &mut Vec<Diag>) -> Vec<(String, String, PathBuf)> {
     let dir = root.join(folder);
-    let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(&dir).map(|e| e.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    let in_here = |rel: &str| rel.starts_with(&format!("{folder}/")) && rel.ends_with(&format!(".{ext}"));
+    for (rel, text) in changed.iter().filter(|(rel, _)| in_here(rel)) {
+        let path = root.join(rel);
+        paths.retain(|p| *p != path);
+        if text.is_some() {
+            paths.push(path);
+        }
+    }
     let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some(ext) || !path.is_file() {
+    for path in paths {
+        let changed_here = changed.iter().any(|(rel, t)| t.is_some() && root.join(rel) == path);
+        if path.extension().and_then(|e| e.to_str()) != Some(ext) || !(changed_here || path.is_file()) {
             continue;
         }
         let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
@@ -73,14 +85,25 @@ fn files(root: &Path, folder: &str, ext: &str, errors: &mut Vec<Diag>) -> Vec<(S
 
 /// Everything in the folder, checked. Every mistake found is given back, a file's first one each.
 pub fn load(root: &Path) -> Result<Project, Vec<Diag>> {
+    load_with(root, &[])
+}
+
+/// The folder as it would be with some files changed (in memory, nothing written): what an edit
+/// would make of it.
+pub fn load_with(root: &Path, changed: &Changed) -> Result<Project, Vec<Diag>> {
+    let read = |rel: &str, path: &Path| match changed.iter().find(|(r, _)| r == rel) {
+        Some((_, Some(text))) => Ok(text.clone()),
+        Some((_, None)) => Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+        None => std::fs::read_to_string(path),
+    };
     let mut errors = Vec::new();
     if !root.is_dir() {
         return Err(vec![Diag::new(format!("{} is not a project folder", root.display()))]);
     }
     let mut nodes = BTreeMap::new();
     let mut texts: BTreeMap<String, Arc<str>> = BTreeMap::new();
-    for (name, rel, path) in files(root, "nodes", "node", &mut errors) {
-        match std::fs::read_to_string(&path) {
+    for (name, rel, path) in files(root, "nodes", "node", changed, &mut errors) {
+        match read(&rel, &path) {
             Ok(src) => match compile_node(&name, &rel, &src, Some(root)).inspect(|_| {
                 texts.insert(rel.clone(), src.as_str().into());
             }) {
@@ -92,9 +115,9 @@ pub fn load(root: &Path) -> Result<Project, Vec<Diag>> {
             Err(e) => errors.push(Diag::at(&rel, 0, 0, format!("could not be read: {e}"))),
         }
     }
-    let graph = std::fs::read_to_string(root.join("graph")).ok();
+    let graph = read("graph", &root.join("graph")).ok();
     let mut patterns = BTreeMap::new();
-    for (name, rel, path) in files(root, "score", "pat", &mut errors) {
+    for (name, rel, path) in files(root, "score", "pat", changed, &mut errors) {
         if nodes.contains_key(&name) {
             errors.push(Diag::at(
                 &rel,
@@ -104,7 +127,7 @@ pub fn load(root: &Path) -> Result<Project, Vec<Diag>> {
             ));
             continue;
         }
-        match std::fs::read_to_string(&path) {
+        match read(&rel, &path) {
             Ok(src) => match parse_pattern(&name, &rel, &src) {
                 Ok(p) => {
                     texts.insert(rel.clone(), src.as_str().into());
