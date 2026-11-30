@@ -1,6 +1,6 @@
 //! The song along the bottom: song.pat, laid out (or the file itself, as code). A row for each
 //! pattern the song plays, a block for every time it plays it. Click a block or a name to see that
-//! pattern in the commands; click the ruler to play from there. The other patterns (played inside
+//! pattern in the commands (its row's name inverted); click the ruler to play from there. The other patterns (played inside
 //! another, or not at all) are in its Patterns menu.
 //!
 //! Its blocks are edited as a pattern's (in the commands) are, written into song.pat at once, each
@@ -8,7 +8,7 @@
 //! block moves in time only (another pattern there: delete it, click the other's row), snapping to
 //! bars (beats when a beat is drawn wide enough) or the grid picked in the right-click menu, where
 //! snap is turned off too (then to a hundredth of a beat); the one clicked is chosen
-//! (outlined), Delete or the right-click menu deletes it; a right-click on an empty spot plays a
+//! (in the pick's colour, the others plain), Delete or the right-click menu deletes it; a right-click on an empty spot plays a
 //! pattern there, or a new one.
 
 use egui::{pos2, vec2, Align2, Rect, Sense, Stroke, StrokeKind};
@@ -155,13 +155,11 @@ impl View for Song {
                 let y = o.y + RULER + b.row as f32 * row;
                 let r = Rect::from_min_max(pos2(x(b.beat) + 1.0, y + 3.0), pos2(x(b.beat + b.beats) - 1.0, y + row - 3.0));
                 hits.push((r, Hit::Play { line: b.line, beat: b.beat, one: Some(b.beats), target: b.pattern.clone(), is_pattern: true }));
-                let picked = b.pattern == *cx.pattern;
+                // (only the block chosen stands out: the pattern shown above is said by its row's name)
+                let picked = chosen == Some(b.line);
                 let round = t.round.min(r.height() / 2.0);
                 painter.rect_filled(r, round, if picked { t.pick } else { t.boxes });
                 painter.rect_stroke(r, round, Stroke::new(1.0, if picked { t.pick } else { t.line }), StrokeKind::Inside);
-                if chosen == Some(b.line) {
-                    painter.rect_stroke(r.expand(1.0), round, Stroke::new(2.0, t.fg), StrokeKind::Outside);
-                }
                 if r.width() > 24.0 {
                     painter.with_clip_rect(r.shrink(1.0)).text(
                         r.left_center() + vec2(4.0, 0.0),
