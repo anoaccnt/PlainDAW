@@ -76,7 +76,8 @@ The window, as the vision draws it:
   a connection of its own, as Qt does, and hands them to egui as its own zoom; Windows sends a
   pinch as Ctrl+wheel; on Wayland it would need the toolkit; a touch screen's, everywhere);
   Ctrl+Shift+wheel stretches the rows
-  instead (the roll's semitones, the song's patterns), the row under the pointer staying where it
+  instead (the roll's semitones, with a pattern's blocks and knob lanes alike, and the song's
+  patterns), the row under the pointer staying where it
   is (by the modifiers the wheel turned with, through the frames egui smooths it over); the names
   at the left stay there when the view is scrolled along. The graph zooms too (Ctrl+wheel or a
   pinch: its boxes, gaps and words, the point under the pointer staying where it is).
@@ -89,7 +90,9 @@ The window, as the vision draws it:
   drawn wide enough); a right-click on an empty spot plays a pattern there, or a new one.
 - A bar at the top: play and stop (Space), from which beat, loop, where it is, where the sound
   goes. The files are read again a few times a second; a new version takes over while playing,
-  and mistakes are listed while the last version that worked stays.
+  and mistakes are listed while the last version that worked stays. Past the song's end, what
+  still sounds rings out (until a fifth of a second of silence, ten seconds at most) while the
+  playhead waits at the end.
 - `--screenshot FILE.png` draws the window to a file and closes, so the views can be checked
   without a screen (and seen by an AI).
 - Two looks: Soft, the default (below), and Sharp: white on black, or black on white when the

@@ -252,3 +252,22 @@ fn a_player_of_only_what_is_played_live() {
     let tail = record.lock().unwrap()[n - 2000..].iter().all(|v| *v == 0.0);
     assert!(tail && player.is_playing());
 }
+
+#[test]
+fn the_playhead_waits_at_the_end_while_the_song_rings_out() {
+    let dir = folder("ring", &starter::FILES);
+    let p = project(&dir);
+    let s = song(&p);
+    let end = s.end_beat();
+    let out = open(OutputKind::Null { paced: false, record: None }, 48000).unwrap();
+    let player = Player::start(s, Range { from: end - 1.0, to: None, looping: false }, &out);
+    let start = Instant::now();
+    let (mut last, mut after) = (0.0, false);
+    while player.is_playing() && start.elapsed() < Duration::from_secs(30) {
+        last = player.beat();
+        after |= (last - end).abs() < 1e-3;
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // (its echo rings on for beats after its end: the playhead stays there meanwhile)
+    assert!(!player.is_playing() && after && last <= end + 1e-3, "{last} after {end}");
+}

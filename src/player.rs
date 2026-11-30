@@ -372,7 +372,8 @@ impl Player {
                     guard.process(&mut l[j], &mut r[j]);
                     ring.push([l[j], r[j]]);
                 }
-                beat_out.store(song.beat_at(song.position()).to_bits(), Ordering::Relaxed);
+                // (the playhead waits at the end while what still sounds there rings out)
+                beat_out.store(song.beat_at(song.position().min(hi)).to_bits(), Ordering::Relaxed);
                 if let Ok(mut w) = watching.try_lock() {
                     if !w.0.is_empty() {
                         w.1 = song.knob_values(&w.0).unwrap_or_default();

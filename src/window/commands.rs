@@ -20,8 +20,10 @@ use crate::project::{Project, SONG};
 use crate::score::note_name;
 
 const KEYS: f32 = 64.0; // the column of names at the left
-const LANE: f32 = 54.0; // a knob's lane
-const PLAYS: f32 = 22.0; // a row of what the pattern plays
+                        // (a row of what the pattern plays, and a knob's lane, in semitones of the roll: the vertical
+                        // zoom stretches them all alike)
+const PLAYS: f32 = 2.0;
+const LANE: f32 = 5.0;
 
 pub struct Commands {
     mode: Mode,
@@ -234,16 +236,17 @@ impl View for Commands {
         };
         self.range = Some((cx.pattern.clone(), lowest, highest));
         let pitches = (highest - lowest).max(1.0) as usize + 1;
-        let roll_top = play_rows.len() as f32 * PLAYS + if play_rows.is_empty() { 0.0 } else { 6.0 };
-        let area = self.zoom.area(ui, KEYS, 18.0 + roll_top, egui::ScrollArea::both().id_salt("commands").auto_shrink([false, false]));
+        let area = self.zoom.area(ui, KEYS, 18.0, egui::ScrollArea::both().id_salt("commands").auto_shrink([false, false]));
         let (beat_width, row) = (self.zoom.beat_width, self.zoom.row);
+        let (plays, lane_h) = (PLAYS * row, LANE * row);
+        let roll_top = play_rows.len() as f32 * plays + if play_rows.is_empty() { 0.0 } else { 6.0 };
         let (step, snapping) = (self.grid.unwrap_or(grid(beat_width)), self.snap);
         // (where a click lands: on the grid, below it, or to a hundredth of a beat)
         let place = move |b: f64| if snapping { (b / step + 1e-9).floor() * step } else { (b * 100.0).floor() / 100.0 };
         let roll_h = if roll { pitches as f32 * row } else { 0.0 };
         let lanes_top = roll_top + roll_h + 6.0;
         let tempo_h = if d.tempos.is_empty() { 0.0 } else { 24.0 };
-        let height = lanes_top + d.lanes.len() as f32 * LANE + tempo_h + 20.0;
+        let height = lanes_top + d.lanes.len() as f32 * lane_h + tempo_h + 20.0;
         let width = KEYS + (d.length.max(1.0) as f32) * beat_width + 40.0;
         let playhead = cx.playhead.and_then(|b| local_beat(cx.blocks, cx.pattern, b));
         let mut pick = None;
@@ -288,12 +291,12 @@ impl View for Commands {
             // What it plays: a box for each time, with what it is.
             let plays_rect = Rect::from_min_max(pos2(x(0.0), o.y), pos2(x(d.length.max(1.0)), o.y + roll_top));
             for (row, target) in play_rows.iter().enumerate() {
-                let y = o.y + row as f32 * PLAYS;
-                labels.push((4.0, y + PLAYS / 2.0, Align2::LEFT_CENTER, target.clone()));
+                let y = o.y + row as f32 * plays;
+                labels.push((4.0, y + plays / 2.0, Align2::LEFT_CENTER, target.clone()));
                 let mine: Vec<&super::layout::Play> = d.plays.iter().filter(|p| &p.target == target).collect();
                 for (k, p) in mine.iter().enumerate() {
                     let end = p.beats.map(|b| p.beat + b).unwrap_or(p.beat + 0.5);
-                    let r = Rect::from_min_max(pos2(x(p.beat) + 1.0, y + 3.0), pos2(x(end).max(x(p.beat) + 4.0) - 1.0, y + PLAYS - 3.0));
+                    let r = Rect::from_min_max(pos2(x(p.beat) + 1.0, y + 3.0), pos2(x(end).max(x(p.beat) + 4.0) - 1.0, y + plays - 3.0));
                     let round = t.round.min(r.height() / 2.0);
                     painter.rect_filled(r, round, t.boxes);
                     painter.rect_stroke(r, round, Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
@@ -370,8 +373,8 @@ impl View for Commands {
             }
             // A lane for each knob it moves: its value as a line.
             for (i, lane) in d.lanes.iter().enumerate() {
-                let top = o.y + lanes_top + i as f32 * LANE;
-                let r = Rect::from_min_max(pos2(x(0.0), top), pos2(x(d.length), top + LANE - 8.0));
+                let top = o.y + lanes_top + i as f32 * lane_h;
+                let r = Rect::from_min_max(pos2(x(0.0), top), pos2(x(d.length), top + lane_h - 8.0));
                 painter.rect_stroke(r, t.round, Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
                 labels.push((4.0, top + 2.0, Align2::LEFT_TOP, format!("{}\n{}", lane.node, lane.knob)));
                 let y = |v: f64| r.bottom() - 2.0 - ((v - lane.min) / (lane.max - lane.min)) as f32 * (r.height() - 4.0);
@@ -379,7 +382,7 @@ impl View for Commands {
                 painter.add(egui::Shape::line(points, Stroke::new(1.5, t.content)));
             }
             if !d.tempos.is_empty() {
-                let top = o.y + lanes_top + d.lanes.len() as f32 * LANE;
+                let top = o.y + lanes_top + d.lanes.len() as f32 * lane_h;
                 labels.push((4.0, top + 4.0, Align2::LEFT_TOP, "tempo".into()));
                 for (beat, bpm) in &d.tempos {
                     painter.text(pos2(x(*beat) + 3.0, top + 4.0), Align2::LEFT_TOP, format!("{bpm} bpm"), small.clone(), t.fg);
@@ -432,9 +435,9 @@ impl View for Commands {
                                 }
                                 (crate::score::Verb::Play { times, .. }, Hit::Play { one, target, .. }) => {
                                     let k = play_rows.iter().position(|r| r == target).unwrap_or(0) as f32;
-                                    let y = o.y + k * PLAYS;
+                                    let y = o.y + k * plays;
                                     let long = one.unwrap_or(0.5) * *times as f64;
-                                    Some(Rect::from_min_max(pos2(x(ev.time), y + 2.0), pos2(x(ev.time + long), y + PLAYS - 2.0)))
+                                    Some(Rect::from_min_max(pos2(x(ev.time), y + 2.0), pos2(x(ev.time + long), y + plays - 2.0)))
                                 }
                                 _ => None,
                             };
