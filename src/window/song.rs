@@ -3,9 +3,11 @@
 //! pattern in the commands; click the ruler to play from there. The other patterns (played inside
 //! another, or not at all) are in its Patterns menu.
 //!
-//! Its blocks are edited as a pattern's (in the commands) are, written into song.pat at once: one
-//! dragged moves its `play`, the end of its last time plays it more or fewer times; Delete or the
-//! right-click menu deletes it; a right-click on an empty spot plays a pattern there, or a new one.
+//! Its blocks are edited as a pattern's (in the commands) are, written into song.pat at once, each
+//! block a `play` line: a click on an empty spot of a row plays that row's pattern there; dragged, a
+//! block moves in time, and up or down to play another row's pattern; the one clicked is chosen
+//! (outlined), Delete or the right-click menu deletes it; a right-click on an empty spot plays a
+//! pattern there, or a new one.
 
 use egui::{pos2, vec2, Align2, Rect, Sense, Stroke, StrokeKind};
 
@@ -24,6 +26,8 @@ pub struct Song {
     drag: Option<(Hit, egui::Pos2)>,
     menu: Option<Hit>,
     naming: String,
+    /// The block chosen: its line in song.pat.
+    chosen: Option<usize>,
 }
 
 impl Song {
@@ -35,6 +39,7 @@ impl Song {
             drag: None,
             menu: None,
             naming: String::new(),
+            chosen: None,
         }
     }
 
@@ -126,26 +131,19 @@ impl View for Song {
             // (edits snap to bars, or to beats when a beat is drawn wide enough to aim at one)
             let step = if beat_width >= 24.0 { 1.0 } else { 4.0 };
             let mut hits: Vec<(Rect, Hit)> = Vec::new();
+            // (the block chosen, while its line still plays a pattern)
+            let chosen = self.chosen.filter(|l| cx.blocks.iter().any(|b| b.line == *l));
             for b in cx.blocks {
                 let y = o.y + RULER + b.row as f32 * row;
                 let r = Rect::from_min_max(pos2(x(b.beat) + 1.0, y + 3.0), pos2(x(b.beat + b.beats) - 1.0, y + row - 3.0));
-                let hit = |end: bool| Hit::Play {
-                    line: b.line,
-                    beat: b.start,
-                    one: Some(b.beats),
-                    times: b.times,
-                    end,
-                    target: b.pattern.clone(),
-                    is_pattern: true,
-                };
-                if b.k + 1 == b.times {
-                    hits.push((Rect::from_min_max(pos2(r.right() - 5.0, r.top()), pos2(r.right() + 3.0, r.bottom())), hit(true)));
-                }
-                hits.push((r, hit(false)));
+                hits.push((r, Hit::Play { line: b.line, beat: b.beat, one: Some(b.beats), target: b.pattern.clone(), is_pattern: true }));
                 let picked = b.pattern == *cx.pattern;
                 let round = t.round.min(r.height() / 2.0);
                 painter.rect_filled(r, round, if picked { t.pick } else { t.boxes });
                 painter.rect_stroke(r, round, Stroke::new(1.0, if picked { t.pick } else { t.line }), StrokeKind::Inside);
+                if chosen == Some(b.line) {
+                    painter.rect_stroke(r.expand(1.0), round, Stroke::new(2.0, t.fg), StrokeKind::Outside);
+                }
                 if r.width() > 24.0 {
                     painter.with_clip_rect(r.shrink(1.0)).text(
                         r.left_center() + vec2(4.0, 0.0),
@@ -155,39 +153,44 @@ impl View for Song {
                         if picked { t.on_pick } else { t.fg },
                     );
                 }
-                if response.clicked() && response.interact_pointer_pos().is_some_and(|q| r.contains(q)) {
-                    clicked = Some(b.pattern.clone());
-                }
             }
             let hit_at = |q: egui::Pos2| -> Option<Hit> {
                 if let Some((_, h)) = hits.iter().find(|(r, _)| r.contains(q)) {
                     return Some(h.clone());
                 }
                 let beat = ((((q.x - x(0.0)) / beat_width) as f64 / step).floor() * step).max(0.0);
-                (q.y > o.y + RULER && q.x >= x(0.0)).then_some(Hit::Empty { beat, pitch: None })
+                let k = ((q.y - o.y - RULER) / row).floor();
+                let on_row = (k >= 0.0).then(|| rows.get(k as usize).cloned()).flatten();
+                (q.y > o.y + RULER && q.x >= x(0.0)).then_some(Hit::Empty { beat, pitch: None, row: on_row })
             };
             let hover = response.hover_pos().and_then(hit_at);
-            match &hover {
-                Some(Hit::Play { end: true, .. }) => ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal),
-                Some(Hit::Play { .. }) => ui.ctx().set_cursor_icon(egui::CursorIcon::Grab),
-                _ => {}
+            if let Some(Hit::Play { .. }) = &hover {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
             if response.drag_started() {
                 let from = ui.input(|i| i.pointer.press_origin()).or(response.interact_pointer_pos());
                 self.drag = from.and_then(|q| hit_at(q).filter(|h| matches!(h, Hit::Play { .. })).map(|h| (h, q)));
+                if let Some(Hit::Play { line, .. }) = self.drag.as_ref().map(|d| &d.0) {
+                    self.chosen = Some(*line);
+                }
             }
+            // (along in beats, down in rows)
+            let deltas = |q: egui::Pos2, from: egui::Pos2| (((q.x - from.x) / beat_width) as f64, ((q.y - from.y) / row) as f64);
             // A block dragged: drawn where it goes; written when the drag ends.
-            if let (Some((Hit::Play { line, one, target, .. }, from)), Some(q)) = (&self.drag, response.interact_pointer_pos()) {
-                let hit = self.drag.as_ref().map(|d| d.0.clone()).unwrap();
-                let dx = ((q.x - from.x) / beat_width) as f64;
-                if let Some(change) = dragged(project, SONG, &hit, dx, 0.0, step, true) {
+            if let (Some((hit @ Hit::Play { line, .. }, from)), Some(q)) = (&self.drag, response.interact_pointer_pos()) {
+                let (dx, dy) = deltas(q, *from);
+                if let Some(change) = dragged(project, SONG, hit, dx, dy, step, true, &rows) {
                     let after = change.files[0].to.as_deref().unwrap_or("");
                     if let Ok(new) = crate::score::parse_pattern(SONG, &file, after) {
-                        if let Some((ev, Verb::Play { times, .. })) = new.events.iter().find(|e| e.line == *line).map(|e| (e, &e.verb)) {
-                            let k = rows.iter().position(|r| r == target).unwrap_or(0) as f32;
+                        if let Some(ev) = new.events.iter().find(|e| e.line == *line) {
+                            // (on the row of what it plays now, as long as that is)
+                            let k = rows.iter().position(|r| *r == ev.target).unwrap_or(0) as f32;
                             let y = o.y + RULER + k * row;
-                            let end = ev.time + one.unwrap_or(0.0) * *times as f64;
-                            let g = Rect::from_min_max(pos2(x(ev.time), y + 2.0), pos2(x(end), y + row - 2.0));
+                            let long = match &ev.verb {
+                                Verb::Play { len: Some(l), .. } => *l,
+                                _ => project.pattern_length(&ev.target, &mut Vec::new()).unwrap_or(1.0),
+                            };
+                            let g = Rect::from_min_max(pos2(x(ev.time), y + 2.0), pos2(x(ev.time + long), y + row - 2.0));
                             painter.rect_stroke(g, t.round.min(4.0), Stroke::new(2.0, t.fg), StrokeKind::Inside);
                         }
                     }
@@ -195,20 +198,31 @@ impl View for Song {
             }
             if response.drag_stopped() {
                 if let (Some((hit, from)), Some(q)) = (self.drag.take(), response.interact_pointer_pos()) {
-                    if let Some(change) = dragged(project, SONG, &hit, ((q.x - from.x) / beat_width) as f64, 0.0, step, true) {
+                    let (dx, dy) = deltas(q, from);
+                    if let Some(change) = dragged(project, SONG, &hit, dx, dy, step, true, &rows) {
                         cx.asks.push(Ask::Write(change));
                     }
                 }
             }
+            // Delete: the block chosen, else the one the pointer is over.
             if super::keys::pressed(ui, super::keys::Act::Delete) {
-                if let Some(Hit::Play { line, .. }) = &hover {
-                    if let Some(c) = super::editing::delete_command(project, SONG, *line) {
-                        cx.asks.push(Ask::Write(c));
-                    }
+                let line = chosen.or(match &hover {
+                    Some(Hit::Play { line, .. }) => Some(*line),
+                    _ => None,
+                });
+                if let Some(c) = line.and_then(|l| super::editing::delete_command(project, SONG, l)) {
+                    cx.asks.push(Ask::Write(c));
+                    self.chosen = None;
                 }
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) && !ui.ctx().egui_wants_keyboard_input() {
+                self.chosen = None;
             }
             if response.secondary_clicked() {
                 self.menu = response.interact_pointer_pos().and_then(hit_at);
+                if let Some(Hit::Play { line, .. }) = &self.menu {
+                    self.chosen = Some(*line);
+                }
                 self.naming.clear();
             }
             // (open until a click outside: a new pattern's name is typed in it)
@@ -240,8 +254,22 @@ impl View for Song {
                         cx.asks.push(Ask::Play { from: beat.floor() });
                     } else if let Some(row) = (0..rows.len()).find(|r| row_rect(*r).contains(q)) {
                         *cx.pattern = rows[row].clone();
-                    } else if let Some(name) = clicked.take() {
-                        *cx.pattern = name;
+                    } else {
+                        // A block: its pattern shown above, the block chosen; an empty spot of a
+                        // row: that row's pattern played there (and chosen); else none chosen.
+                        match hit_at(q) {
+                            Some(Hit::Play { line, target, .. }) => {
+                                *cx.pattern = target;
+                                self.chosen = Some(line);
+                            }
+                            Some(Hit::Empty { beat, row: Some(target), .. }) => {
+                                if let Some(c) = super::editing::add_play(project, SONG, &target, beat) {
+                                    self.chosen = project.texts.get(&file).map(|text| super::editing::play_line(text, &target, beat));
+                                    cx.asks.push(Ask::Write(c));
+                                }
+                            }
+                            _ => self.chosen = None,
+                        }
                     }
                 }
             }

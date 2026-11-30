@@ -454,7 +454,6 @@ impl Project {
         match &ev.verb {
             Verb::Note { .. } if !node.plays_notes() => Err(err(format!("`{t}` plays no notes: it has no `voice` ({})", node.file))),
             Verb::Play { .. } if !node.plays_notes() => Err(err(format!("`{t}` has no `voice` to play ({})", node.file))),
-            Verb::Play { times, len: None, .. } if *times > 1 => Err(err("`times` repeats something with a length: give `len` too".into())),
             Verb::Set { knob, value, beats } | Verb::Ramp { knob, to: value, beats, .. } => {
                 let Some(k) = node.knob(knob) else {
                     let names: Vec<&str> = node.knobs.iter().map(|k| k.name.as_str()).collect();
@@ -492,14 +491,11 @@ impl Project {
                 Verb::Note { len, .. } => *len,
                 Verb::Ramp { over, .. } => *over,
                 Verb::Bend { over, .. } => over.unwrap_or(0.0),
-                Verb::Play { len, times, .. } => {
-                    let one = match (len, self.patterns.contains_key(&ev.target)) {
-                        (Some(l), _) => *l,
-                        (None, true) => self.pattern_length(&ev.target, stack)?,
-                        (None, false) => 0.0,
-                    };
-                    one * *times as f64
-                }
+                Verb::Play { len, .. } => match (len, self.patterns.contains_key(&ev.target)) {
+                    (Some(l), _) => *l,
+                    (None, true) => self.pattern_length(&ev.target, stack)?,
+                    (None, false) => 0.0,
+                },
                 _ => 0.0,
             };
             end = end.max(ev.time + dur);

@@ -377,7 +377,7 @@ pattern `song`, played from beat 0.
 
 - `TIME NODE note PITCH [vel V] [len BEATS]`: a note. PITCH is a name, `C4`, `F#2`, `Bb3` (C4 is
   middle C, note number 60), or a note number. vel 0 to 1 ({note_vel} if not said); len {note_len} beat if not said.
-- `TIME NODE play [from SECONDS] [len BEATS] [vel V] [times N] [transpose N]`: starts a voice at
+- `TIME NODE play [from SECONDS] [len BEATS] [vel V] [transpose N]`: starts a voice at
   pitch 60 (or N from it), with `from` set (for a sound); without `len` it sounds until it ends
   itself.
 - `TIME NODE set KNOB VALUE`: the knob takes the value at once.
@@ -388,8 +388,9 @@ pattern `song`, played from beat 0.
   moment, and again at every tempo change, until a command gives it seconds again. So
   `0 echo set time 0.75 beat` keeps the echo a dotted eighth whatever the tempo does. It is held
   inside the knob's range (the render says when it was not).
-- `TIME PATTERN play [len BEATS] [times N] [transpose SEMITONES] [vel V]`: plays another pattern
-  there; `times` repeats it, each repeat its length (or `len`) after the last; `transpose` moves
+- `TIME PATTERN play [len BEATS] [transpose SEMITONES] [vel V]`: plays another pattern there,
+  once: played again, it is another `play` line at its beat (the score is flat: each time a pattern
+  plays is a line, so that each can be changed on its own); `transpose` moves
   every note it plays, at any depth, that many semitones (transposes add up; `play` on a node
   starts its voice that many from 60); `vel` scales every note's velocity (scales multiply). `len` cuts it: commands from that beat on are
   left out and notes are shortened to it.

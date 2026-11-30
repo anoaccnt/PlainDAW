@@ -177,11 +177,12 @@ pub fn set_number_at(text: &str, n: usize, col: usize, new: &str) -> Option<Stri
     })
 }
 
-/// The last line (from 1) holding a command to `target` at `beat` or before, else the last
-/// command to it, else the last line: where a new command to it goes, among its own.
+/// Where a new command to `target` at `beat` goes, among its own, in time: after the last line
+/// (from 1) of theirs at that beat or before, else just before the first of theirs, else after the
+/// last line of all.
 pub fn place_for(text: &str, target: &str, beat: f64) -> usize {
     let mut last_any = 0;
-    let (mut before, mut last_own) = (None, None);
+    let (mut before, mut first_own) = (None, None);
     for (k, line) in lines(text).iter().enumerate() {
         let w: Vec<&str> = spans(line).into_iter().map(|(a, b)| &line[a..b]).collect();
         if w.is_empty() {
@@ -190,13 +191,13 @@ pub fn place_for(text: &str, target: &str, beat: f64) -> usize {
         last_any = k + 1;
         let Ok(time) = w[0].parse::<f64>() else { continue };
         if w.get(1) == Some(&target) {
-            last_own = Some(k + 1);
+            first_own.get_or_insert(k);
             if time <= beat {
                 before = Some(k + 1);
             }
         }
     }
-    before.or(last_own).unwrap_or(last_any)
+    before.or(first_own).unwrap_or(last_any)
 }
 
 #[cfg(test)]
@@ -228,12 +229,12 @@ mod tests {
 
     #[test]
     fn options_are_changed_given_and_taken_out() {
-        let text = "0 lead note C4 vel 0.5 as a  # held\n0 beat play times 8\n0 hat note C5\n";
+        let text = "0 lead note C4 vel 0.5 as a  # held\n0 beat play vel 0.8\n0 hat note C5\n";
         assert_eq!(set_option(text, 1, 4, "vel", Some("0.7")).unwrap().lines().next(), Some("0 lead note C4 vel 0.7 as a  # held"));
         assert_eq!(set_option(text, 1, 4, "len", Some("2")).unwrap().lines().next(), Some("0 lead note C4 vel 0.5 len 2 as a  # held"));
         assert_eq!(set_option(text, 1, 4, "vel", None).unwrap().lines().next(), Some("0 lead note C4 as a  # held"));
-        assert_eq!(set_option(text, 2, 3, "times", Some("3")).unwrap().lines().nth(1), Some("0 beat play times 3"));
-        assert_eq!(set_option(text, 2, 3, "times", None).unwrap().lines().nth(1), Some("0 beat play"));
+        assert_eq!(set_option(text, 2, 3, "vel", Some("0.5")).unwrap().lines().nth(1), Some("0 beat play vel 0.5"));
+        assert_eq!(set_option(text, 2, 3, "vel", None).unwrap().lines().nth(1), Some("0 beat play"));
         assert_eq!(set_option(text, 3, 4, "len", Some("0.25")).unwrap().lines().nth(2), Some("0 hat note C5 len 0.25"));
         assert_eq!(set_option(text, 3, 4, "len", None).unwrap(), text);
     }
@@ -263,7 +264,7 @@ mod tests {
         let text = "length 4\n0 kick note C2\n2 kick note C2\n0.5 hat note C5\n# end\n";
         assert_eq!(place_for(text, "kick", 1.0), 2);
         assert_eq!(place_for(text, "kick", 3.0), 3);
-        assert_eq!(place_for(text, "hat", 0.0), 4); // (none before: after its last)
+        assert_eq!(place_for(text, "hat", 0.0), 3); // (none before: just before its first)
         assert_eq!(place_for(text, "bass", 1.0), 4); // (none of its own: after the last command)
         assert_eq!(place_for("length 4\n", "kick", 0.0), 1);
     }

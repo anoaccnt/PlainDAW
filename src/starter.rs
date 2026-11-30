@@ -113,9 +113,20 @@ process {
         "score/song.pat",
         "# The song: the root pattern. It plays the others.
 0  clock tempo 112
-0  beat play times 8        # beat.pat is 4 beats long: 32 beats of drums
-0  bassline play times 4    # bassline.pat is 8 beats
-16 chords play times 2
+0  beat play        # beat.pat is 4 beats long: 32 beats of drums
+4  beat play
+8  beat play
+12 beat play
+16 beat play
+20 beat play
+24 beat play
+28 beat play
+0  bassline play    # bassline.pat is 8 beats
+8  bassline play
+16 bassline play
+24 bassline play
+16 chords play
+24 chords play
 24 echo ramp feedback 0.4 -> 0.75 over 6 smooth
 30 echo ramp feedback -> 0.3 over 2
 ",

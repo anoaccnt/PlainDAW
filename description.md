@@ -63,8 +63,10 @@ The window, as the vision draws it:
   (ramps drawn in their shape), its tempo. The playhead follows the song into the pattern. A click
   on an empty spot of the roll adds a note for the instrument picked (when it plays notes: the roll
   is there for it even in an empty pattern), a grid step long; a note dragged moves in time and
-  pitch, its right end lengthens it; a block of what it plays dragged moves its `play`, the end of
-  its last time plays it more or fewer times. The grid is quarter beats, half beats or beats, by
+  pitch, its right end lengthens it. A block of what it plays is a `play` line, edited as a note
+  is, with no end to drag: a click on an empty spot of a row plays that row's pattern there (among
+  that pattern's plays, in time, as a note goes among its instrument's); dragged, it moves in time,
+  and up or down onto another pattern's row to play that one instead. The grid is quarter beats, half beats or beats, by
   the zoom, or one picked in the right-click menu's Grid (1 beat to 1/16, thirds and sixths too:
   its ticks on the ruler), where Snap is turned off too (then to a hundredth of a beat). Delete (the pointer over one) or the right-click menu deletes a note or a block; the
   menu also copies its place (`score/bass.pat:12`), and a block's opens its pattern. The note or
@@ -90,8 +92,9 @@ The window, as the vision draws it:
   the commands, the ruler to play from there. The other patterns (played inside another, or by
   none) have no row, which would stay empty: they are in its Patterns menu (each saying which
   pattern plays it), and a pattern's own play boxes open them too. Its tempo and knob ramps are
-  in its code. Its blocks are edited as a pattern's are, snapping to bars (to beats when a beat is
-  drawn wide enough); a right-click on an empty spot plays a pattern there, or a new one.
+  in its code. Its blocks are edited as a pattern's are (a click on a row's empty spot, a drag
+  along or onto another row, the one clicked chosen and outlined), snapping to bars (to beats when
+  a beat is drawn wide enough); a right-click on an empty spot plays a pattern there, or a new one.
 - A bar at the top: play and stop (Space), from which beat, loop, where it is, where the sound
   goes. The files are read again a few times a second; a new version takes over while playing,
   and mistakes are listed while the last version that worked stays. Past the song's end, what
@@ -243,7 +246,9 @@ a file with a mistake is reported while the last good version goes on playing.
   compare, play) is the tempo until the first tempo command: a pattern played alone, at the
   song's tempo. The
   score stays a flat list of commands: loops, variables and generators belong to an AI's own
-  scripts, so that every line can be edited in the views later.
+  scripts, so that every line can be edited in the views. So `play … times N` was taken out: each
+  time a pattern plays is a `play` line of its own (a song that still says `times` is told so), and
+  in the views each block is one line, moved, changed or deleted on its own.
 - **The window has two pages**, switched in its bar: Song (the song's sounds, the instruments, the
   commands, the song along the bottom) and Files. `open --page files` opens on Files. At the side
   of the Song page, the song's sounds: click to play one (again, to stop it); right-click one to

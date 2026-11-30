@@ -126,42 +126,46 @@ pub fn delete_command(p: &Project, pattern: &str, line: usize) -> Option<Change>
     Change::one(file, text, to, format!("{file}:{line}: `{was}` deleted"))
 }
 
-/// A `play` moved to another beat.
-pub fn move_play(p: &Project, pattern: &str, line: usize, beat: f64) -> Option<Change> {
+/// A `play` moved: to another beat, to play another pattern (or both).
+pub fn move_play(p: &Project, pattern: &str, line: usize, beat: f64, target: &str) -> Option<Change> {
     let (file, text) = pattern_text(p, pattern)?;
     let ev = command(p, pattern, line)?;
-    if !matches!(ev.verb, Verb::Play { .. }) || beat == ev.time {
+    if !matches!(ev.verb, Verb::Play { .. }) {
         return None;
     }
-    let to = edit::set_word(text, line, 0, &edit::number(beat))?;
-    Change::one(file, text, to, format!("{file}:{line}: {} moved from beat {} to {}", ev.target, edit::number(ev.time), edit::number(beat)))
-}
-
-/// A `play` played `times` times.
-pub fn play_times(p: &Project, pattern: &str, line: usize, times: u32) -> Option<Change> {
-    let (file, text) = pattern_text(p, pattern)?;
-    let ev = command(p, pattern, line)?;
-    let Verb::Play { times: old, .. } = ev.verb else { return None };
-    if times == old || times == 0 {
-        return None;
+    let mut to = text.to_string();
+    let mut said = Vec::new();
+    if beat != ev.time {
+        to = edit::set_word(&to, line, 0, &edit::number(beat))?;
+        said.push(format!("beat {} → {}", edit::number(ev.time), edit::number(beat)));
     }
-    let had = edit::words(text, line).iter().skip(3).any(|w| w == "times");
-    let value = (times != 1 || had).then(|| times.to_string());
-    let to = edit::set_option(text, line, 3, "times", value.as_deref())?;
-    Change::one(file, text, to, format!("{file}:{line}: {} played {times} time{}", ev.target, if times == 1 { "" } else { "s" }))
+    if target != ev.target {
+        to = edit::set_word(&to, line, 1, target)?;
+        said.push(format!("{} → {target}", ev.target));
+    }
+    Change::one(file, text, to, format!("{file}:{line}: a play moved, {}", said.join(", ")))
 }
 
 /// `target` played at `beat` in a pattern (after the commands at that beat or before).
 pub fn add_play(p: &Project, pattern: &str, target: &str, beat: f64) -> Option<Change> {
     let (file, text) = pattern_text(p, pattern)?;
     let line = format!("{} {target} play", edit::number(beat));
-    let after = last_at_or_before(text, beat);
+    let after = play_line(text, target, beat) - 1;
     let to = edit::insert_line(text, after, &line);
     Change::one(file, text, to, format!("{file}:{}: `{line}` added", after + 1))
 }
 
-/// The last line holding a command at `beat` or before (0 when none: then after a `length` line,
-/// if one opens the file).
+/// The line a `play` of `target` added at `beat` goes on: among the plays of it, in time (else
+/// after the last command at that beat or before, or the `length` line that opens the file).
+pub fn play_line(text: &str, target: &str, beat: f64) -> usize {
+    let own = text.lines().any(|l| l.split_whitespace().nth(1) == Some(target) && !l.trim_start().starts_with('#'));
+    if own {
+        edit::place_for(text, target, beat) + 1
+    } else {
+        last_at_or_before(text, beat) + 1
+    }
+}
+
 fn last_at_or_before(text: &str, beat: f64) -> usize {
     let mut at = 0;
     for (k, _) in text.lines().enumerate() {
@@ -291,15 +295,18 @@ mod tests {
     #[test]
     fn blocks_move_repeat_and_new_patterns_are_played() {
         let p = starter_project();
-        // song.pat:3 is `0  beat play times 8`.
-        let c = move_play(&p, "song", 3, 4.0).unwrap();
-        assert_eq!(line(&c, 3), "4  beat play times 8        # beat.pat is 4 beats long: 32 beats of drums");
-        let c = play_times(&p, "song", 3, 2).unwrap();
-        assert!(line(&c, 3).starts_with("0  beat play times 2 "));
-        let c = play_times(&p, "song", 5, 3).unwrap(); // `16 chords play times 2`
-        assert!(line(&c, 5).starts_with("16 chords play times 3"));
+        // song.pat:3 is `0  beat play        # beat.pat is …`; :16 `24 chords play`.
+        let c = move_play(&p, "song", 3, 2.0, "beat").unwrap();
+        assert_eq!(line(&c, 3), "2  beat play        # beat.pat is 4 beats long: 32 beats of drums");
+        let c = move_play(&p, "song", 16, 24.0, "bassline").unwrap();
+        assert_eq!((line(&c, 16).as_str(), c.said.as_str()), ("24 bassline play", "score/song.pat:16: a play moved, chords → bassline"));
+        assert!(move_play(&p, "song", 3, 0.0, "beat").is_none()); // (nothing moved)
         let c = add_play(&p, "song", "chords", 8.0).unwrap();
-        assert_eq!(line(&c, 5), "8 chords play");
+        // (among chords' own plays, in time: just before `16 chords play`, line 15)
+        assert_eq!(play_line(&p.texts["score/song.pat"], "chords", 8.0), 15);
+        assert_eq!(line(&c, 15), "8 chords play");
+        // (a pattern the song does not play yet: after the commands at that beat or before)
+        assert_eq!(play_line(&p.texts["score/song.pat"], "verse", 8.0), 13);
         let c = new_pattern(&p, "song", "verse", 32.0).unwrap();
         assert_eq!((c.files[0].file.as_str(), c.files[0].from.is_none()), ("score/verse.pat", true));
         assert_eq!(after(&c, 1).lines().last(), Some("32 verse play"));

@@ -77,7 +77,7 @@ fn odd_projects() {
             ("graph", "tone -> out\n"),
             ("nodes/tone.node", "in notes\nout audio\nknob g 0 .. 1 = 1\nvoice {\n out = sine(age * freq) * g\n}\n"),
             ("nodes/lonely.node", "out audio\nprocess {\n out = 0\n}\n"),
-            ("score/song.pat", "0 empty play\n0 knobs play times 3\n0 clock tempo 90\n"),
+            ("score/song.pat", "0 empty play\n0 knobs play\n2 knobs play\n4 knobs play\n0 clock tempo 90\n"),
             ("score/empty.pat", "# nothing\n"),
             ("score/knobs.pat", "length 2\n0 tone ramp g 0 -> 1 over 2 exp\n1 tone set g 0.5\n"),
             ("sounds/not-a.wav", "this is not a wav file"),

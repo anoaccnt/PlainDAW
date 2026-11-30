@@ -76,15 +76,11 @@ pub struct Block {
     pub beats: f64,
     /// The row it is drawn on: one for each pattern, in the order they first play.
     pub row: usize,
-    /// Its `play` line in the song, where that starts, how many times it plays, and which time
-    /// this is (from 0).
+    /// Its `play` line in the song.
     pub line: usize,
-    pub start: f64,
-    pub times: u32,
-    pub k: u32,
 }
 
-/// The patterns the song plays, each repeat a block of its own.
+/// The patterns the song plays, each `play` a block.
 pub fn song_blocks(p: &Project) -> Vec<Block> {
     let Some(song) = p.patterns.get(SONG) else { return Vec::new() };
     let mut rows: Vec<String> = Vec::new();
@@ -92,7 +88,7 @@ pub fn song_blocks(p: &Project) -> Vec<Block> {
     let mut events: Vec<_> = song.events.iter().collect();
     events.sort_by(|a, b| a.time.total_cmp(&b.time));
     for ev in events {
-        let Verb::Play { len, times, .. } = &ev.verb else { continue };
+        let Verb::Play { len, .. } = &ev.verb else { continue };
         if !p.patterns.contains_key(&ev.target) {
             continue;
         }
@@ -104,18 +100,7 @@ pub fn song_blocks(p: &Project) -> Vec<Block> {
                 rows.len() - 1
             }
         };
-        for k in 0..*times {
-            out.push(Block {
-                pattern: ev.target.clone(),
-                beat: ev.time + k as f64 * one,
-                beats: one,
-                row,
-                line: ev.line,
-                start: ev.time,
-                times: *times,
-                k,
-            });
-        }
+        out.push(Block { pattern: ev.target.clone(), beat: ev.time, beats: one, row, line: ev.line });
     }
     out
 }
@@ -187,17 +172,14 @@ pub fn pattern(p: &Project, name: &str) -> Drawn {
             Verb::Note { pitch, vel, len } => {
                 d.notes.push(Note { beat: ev.time, beats: *len, pitch: *pitch, vel: *vel, node: ev.target.clone(), line: ev.line })
             }
-            Verb::Play { len, times, .. } => {
+            Verb::Play { len, .. } => {
                 let is_pattern = p.patterns.contains_key(&ev.target);
                 let one = match (len, is_pattern) {
                     (Some(l), _) => Some(*l),
                     (None, true) => p.pattern_length(&ev.target, &mut Vec::new()).ok(),
                     (None, false) => None,
                 };
-                for k in 0..*times {
-                    let at = ev.time + k as f64 * one.unwrap_or(0.0);
-                    d.plays.push(Play { beat: at, beats: one, target: ev.target.clone(), is_pattern, line: ev.line });
-                }
+                d.plays.push(Play { beat: ev.time, beats: one, target: ev.target.clone(), is_pattern, line: ev.line });
             }
             Verb::Set { knob, value, .. } => {
                 lanes.entry((ev.target.clone(), knob.clone())).or_default().push((ev.time, 0.0, Some(*value), *value, Shape::Linear))

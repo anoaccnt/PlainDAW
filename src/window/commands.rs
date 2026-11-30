@@ -5,9 +5,10 @@
 //!
 //! A few edits, each written into the pattern's file at once: a click on an empty spot of the
 //! roll adds a note for the instrument picked (a grid step long); a note dragged moves (in time and
-//! pitch), its right end lengthens it; a block of what it plays dragged moves, the end of its last
-//! time plays it more or fewer times; Delete (the pointer over one) or the right-click menu deletes
-//! either. A right-click on an empty spot plays a pattern there, or a new one. A note or block
+//! pitch), its right end lengthens it. Each block of what it plays is a `play` line, edited as a
+//! note is, with no end to drag: a click on an empty spot of a row plays that row's pattern there;
+//! dragged, a block moves in time, and up or down to play another row's pattern. Delete (the
+//! pointer over one) or the right-click menu deletes either. A right-click on an empty spot plays a pattern there, or a new one. A note or block
 //! clicked (dragged, right-clicked, or just added) is the one chosen, drawn in the pick's colour:
 //! Delete deletes it (else what the pointer is over); Escape, or a click on an empty spot where no
 //! note is added, lets it go. The edits snap to a
@@ -70,12 +71,12 @@ fn grid_name(step: f64) -> String {
 }
 
 /// What is under the pointer: a note (its end: to lengthen it), a block of what the pattern plays
-/// (its `play` line; the end of its last time: to play it more or fewer times), or an empty spot.
+/// (its `play` line), or an empty spot (of the roll: a pitch; of a row of blocks: what it plays).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Hit {
     Note { line: usize, beat: f64, beats: f64, pitch: f64, end: bool },
-    Play { line: usize, beat: f64, one: Option<f64>, times: u32, end: bool, target: String, is_pattern: bool },
-    Empty { beat: f64, pitch: Option<f64> },
+    Play { line: usize, beat: f64, one: Option<f64>, target: String, is_pattern: bool },
+    Empty { beat: f64, pitch: Option<f64>, row: Option<String> },
 }
 
 /// The grid a pattern's edits snap to, by how wide a beat is drawn: quarters, halves or beats.
@@ -89,9 +90,20 @@ pub(crate) fn grid(beat_width: f32) -> f64 {
     }
 }
 
-/// A drag's end, as the change it makes (none: nothing changed). `dx` in beats, `dy` in
-/// semitones (up is more). Times snap to `step`, or (not `snapping`) to a hundredth of a beat.
-pub(crate) fn dragged(p: &Project, pattern: &str, hit: &Hit, dx: f64, dy: f64, step: f64, snapping: bool) -> Option<editing::Change> {
+/// A drag's end, as the change it makes (none: nothing changed). `dx` in beats; `dy` in semitones
+/// (up is more) for a note, in rows of `rows` (down is more) for a block, which moves only onto a
+/// row of another pattern. Times snap to `step`, or (not `snapping`) to a hundredth of a beat.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn dragged(
+    p: &Project,
+    pattern: &str,
+    hit: &Hit,
+    dx: f64,
+    dy: f64,
+    step: f64,
+    snapping: bool,
+    rows: &[String],
+) -> Option<editing::Change> {
     let step = if snapping { step } else { 0.01 };
     let snap = |v: f64| (v / step).round() * step;
     let moved = dx.abs() >= step / 2.0;
@@ -104,11 +116,16 @@ pub(crate) fn dragged(p: &Project, pattern: &str, hit: &Hit, dx: f64, dy: f64, s
             let at = if moved { snap(beat + dx).max(0.0) } else { *beat };
             editing::move_note(p, pattern, *line, at, pitch + dy.round())
         }
-        Hit::Play { line, one: Some(one), times, end: true, .. } if *one > 0.0 => {
-            let n = ((*times as f64 * one + dx) / one).round().max(1.0) as u32;
-            editing::play_times(p, pattern, *line, n)
+        Hit::Play { line, beat, target, .. } => {
+            let at = if moved { snap(beat + dx).max(0.0) } else { *beat };
+            // (onto another pattern's row: it plays that pattern; never onto a sound's, or off the rows)
+            let row = rows.iter().position(|r| r == target).map(|k| k as i64 + dy.round() as i64);
+            let to = match row.and_then(|k| usize::try_from(k).ok()).and_then(|k| rows.get(k)) {
+                Some(other) if p.patterns.contains_key(other) && p.patterns.contains_key(target) => other.as_str(),
+                _ => target.as_str(),
+            };
+            editing::move_play(p, pattern, *line, at, to)
         }
-        Hit::Play { line, beat, end: false, .. } if moved => editing::move_play(p, pattern, *line, snap(beat + dx).max(0.0)),
         _ => None,
     }
 }
@@ -308,7 +325,7 @@ impl View for Commands {
                 let y = o.y + row as f32 * plays;
                 labels.push((4.0, y + plays / 2.0, Align2::LEFT_CENTER, target.clone()));
                 let mine: Vec<&super::layout::Play> = d.plays.iter().filter(|p| &p.target == target).collect();
-                for (k, p) in mine.iter().enumerate() {
+                for p in &mine {
                     let end = p.beats.map(|b| p.beat + b).unwrap_or(p.beat + 0.5);
                     let r = Rect::from_min_max(pos2(x(p.beat) + 1.0, y + 3.0), pos2(x(end).max(x(p.beat) + 4.0) - 1.0, y + plays - 3.0));
                     let round = t.round.min(r.height() / 2.0);
@@ -327,25 +344,10 @@ impl View for Commands {
                     if p.is_pattern && response.double_clicked() && response.interact_pointer_pos().is_some_and(|q| r.contains(q)) {
                         pick = Some(target.clone());
                     }
-                    // (the times of one `play` line: the first is where it starts, the last's end
-                    // how many times)
-                    let first = mine.iter().position(|q| q.line == p.line).unwrap_or(k);
-                    let times = mine.iter().filter(|q| q.line == p.line).count() as u32;
-                    let last = mine.iter().rposition(|q| q.line == p.line) == Some(k);
-                    let start = mine[first].beat;
-                    let hit = |end: bool| Hit::Play {
-                        line: p.line,
-                        beat: start,
-                        one: p.beats,
-                        times,
-                        end,
-                        target: target.clone(),
-                        is_pattern: p.is_pattern,
-                    };
-                    if last && p.beats.is_some() {
-                        hits.push((Rect::from_min_max(pos2(r.right() - 5.0, r.top()), pos2(r.right() + 3.0, r.bottom())), hit(true)));
-                    }
-                    hits.push((r, hit(false)));
+                    hits.push((
+                        r,
+                        Hit::Play { line: p.line, beat: p.beat, one: p.beats, target: target.clone(), is_pattern: p.is_pattern },
+                    ));
                 }
             }
             // The piano roll: a dotted line under each C. The picked node's notes solid (all of
@@ -416,15 +418,17 @@ impl View for Commands {
                 let beat = place(beat_at(q.x)).max(0.0);
                 if roll && roll_rect.contains(q) {
                     let pitch = highest - ((q.y - o.y - roll_top) / row).floor() as f64;
-                    return Some(Hit::Empty { beat, pitch: Some(pitch) });
+                    return Some(Hit::Empty { beat, pitch: Some(pitch), row: None });
                 }
-                (plays_rect.contains(q) || (q.x >= x(0.0) && q.y >= o.y)).then_some(Hit::Empty { beat, pitch: None })
+                if plays_rect.contains(q) {
+                    let k = ((q.y - o.y) / plays).floor() as usize;
+                    return Some(Hit::Empty { beat, pitch: None, row: play_rows.get(k).cloned() });
+                }
+                (q.x >= x(0.0) && q.y >= o.y).then_some(Hit::Empty { beat, pitch: None, row: None })
             };
             let hover = response.hover_pos().and_then(hit_at);
             match &hover {
-                Some(Hit::Note { end: true, .. } | Hit::Play { end: true, .. }) => {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal)
-                }
+                Some(Hit::Note { end: true, .. }) => ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal),
                 Some(Hit::Note { .. } | Hit::Play { .. }) => ui.ctx().set_cursor_icon(egui::CursorIcon::Grab),
                 _ => {}
             }
@@ -436,9 +440,14 @@ impl View for Commands {
                     self.chosen = Some((cx.pattern.clone(), *line));
                 }
             }
+            // (a note's drag up in semitones; a block's down in rows)
+            let deltas = |hit: &Hit, q: egui::Pos2, from: egui::Pos2| match hit {
+                Hit::Play { .. } => (((q.x - from.x) / beat_width) as f64, ((q.y - from.y) / plays) as f64),
+                _ => (((q.x - from.x) / beat_width) as f64, -((q.y - from.y) / row) as f64),
+            };
             if let (Some((hit, from)), Some(q)) = (&self.drag, response.interact_pointer_pos()) {
-                let (dx, dy) = (((q.x - from.x) / beat_width) as f64, -((q.y - from.y) / row) as f64);
-                if let Some(change) = dragged(project, cx.pattern, hit, dx, dy, step, snapping) {
+                let (dx, dy) = deltas(hit, q, *from);
+                if let Some(change) = dragged(project, cx.pattern, hit, dx, dy, step, snapping, &play_rows) {
                     // (where it goes: the change, drawn from what it would make)
                     let after = change.files[0].to.as_deref().unwrap_or("");
                     if let Ok(new) = crate::score::parse_pattern(cx.pattern, &file, after) {
@@ -455,10 +464,12 @@ impl View for Commands {
                                         pos2(x(ev.time + len), y + row / 2.0 - 1.0),
                                     ))
                                 }
-                                (crate::score::Verb::Play { times, .. }, Hit::Play { one, target, .. }) => {
-                                    let k = play_rows.iter().position(|r| r == target).unwrap_or(0) as f32;
+                                (crate::score::Verb::Play { len, .. }, Hit::Play { one, .. }) => {
+                                    // (on the row of what it plays now, as long as that is)
+                                    let k = play_rows.iter().position(|r| *r == ev.target).unwrap_or(0) as f32;
                                     let y = o.y + k * plays;
-                                    let long = one.unwrap_or(0.5) * *times as f64;
+                                    let long =
+                                        len.or_else(|| project.pattern_length(&ev.target, &mut Vec::new()).ok()).or(*one).unwrap_or(0.5);
                                     Some(Rect::from_min_max(pos2(x(ev.time), y + 2.0), pos2(x(ev.time + long), y + plays - 2.0)))
                                 }
                                 _ => None,
@@ -472,18 +483,26 @@ impl View for Commands {
             }
             if response.drag_stopped() {
                 if let (Some((hit, from)), Some(q)) = (self.drag.take(), response.interact_pointer_pos()) {
-                    let (dx, dy) = (((q.x - from.x) / beat_width) as f64, -((q.y - from.y) / row) as f64);
-                    if let Some(change) = dragged(project, cx.pattern, &hit, dx, dy, step, snapping) {
+                    let (dx, dy) = deltas(&hit, q, from);
+                    if let Some(change) = dragged(project, cx.pattern, &hit, dx, dy, step, snapping, &play_rows) {
                         cx.asks.push(Ask::Write(change));
                     }
                 }
             }
             // A click: a note or block chosen; on an empty spot of the roll, a note of the
-            // instrument picked, there (and chosen); elsewhere, none chosen.
+            // instrument picked, there; of a row of blocks, that row's pattern played there (each
+            // chosen); elsewhere, none chosen.
             if response.clicked() {
                 match (response.interact_pointer_pos().and_then(hit_at), drawing.as_deref()) {
                     (Some(Hit::Note { line, .. } | Hit::Play { line, .. }), _) => self.chosen = Some((cx.pattern.clone(), line)),
-                    (Some(Hit::Empty { beat, pitch: Some(pitch) }), Some(node)) => {
+                    (Some(Hit::Empty { beat, row: Some(target), .. }), _) => {
+                        if let Some(c) = editing::add_play(project, cx.pattern, &target, beat) {
+                            let line = project.texts.get(&file).map(|text| editing::play_line(text, &target, beat));
+                            self.chosen = line.map(|l| (cx.pattern.clone(), l));
+                            cx.asks.push(Ask::Write(c));
+                        }
+                    }
+                    (Some(Hit::Empty { beat, pitch: Some(pitch), .. }), Some(node)) => {
                         if let Some(c) = editing::add_note(project, cx.pattern, node, beat, pitch, step) {
                             // (its line: where it goes, among its instrument's)
                             let line = project.texts.get(&file).map(|text| crate::edit::place_for(text, node, beat) + 1);

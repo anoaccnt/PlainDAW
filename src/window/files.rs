@@ -517,7 +517,6 @@ pub(crate) fn colour(text: &str, font: &egui::FontId, t: &theme::Palette, file: 
         "as",
         "len",
         "vel",
-        "times",
         "transpose",
         "from",
         "over",

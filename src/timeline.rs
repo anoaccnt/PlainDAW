@@ -181,39 +181,31 @@ fn expand(
             out.push(Abs { beat, seq, target: ev.target.clone(), verb, instance, label: ev.label.as_ref().map(|l| l.0.clone()) });
         };
         match &ev.verb {
-            Verb::Play { len, times, transpose: by, vel, .. } if project.patterns.contains_key(&ev.target) => {
-                let one = match len {
-                    Some(l) => *l,
-                    None => project.pattern_length(&ev.target, &mut Vec::new())?,
-                };
-                for k in 0..*times {
-                    let start = ev.time + k as f64 * one;
-                    if cut.is_some_and(|c| start >= c) {
-                        break;
-                    }
-                    let mut inner = len.map(|_| one);
-                    if let Some(c) = cut {
-                        inner = Some(inner.map_or(c - start, |i| i.min(c - start)));
-                    }
-                    let loud = loud * vel.unwrap_or(1.0);
-                    expand(project, &ev.target, offset + start, inner, out, instances, depth + 1, transpose + by, loud)?;
+            Verb::Play { len, transpose: by, vel, .. } if project.patterns.contains_key(&ev.target) => {
+                let start = ev.time;
+                if cut.is_some_and(|c| start >= c) {
+                    continue;
                 }
+                let mut inner = *len;
+                if let Some(c) = cut {
+                    inner = Some(inner.map_or(c - start, |i| i.min(c - start)));
+                }
+                let loud = loud * vel.unwrap_or(1.0);
+                expand(project, &ev.target, offset + start, inner, out, instances, depth + 1, transpose + by, loud)?;
             }
-            Verb::Play { from, len, vel, times, transpose: by } => {
-                for k in 0..*times {
-                    let start = ev.time + k as f64 * len.unwrap_or(0.0);
-                    if cut.is_some_and(|c| start >= c) {
-                        break;
-                    }
-                    let len = match (len, cut) {
-                        (Some(l), Some(c)) => Some(l.min(c - start)),
-                        (None, Some(c)) => Some(c - start),
-                        (l, None) => *l,
-                    };
-                    // (a velocity said, or the one it plays at when not, scaled by the patterns' around it)
-                    let vel = if loud == 1.0 { *vel } else { Some(vel.unwrap_or(PLAY_VEL) * loud) };
-                    push(offset + start, Verb::Play { from: *from, len, vel, times: 1, transpose: transpose + by });
+            Verb::Play { from, len, vel, transpose: by } => {
+                let start = ev.time;
+                if cut.is_some_and(|c| start >= c) {
+                    continue;
                 }
+                let len = match (len, cut) {
+                    (Some(l), Some(c)) => Some(l.min(c - start)),
+                    (None, Some(c)) => Some(c - start),
+                    (l, None) => *l,
+                };
+                // (a velocity said, or the one it plays at when not, scaled by the patterns' around it)
+                let vel = if loud == 1.0 { *vel } else { Some(vel.unwrap_or(PLAY_VEL) * loud) };
+                push(offset + start, Verb::Play { from: *from, len, vel, transpose: transpose + by });
             }
             Verb::Note { pitch, vel, len } => {
                 let len = cut.map_or(*len, |c| len.min(c - ev.time));

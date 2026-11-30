@@ -137,7 +137,7 @@ fn patterns_play_patterns() {
             ("graph", "tone -> out\n"),
             ("nodes/tone.node", SINE),
             ("score/four.pat", "length 4\n0 tone note C4 len 0.5\n1 tone note D4 len 0.5\n2 tone note E4 len 2\n3 tone note F4 len 0.5\n"),
-            ("score/song.pat", "0 four play len 2.5 times 3\n10 four play\n"),
+            ("score/song.pat", "0 four play len 2.5\n2.5 four play len 2.5\n5 four play len 2.5\n10 four play\n"),
         ],
     );
     let t = build(&p, &Start::default(), 48000.0).unwrap();
@@ -786,7 +786,7 @@ fn commands_to_one_note_move_only_that_note() {
         &[
             ("graph", "tone -> out\n"),
             ("nodes/tone.node", TONE),
-            ("score/song.pat", "0 p play times 2\n"),
+            ("score/song.pat", "0 p play\n2 p play\n"),
             ("score/p.pat", "length 2\n0 tone note C4 len 2 as a\n1 a bend 1\n"),
         ],
     );

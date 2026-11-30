@@ -23,7 +23,6 @@ pub enum Verb {
         from: Option<f64>,
         len: Option<f64>,
         vel: Option<f64>,
-        times: u32,
         /// Semitones every note it plays is moved by (a pattern's, at any depth; a voice's pitch).
         transpose: f64,
     },
@@ -237,7 +236,14 @@ pub fn parse_pattern(name: &str, file: &str, src: &str) -> Result<Pattern, Diag>
                 Verb::Note { pitch, vel, len }
             }
             "play" => {
-                let o = options(3, &["from", "len", "vel", "times", "transpose"])?;
+                // (the score is flat: a pattern played again is a line of its own)
+                if let Some(&(c, _)) = w.iter().skip(3).step_by(2).find(|x| x.1 == "times") {
+                    return Err(err(
+                        c,
+                        "`times` is gone: each time it plays is a `play` line of its own, at its beat (the score is flat: each block a line)".into(),
+                    ));
+                }
+                let o = options(3, &["from", "len", "vel", "transpose"])?;
                 let from = get(&o, "from")
                     .map(|(v, c)| if v < 0.0 { Err(err(c, "`from` is 0 or more seconds".into())) } else { Ok(v) })
                     .transpose()?;
@@ -247,13 +253,6 @@ pub fn parse_pattern(name: &str, file: &str, src: &str) -> Result<Pattern, Diag>
                 let vel = get(&o, "vel")
                     .map(|(v, c)| if !(0.0..=1.0).contains(&v) { Err(err(c, "`vel` is from 0 to 1".into())) } else { Ok(v) })
                     .transpose()?;
-                let times = match get(&o, "times") {
-                    Some((v, c)) if v < 1.0 || v.fract() != 0.0 || v > 10000.0 => {
-                        return Err(err(c, "`times` is a whole number from 1".into()))
-                    }
-                    Some((v, _)) => v as u32,
-                    None => 1,
-                };
                 let transpose = match get(&o, "transpose") {
                     Some((v, c)) if !v.is_finite() || v.abs() > 128.0 => {
                         return Err(err(c, "`transpose` is a number of semitones, -128 to 128".into()))
@@ -261,7 +260,7 @@ pub fn parse_pattern(name: &str, file: &str, src: &str) -> Result<Pattern, Diag>
                     Some((v, _)) => v,
                     None => 0.0,
                 };
-                Verb::Play { from, len, vel, times, transpose }
+                Verb::Play { from, len, vel, transpose }
             }
             "set" => {
                 let Some(&(_, knob)) = w.get(3) else {
@@ -398,7 +397,7 @@ mod tests {
             "verse",
             "score/verse.pat",
             "length 16  # four bars\n\n0 bass note G2 vel 0.6 len 2\n1.5 bass note C#3\n4 echo ramp feedback 0.4 -> 0.8 over 8 smooth\n\
-             6 echo ramp mix -> 0 over 2\n8 voice play from 1.5 len 4\n12 echo set mix 0.3\n0 clock tempo 96\n0 drums play times 4\n",
+             6 echo ramp mix -> 0 over 2\n8 voice play from 1.5 len 4\n12 echo set mix 0.3\n0 clock tempo 96\n0 drums play\n",
         )
         .unwrap();
         assert_eq!(p.length, Some(16.0));
@@ -410,10 +409,13 @@ mod tests {
             Verb::Ramp { knob: "feedback".into(), from: Some(0.4), to: 0.8, over: 8.0, shape: Shape::Smooth, beats: false }
         );
         assert!(matches!(p.events[3].verb, Verb::Ramp { from: None, .. }));
-        assert_eq!(p.events[4].verb, Verb::Play { from: Some(1.5), len: Some(4.0), vel: None, times: 1, transpose: 0.0 });
-        assert_eq!(p.events[7].verb, Verb::Play { from: None, len: None, vel: None, times: 4, transpose: 0.0 });
-        let p = parse_pattern("p", "score/p.pat", "0 verse play transpose -5 times 2 len 4\n").unwrap();
-        assert_eq!(p.events[0].verb, Verb::Play { from: None, len: Some(4.0), vel: None, times: 2, transpose: -5.0 });
+        assert_eq!(p.events[4].verb, Verb::Play { from: Some(1.5), len: Some(4.0), vel: None, transpose: 0.0 });
+        assert_eq!(p.events[7].verb, Verb::Play { from: None, len: None, vel: None, transpose: 0.0 });
+        let p = parse_pattern("p", "score/p.pat", "0 verse play transpose -5 len 4\n").unwrap();
+        assert_eq!(p.events[0].verb, Verb::Play { from: None, len: Some(4.0), vel: None, transpose: -5.0 });
+        // (`times` is gone: a line for each time)
+        let e = parse_pattern("p", "score/p.pat", "0 verse play times 2\n").unwrap_err().to_string();
+        assert!(e.starts_with("score/p.pat:1:14:") && e.contains("a `play` line of its own"), "{e}");
         let p = parse_pattern(
             "p",
             "score/p.pat",
