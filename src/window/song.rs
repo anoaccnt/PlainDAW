@@ -5,14 +5,15 @@
 //!
 //! Its blocks are edited as a pattern's (in the commands) are, written into song.pat at once, each
 //! block a `play` line: a click on an empty spot of a row plays that row's pattern there; dragged, a
-//! block moves in time only (another pattern there: delete it, click the other's row); the one
-//! clicked is chosen
+//! block moves in time only (another pattern there: delete it, click the other's row), snapping to
+//! bars (beats when a beat is drawn wide enough) or the grid picked in the right-click menu, where
+//! snap is turned off too (then to a hundredth of a beat); the one clicked is chosen
 //! (outlined), Delete or the right-click menu deletes it; a right-click on an empty spot plays a
 //! pattern there, or a new one.
 
 use egui::{pos2, vec2, Align2, Rect, Sense, Stroke, StrokeKind};
 
-use super::commands::{dragged, menu, Hit};
+use super::commands::{dragged, grid_menu, menu, Hit};
 use super::{header_with, show_code, theme, Ask, Cx, FileText, Mode, TimeZoom, View};
 use crate::project::SONG;
 use crate::score::Verb;
@@ -29,6 +30,9 @@ pub struct Song {
     naming: String,
     /// The block chosen: its line in song.pat.
     chosen: Option<usize>,
+    /// The grid the edits snap to (none: by the zoom), and whether they snap.
+    grid: Option<f64>,
+    snap: bool,
 }
 
 impl Song {
@@ -41,6 +45,8 @@ impl Song {
             menu: None,
             naming: String::new(),
             chosen: None,
+            grid: None,
+            snap: true,
         }
     }
 
@@ -129,8 +135,19 @@ impl View for Song {
             let left = o.x.max(ui.clip_rect().left());
             let row_rect = |k: usize| Rect::from_min_size(pos2(left, o.y + RULER + k as f32 * row + 2.0), vec2(NAMES - 6.0, row - 4.0));
             let mut clicked = None;
-            // (edits snap to bars, or to beats when a beat is drawn wide enough to aim at one)
-            let step = if beat_width >= 24.0 { 1.0 } else { 4.0 };
+            // (edits snap to bars, or to beats when a beat is drawn wide enough to aim at one, or to
+            // the grid picked; not snapping, to a hundredth of a beat)
+            let by_zoom = if beat_width >= 24.0 { 1.0 } else { 4.0 };
+            let (step, snapping) = (self.grid.unwrap_or(by_zoom), self.snap);
+            let place = move |b: f64| if snapping { (b / step + 1e-9).floor() * step } else { (b * 100.0).floor() / 100.0 };
+            // (the grid, as short ticks under the ruler, when it is finer than its ticks)
+            if snapping && step < 4.0 && step as f32 * beat_width >= 6.0 {
+                let n = (length / step).round() as usize;
+                for k in (1..n).filter(|k| ((*k as f64 * step) % 4.0).abs() > 1e-6) {
+                    let at = x(k as f64 * step);
+                    painter.line_segment([pos2(at, o.y + RULER - 3.0), pos2(at, o.y + RULER - 1.0)], Stroke::new(1.0, t.line));
+                }
+            }
             let mut hits: Vec<(Rect, Hit)> = Vec::new();
             // (the block chosen, while its line still plays a pattern)
             let chosen = self.chosen.filter(|l| cx.blocks.iter().any(|b| b.line == *l));
@@ -159,7 +176,7 @@ impl View for Song {
                 if let Some((_, h)) = hits.iter().find(|(r, _)| r.contains(q)) {
                     return Some(h.clone());
                 }
-                let beat = ((((q.x - x(0.0)) / beat_width) as f64 / step).floor() * step).max(0.0);
+                let beat = place(((q.x - x(0.0)) / beat_width) as f64).max(0.0);
                 let k = ((q.y - o.y - RULER) / row).floor();
                 let on_row = (k >= 0.0).then(|| rows.get(k as usize).cloned()).flatten();
                 (q.y > o.y + RULER && q.x >= x(0.0)).then_some(Hit::Empty { beat, pitch: None, row: on_row })
@@ -180,7 +197,7 @@ impl View for Song {
             // A block dragged: drawn where it goes; written when the drag ends.
             if let (Some((hit @ Hit::Play { line, .. }, from)), Some(q)) = (&self.drag, response.interact_pointer_pos()) {
                 let (dx, dy) = deltas(q, *from);
-                if let Some(change) = dragged(project, SONG, hit, dx, dy, step, true) {
+                if let Some(change) = dragged(project, SONG, hit, dx, dy, step, snapping) {
                     let after = change.files[0].to.as_deref().unwrap_or("");
                     if let Ok(new) = crate::score::parse_pattern(SONG, &file, after) {
                         if let Some(ev) = new.events.iter().find(|e| e.line == *line) {
@@ -200,7 +217,7 @@ impl View for Song {
             if response.drag_stopped() {
                 if let (Some((hit, from)), Some(q)) = (self.drag.take(), response.interact_pointer_pos()) {
                     let (dx, dy) = deltas(q, from);
-                    if let Some(change) = dragged(project, SONG, &hit, dx, dy, step, true) {
+                    if let Some(change) = dragged(project, SONG, &hit, dx, dy, step, snapping) {
                         cx.asks.push(Ask::Write(change));
                     }
                 }
@@ -236,6 +253,9 @@ impl View for Song {
                 if let Some(open) = menu(ui, project, SONG, &hit, &mut self.naming, cx.asks) {
                     clicked = Some(open);
                 }
+                // The song's own: what its edits snap to.
+                ui.separator();
+                grid_menu(ui, &mut self.grid, &mut self.snap, by_zoom);
             });
             if let Some(b) = cx.playhead {
                 painter.line_segment([pos2(x(b), o.y), pos2(x(b), o.y + height)], Stroke::new(2.0, t.accent));

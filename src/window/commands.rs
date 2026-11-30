@@ -52,7 +52,9 @@ pub struct Commands {
 }
 
 /// The grids a pattern's edits can snap to, in beats.
-const GRIDS: [(f64, &str); 7] = [
+const GRIDS: [(f64, &str); 9] = [
+    (4.0, "4 beats"),
+    (2.0, "2 beats"),
     (1.0, "1 beat"),
     (0.5, "1/2 beat"),
     (1.0 / 3.0, "1/3 beat"),
@@ -61,6 +63,31 @@ const GRIDS: [(f64, &str); 7] = [
     (0.125, "1/8 beat"),
     (0.0625, "1/16 beat"),
 ];
+
+/// A view's Grid in its right-click menu: what its edits snap to (by the zoom, `by_zoom` now, or
+/// one picked), and whether they snap at all (else to a hundredth of a beat).
+pub(crate) fn grid_menu(ui: &mut egui::Ui, grid: &mut Option<f64>, snap: &mut bool, by_zoom: f64) {
+    let said = match grid {
+        None => format!("Grid: {} (by the zoom)", grid_name(by_zoom)),
+        Some(g) => format!("Grid: {}", grid_name(*g)),
+    };
+    let said = if *snap { said } else { format!("{said}, no snap") };
+    ui.menu_button(said, |ui| {
+        if ui.selectable_label(grid.is_none(), "By the zoom").clicked() {
+            *grid = None;
+            ui.close();
+        }
+        for (g, name) in GRIDS {
+            if ui.selectable_label(*grid == Some(g), name).clicked() {
+                *grid = Some(g);
+                *snap = true;
+                ui.close();
+            }
+        }
+        ui.separator();
+        ui.checkbox(snap, "Snap").on_hover_text("off: to a hundredth of a beat");
+    });
+}
 
 /// A grid, said.
 fn grid_name(step: f64) -> String {
@@ -523,25 +550,7 @@ impl View for Commands {
                 }
                 // The roll's own: what its edits snap to.
                 ui.separator();
-                let said = match self.grid {
-                    None => format!("Grid: {} (by the zoom)", grid_name(step)),
-                    Some(g) => format!("Grid: {}", grid_name(g)),
-                };
-                ui.menu_button(said, |ui| {
-                    if ui.selectable_label(self.grid.is_none(), "By the zoom").clicked() {
-                        self.grid = None;
-                        ui.close();
-                    }
-                    for (g, name) in GRIDS {
-                        if ui.selectable_label(self.grid == Some(g), name).clicked() {
-                            self.grid = Some(g);
-                            self.snap = true;
-                            ui.close();
-                        }
-                    }
-                    ui.separator();
-                    ui.checkbox(&mut self.snap, "Snap").on_hover_text("off: to a hundredth of a beat");
-                });
+                grid_menu(ui, &mut self.grid, &mut self.snap, step);
             });
             if let Some(b) = playhead {
                 painter.line_segment([pos2(x(b), o.y - 17.0), pos2(x(b), o.y + height)], Stroke::new(2.0, t.accent));

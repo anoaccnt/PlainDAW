@@ -93,8 +93,9 @@ The window, as the vision draws it:
   none) have no row, which would stay empty: they are in its Patterns menu (each saying which
   pattern plays it), and a pattern's own play boxes open them too. Its tempo and knob ramps are
   in its code. Its blocks are edited as a pattern's are (a click on a row's empty spot, a drag
-  along, the one clicked chosen and outlined), snapping to bars (to beats when
-  a beat is drawn wide enough); a right-click on an empty spot plays a pattern there, or a new one.
+  along, the one clicked chosen and outlined), snapping to bars (to beats when a beat is drawn wide
+  enough), or the grid picked in its right-click menu's Grid, as the roll's (4 and 2 beats too),
+  where Snap is turned off too; a right-click on an empty spot plays a pattern there, or a new one.
 - A bar at the top: play and stop (Space), from which beat, loop, where it is, where the sound
   goes. The files are read again a few times a second; a new version takes over while playing,
   and mistakes are listed while the last version that worked stays. Past the song's end, what
