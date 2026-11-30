@@ -209,11 +209,11 @@ impl View for Song {
                 }
             }
             // (along, in beats)
-            let deltas = |q: egui::Pos2, from: egui::Pos2| (((q.x - from.x) / beat_width) as f64, 0.0);
+            let along = |q: egui::Pos2, from: egui::Pos2| ((q.x - from.x) / beat_width) as f64;
             // A block dragged: drawn where it goes; written when the drag ends.
             if let (Some((hit @ Hit::Play { line, .. }, from)), Some(q)) = (&self.drag, response.interact_pointer_pos()) {
-                let (dx, dy) = deltas(q, *from);
-                if let Some(change) = dragged(project, SONG, hit, dx, dy, step, snapping) {
+                let dx = along(q, *from);
+                if let Some(change) = dragged(project, SONG, hit, dx, None, step, snapping) {
                     let after = change.files[0].to.as_deref().unwrap_or("");
                     if let Ok(new) = crate::score::parse_pattern(SONG, &file, after) {
                         if let Some(ev) = new.events.iter().find(|e| e.line == *line) {
@@ -232,8 +232,8 @@ impl View for Song {
             }
             if response.drag_stopped() {
                 if let (Some((hit, from)), Some(q)) = (self.drag.take(), response.interact_pointer_pos()) {
-                    let (dx, dy) = deltas(q, from);
-                    if let Some(change) = dragged(project, SONG, &hit, dx, dy, step, snapping) {
+                    let dx = along(q, from);
+                    if let Some(change) = dragged(project, SONG, &hit, dx, None, step, snapping) {
                         cx.asks.push(Ask::Write(change));
                     }
                 }

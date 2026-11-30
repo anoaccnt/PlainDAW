@@ -75,7 +75,11 @@ The window, as the vision draws it:
   empty spot where no note is added, lets it go. A right-click
   on an empty spot plays a pattern there, or a new one (its name typed in the menu, Enter: four
   beats, empty). The roll's pitches only grow while a pattern is shown, so a note added or moved
-  does not move the rows under the pointer.
+  does not move the rows under the pointer. A note between semitones (a note number with
+  decimals, `60.3`) has a row of its own, at its pitch, named by its nearest semitone and how far
+  in cents (`A#1+30c`); dragged, it is offered its offset beside every semitone, keeping it, or
+  lands on a semitone and loses it (its row then goes). A click makes a note on a semitone only:
+  one between them is typed, in the right-click menu (`a note: C4, 60.3…`), or written in its file.
 - **A grid under the commands and the song**: a line at each bar, each beat and each step of the
   grid (as many as are far enough apart to read, over what is shown), and one under each row (the
   roll's semitones, a C's as a bar's; the rows of blocks). Soft draws them in shades off the

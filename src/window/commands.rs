@@ -43,6 +43,8 @@ pub struct Commands {
     /// What a right-click menu is for, and the name typed there for a new pattern.
     menu: Option<Hit>,
     naming: String,
+    /// A note's pitch typed in the right-click menu (a name, or a number: between semitones too).
+    pitch_typed: String,
     /// The pitches the roll shows, for the pattern shown: they only grow while it is shown, so a
     /// note added or moved does not move the rows under the pointer.
     range: Option<(String, f64, f64)>,
@@ -155,10 +157,18 @@ pub(crate) fn grid(beat_width: f32) -> f64 {
     }
 }
 
-/// A drag's end, as the change it makes (none: nothing changed). `dx` in beats; `dy` in semitones
-/// (up is more), for a note (a block moves only in time). Times snap to `step`, or (not
-/// `snapping`) to a hundredth of a beat.
-pub(crate) fn dragged(p: &Project, pattern: &str, hit: &Hit, dx: f64, dy: f64, step: f64, snapping: bool) -> Option<editing::Change> {
+/// A drag's end, as the change it makes (none: nothing changed). `dx` in beats; `to`: the pitch a
+/// note goes to (a block moves only in time). Times snap to `step`, or (not `snapping`) to a
+/// hundredth of a beat.
+pub(crate) fn dragged(
+    p: &Project,
+    pattern: &str,
+    hit: &Hit,
+    dx: f64,
+    to: Option<f64>,
+    step: f64,
+    snapping: bool,
+) -> Option<editing::Change> {
     let step = if snapping { step } else { 0.01 };
     let snap = |v: f64| (v / step).round() * step;
     let moved = dx.abs() >= step / 2.0;
@@ -169,7 +179,7 @@ pub(crate) fn dragged(p: &Project, pattern: &str, hit: &Hit, dx: f64, dy: f64, s
         }
         Hit::Note { line, beat, pitch, end: false, .. } => {
             let at = if moved { snap(beat + dx).max(0.0) } else { *beat };
-            editing::move_note(p, pattern, *line, at, pitch + dy.round())
+            editing::move_note(p, pattern, *line, at, to.unwrap_or(*pitch))
         }
         Hit::Play { line, beat, .. } if moved => editing::move_play(p, pattern, *line, snap(beat + dx).max(0.0)),
         _ => None,
@@ -242,6 +252,7 @@ impl Commands {
             drag: None,
             menu: None,
             naming: String::new(),
+            pitch_typed: String::new(),
             range: None,
             chosen: None,
             grid: None,
@@ -304,7 +315,23 @@ impl View for Commands {
             _ => (d.lowest, d.highest),
         };
         self.range = Some((cx.pattern.clone(), lowest, highest));
-        let pitches = (highest - lowest).max(1.0) as usize + 1;
+        // The roll's rows, top to bottom: every semitone, and a row of its own for each pitch
+        // between them that a note has; while a note between them is dragged, its offset beside
+        // every semitone too (so that it can keep it, or land on a semitone and lose it).
+        let between = |p: f64| (p - p.round()).abs() > 1e-6;
+        let dragged_offset = match &self.drag {
+            Some((Hit::Note { pitch, end: false, .. }, _)) if between(*pitch) => Some(pitch - pitch.floor()),
+            _ => None,
+        };
+        let mut lanes: Vec<f64> = (lowest as i64..=highest as i64).map(|p| p as f64).collect();
+        lanes.extend(d.notes.iter().map(|n| n.pitch).filter(|p| between(*p) && *p > lowest && *p < highest));
+        if let Some(f) = dragged_offset {
+            lanes.extend((lowest as i64..highest as i64).map(|p| p as f64 + f));
+        }
+        lanes.sort_by(|a, b| b.total_cmp(a));
+        lanes.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        let pitches = lanes.len();
+        let semitones = lanes.iter().filter(|p| !between(**p)).count();
         let area = self.zoom.area(ui, KEYS, 18.0, egui::ScrollArea::both().id_salt("commands").auto_shrink([false, false]));
         let (beat_width, row) = (self.zoom.beat_width, self.zoom.row);
         let (plays, lane_h) = (PLAYS * row, LANE * row);
@@ -401,22 +428,47 @@ impl View for Commands {
             }
             // The piano roll: a dotted line under each C. The picked node's notes solid (all of
             // them, when none is picked), the others' in outline; the louder, the taller.
-            let y_of = |pitch: f64| o.y + roll_top + (highest - pitch) as f32 * row;
+            // (a pitch's row: its own, else the nearest; and the pitch of the row at a height)
+            let lane_of = |pitch: f64| {
+                lanes.iter().position(|l| (l - pitch).abs() < 1e-6).unwrap_or_else(|| {
+                    (0..lanes.len()).min_by(|a, b| (lanes[*a] - pitch).abs().total_cmp(&(lanes[*b] - pitch).abs())).unwrap_or(0)
+                })
+            };
+            let y_of = |pitch: f64| o.y + roll_top + lane_of(pitch) as f32 * row;
+            let lane_at = |y: f32| lanes.get(((y - o.y - roll_top) / row).floor().max(0.0) as usize).copied();
             let roll_rect = Rect::from_min_max(pos2(x(0.0), o.y + roll_top), pos2(x(d.length.max(1.0)), o.y + roll_top + roll_h));
             if roll {
-                for k in 0..pitches {
-                    let pitch = highest - k as f64;
-                    let y = y_of(pitch);
-                    let c = (pitch.round() as i64).rem_euclid(12) == 0;
-                    // (a line under each semitone; under each C, a bar's)
-                    let level = if c { theme::Grid::Bar } else { theme::Grid::Row };
+                for (k, &pitch) in lanes.iter().enumerate() {
+                    let y = o.y + roll_top + k as f32 * row;
+                    let off = between(pitch);
+                    let c = !off && (pitch.round() as i64).rem_euclid(12) == 0;
+                    // (a line under each semitone; under each C, a bar's; under a row between, a step's)
+                    let level = if c {
+                        theme::Grid::Bar
+                    } else if off {
+                        theme::Grid::Step
+                    } else {
+                        theme::Grid::Row
+                    };
                     theme::grid(&painter, pos2(x(0.0), y + row), pos2(x(d.length), y + row), level, &t);
-                    if c || row >= 13.0 || (pitches <= 16 && row >= 9.0) {
+                    if off {
+                        // (a row between semitones a note is on: its nearest semitone, and how far in
+                        // cents; the rows a drag shows for a while, none)
+                        if d.notes.iter().any(|n| (n.pitch - pitch).abs() < 1e-6) {
+                            let cents = ((pitch - pitch.round()) * 100.0).round();
+                            labels.push((
+                                KEYS - 6.0,
+                                y + row / 2.0,
+                                Align2::RIGHT_CENTER,
+                                format!("{}{cents:+}c", note_name(pitch.round())),
+                            ));
+                        }
+                    } else if c || row >= 13.0 || (semitones <= 16 && row >= 9.0) {
                         labels.push((KEYS - 6.0, y + row / 2.0, Align2::RIGHT_CENTER, note_name(pitch)));
                     }
                 }
                 for n in &d.notes {
-                    let y = y_of(n.pitch.round()) + row / 2.0;
+                    let y = y_of(n.pitch) + row / 2.0;
                     let half = (row / 2.0 - 1.0) * (0.4 + 0.6 * n.vel.clamp(0.0, 1.0) as f32);
                     let r =
                         Rect::from_min_max(pos2(x(n.beat) + 1.0, y - half), pos2(x(n.beat + n.beats).max(x(n.beat) + 3.0) - 1.0, y + half));
@@ -466,8 +518,7 @@ impl View for Commands {
                 }
                 let beat = place(beat_at(q.x)).max(0.0);
                 if roll && roll_rect.contains(q) {
-                    let pitch = highest - ((q.y - o.y - roll_top) / row).floor() as f64;
-                    return Some(Hit::Empty { beat, pitch: Some(pitch), row: None });
+                    return Some(Hit::Empty { beat, pitch: lane_at(q.y), row: None });
                 }
                 if plays_rect.contains(q) {
                     let k = ((q.y - o.y) / plays).floor() as usize;
@@ -489,11 +540,24 @@ impl View for Commands {
                     self.chosen = Some((cx.pattern.clone(), *line));
                 }
             }
-            // (along in beats, up in semitones)
-            let deltas = |q: egui::Pos2, from: egui::Pos2| (((q.x - from.x) / beat_width) as f64, -((q.y - from.y) / row) as f64);
+            // (along in beats; for a note, the pitch of the row it is dragged to: one between
+            // semitones keeps its offset or lands on a semitone, one on a semitone stays on them)
+            let deltas = |hit: &Hit, q: egui::Pos2, from: egui::Pos2| {
+                let to = match hit {
+                    Hit::Note { pitch, end: false, .. } => {
+                        let k = lane_of(*pitch) as i64 + ((q.y - from.y) / row).round() as i64;
+                        let target = lanes[k.clamp(0, lanes.len() as i64 - 1) as usize];
+                        let f = pitch - pitch.floor();
+                        let keeps = between(*pitch) && ((target - target.floor()) - f).abs() < 1e-6;
+                        Some(if !between(target) || keeps { target } else { target.round() })
+                    }
+                    _ => None,
+                };
+                (((q.x - from.x) / beat_width) as f64, to)
+            };
             if let (Some((hit, from)), Some(q)) = (&self.drag, response.interact_pointer_pos()) {
-                let (dx, dy) = deltas(q, *from);
-                if let Some(change) = dragged(project, cx.pattern, hit, dx, dy, step, snapping) {
+                let (dx, to) = deltas(hit, q, *from);
+                if let Some(change) = dragged(project, cx.pattern, hit, dx, to, step, snapping) {
                     // (where it goes: the change, drawn from what it would make)
                     let after = change.files[0].to.as_deref().unwrap_or("");
                     if let Ok(new) = crate::score::parse_pattern(cx.pattern, &file, after) {
@@ -504,7 +568,7 @@ impl View for Commands {
                         if let Some(ev) = new.events.iter().find(|e| e.line == line) {
                             let ghost = match (&ev.verb, hit) {
                                 (crate::score::Verb::Note { pitch, len, .. }, _) => {
-                                    let y = y_of(pitch.round()) + row / 2.0;
+                                    let y = y_of(*pitch) + row / 2.0;
                                     Some(Rect::from_min_max(
                                         pos2(x(ev.time), y - row / 2.0 + 1.0),
                                         pos2(x(ev.time + len), y + row / 2.0 - 1.0),
@@ -527,8 +591,8 @@ impl View for Commands {
             }
             if response.drag_stopped() {
                 if let (Some((hit, from)), Some(q)) = (self.drag.take(), response.interact_pointer_pos()) {
-                    let (dx, dy) = deltas(q, from);
-                    if let Some(change) = dragged(project, cx.pattern, &hit, dx, dy, step, snapping) {
+                    let (dx, to) = deltas(&hit, q, from);
+                    if let Some(change) = dragged(project, cx.pattern, &hit, dx, to, step, snapping) {
                         cx.asks.push(Ask::Write(change));
                     }
                 }
@@ -546,7 +610,8 @@ impl View for Commands {
                             cx.asks.push(Ask::Write(c));
                         }
                     }
-                    (Some(Hit::Empty { beat, pitch: Some(pitch), .. }), Some(node)) => {
+                    // (a click makes a note on a semitone: one between them is typed, in the menu)
+                    (Some(Hit::Empty { beat, pitch: Some(pitch), .. }), Some(node)) if !between(pitch) => {
                         if let Some(c) = editing::add_note(project, cx.pattern, node, beat, pitch, step) {
                             // (its line: where it goes, among its instrument's)
                             let line = project.texts.get(&file).map(|text| crate::edit::place_for(text, node, beat) + 1);
@@ -587,6 +652,28 @@ impl View for Commands {
                 };
                 if let Some(open) = menu(ui, project, cx.pattern, &hit, &mut self.naming, cx.asks) {
                     pick = Some(open);
+                }
+                // On the roll, a note of the instrument picked at a pitch typed (between semitones
+                // too, which a click does not make).
+                if let (Hit::Empty { beat, pitch: Some(_), .. }, Some(node)) = (&hit, drawing.as_deref()) {
+                    let typed = crate::score::parse_pitch(self.pitch_typed.trim());
+                    let ink = if typed.is_some() || self.pitch_typed.is_empty() { t.fg } else { t.bad };
+                    let field = egui::TextEdit::singleline(&mut self.pitch_typed)
+                        .hint_text(theme::hint("a note: C4, 60.3…"))
+                        .text_color(ink)
+                        .desired_width(200.0);
+                    let r = ui
+                        .add(field)
+                        .on_hover_text(format!("Enter: a note of {node} there; a number between semitones (60.5 a quarter tone above C4)"));
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        if let Some(c) = typed.and_then(|pitch| editing::add_note(project, cx.pattern, node, *beat, pitch, step)) {
+                            let line = project.texts.get(&file).map(|text| crate::edit::place_for(text, node, *beat) + 1);
+                            self.chosen = line.map(|l| (cx.pattern.clone(), l));
+                            cx.asks.push(Ask::Write(c));
+                            self.pitch_typed.clear();
+                            ui.close();
+                        }
+                    }
                 }
                 // The roll's own: what its edits snap to.
                 ui.separator();
