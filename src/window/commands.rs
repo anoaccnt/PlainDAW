@@ -64,6 +64,43 @@ const GRIDS: [(f64, &str); 9] = [
     (0.0625, "1/16 beat"),
 ];
 
+/// The grid under a timeline, from `top` to `bottom`: a line at each bar, each beat and each step
+/// of the grid (`step`, when it snaps finer than a beat), as many as are far enough apart to read,
+/// over the beats shown (`shown`) up to `end`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn grid_lines(
+    painter: &egui::Painter,
+    t: &theme::Palette,
+    x: impl Fn(f64) -> f32,
+    beat_width: f32,
+    step: Option<f64>,
+    shown: (f64, f64),
+    end: f64,
+    (top, bottom): (f32, f32),
+) {
+    let (from, to) = (shown.0.max(0.0), shown.1.min(end));
+    let unit = match step {
+        Some(s) if s < 1.0 && s as f32 * beat_width >= 6.0 => s,
+        _ if beat_width >= 6.0 => 1.0,
+        _ => 4.0,
+    };
+    let mut k = (from / unit).floor() as i64;
+    while (k as f64) * unit <= to {
+        let b = k as f64 * unit;
+        if b > 0.0 && b < end {
+            let level = if (b / 4.0).fract().abs() < 1e-9 {
+                theme::Grid::Bar
+            } else if b.fract().abs() < 1e-9 {
+                theme::Grid::Beat
+            } else {
+                theme::Grid::Step
+            };
+            theme::grid(painter, pos2(x(b), top), pos2(x(b), bottom), level, t);
+        }
+        k += 1;
+    }
+}
+
 /// A view's Grid in its right-click menu: what its edits snap to (by the zoom, `by_zoom` now, or
 /// one picked), and whether they snap at all (else to a hundredth of a beat).
 pub(crate) fn grid_menu(ui: &mut egui::Ui, grid: &mut Option<f64>, snap: &mut bool, by_zoom: f64) {
@@ -315,10 +352,12 @@ impl View for Commands {
                 if bar || beat_width > 30.0 {
                     painter.text(pos2(at + 3.0, o.y - 17.0), Align2::LEFT_TOP, b.to_string(), small.clone(), t.fg);
                 }
-                if bar && b > 0 && (b as f64) < d.length {
-                    theme::dotted(&painter, &[pos2(at, o.y + 2.0), pos2(at, bottom)], t.faint);
-                }
             }
+            // The grid under it all: bars, beats and the grid's steps down, rows across (below).
+            let clip = ui.clip_rect();
+            let shown_beats = (beat_at(clip.left()), beat_at(clip.right()));
+            let finer = snapping.then_some(step);
+            grid_lines(&painter, &t, x, beat_width, finer, shown_beats, d.length, (o.y, bottom));
             painter.line_segment([pos2(x(d.length), o.y - 17.0), pos2(x(d.length), bottom)], Stroke::new(2.0, t.line));
             // (the grid, as short ticks between the beats', when it snaps finer than a beat)
             if snapping && step < 1.0 && step as f32 * beat_width >= 6.0 {
@@ -332,6 +371,7 @@ impl View for Commands {
             let plays_rect = Rect::from_min_max(pos2(x(0.0), o.y), pos2(x(d.length.max(1.0)), o.y + roll_top));
             for (row, target) in play_rows.iter().enumerate() {
                 let y = o.y + row as f32 * plays;
+                theme::grid(&painter, pos2(x(0.0), y + plays), pos2(x(d.length), y + plays), theme::Grid::Row, &t);
                 labels.push((4.0, y + plays / 2.0, Align2::LEFT_CENTER, target.clone()));
                 let mine: Vec<&super::layout::Play> = d.plays.iter().filter(|p| &p.target == target).collect();
                 for p in &mine {
@@ -368,9 +408,9 @@ impl View for Commands {
                     let pitch = highest - k as f64;
                     let y = y_of(pitch);
                     let c = (pitch.round() as i64).rem_euclid(12) == 0;
-                    if c {
-                        theme::dotted(&painter, &[pos2(o.x + KEYS, y + row), pos2(x(d.length), y + row)], t.faint);
-                    }
+                    // (a line under each semitone; under each C, a bar's)
+                    let level = if c { theme::Grid::Bar } else { theme::Grid::Row };
+                    theme::grid(&painter, pos2(x(0.0), y + row), pos2(x(d.length), y + row), level, &t);
                     if c || row >= 13.0 || (pitches <= 16 && row >= 9.0) {
                         labels.push((KEYS - 6.0, y + row / 2.0, Align2::RIGHT_CENTER, note_name(pitch)));
                     }

@@ -1,7 +1,7 @@
 //! The instruments: the graph as the `graph` file wires it, sound going left to right into `out`
 //! (or the file itself, as code); a click on a node picks it, a click on no node lets it go; a
 //! node's right-click menu duplicates it. Ctrl+wheel (or a pinch)
-//! zooms it, the point under the pointer staying where it is. Below it, the picked
+//! zooms it, the point under the pointer staying where it is; held and dragged, it moves. Below it, the picked
 //! node: its knobs (dragged up or down, they are heard as they turn, and their starting value is
 //! written into the node's file when the drag ends), or its file as code.
 
@@ -164,7 +164,12 @@ impl Graph {
         let size = vec2(columns as f32 * (BOX.x + GAP_X) * s + 16.0, rows as f32 * (BOX.y + GAP_Y) * s + 28.0);
         let menu = &mut self.menu;
         let shown = area.show(ui, |ui| {
-            let (response, painter) = ui.allocate_painter(size.max(vec2(ui.available_width(), 120.0)), Sense::click());
+            let (response, painter) = ui.allocate_painter(size.max(vec2(ui.available_width(), 120.0)), Sense::click_and_drag());
+            // Held and dragged: the graph moves with the pointer.
+            if response.dragged() {
+                ui.scroll_with_delta_animation(response.drag_delta(), egui::style::ScrollAnimation::none());
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
             let origin = response.rect.min + vec2(8.0, 20.0);
             let rect_of = |p: &Placed, origin: egui::Pos2| rect_of(p, origin, s);
             let (body, small) = (theme::mono(theme::BODY * s), theme::mono(theme::SMALL * s));

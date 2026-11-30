@@ -140,6 +140,24 @@ impl View for Song {
             let by_zoom = if beat_width >= 24.0 { 1.0 } else { 4.0 };
             let (step, snapping) = (self.grid.unwrap_or(by_zoom), self.snap);
             let place = move |b: f64| if snapping { (b / step + 1e-9).floor() * step } else { (b * 100.0).floor() / 100.0 };
+            // The grid under the blocks: bars, beats and the grid's steps down, a line under each row.
+            let clip = ui.clip_rect();
+            let shown_beats = (((clip.left() - x(0.0)) / beat_width) as f64, ((clip.right() - x(0.0)) / beat_width) as f64);
+            let rows_bottom = o.y + RULER + rows.len().max(1) as f32 * row;
+            super::commands::grid_lines(
+                &painter,
+                &t,
+                x,
+                beat_width,
+                snapping.then_some(step),
+                shown_beats,
+                length,
+                (o.y + RULER, rows_bottom),
+            );
+            for k in 1..=rows.len() {
+                let y = o.y + RULER + k as f32 * row;
+                theme::grid(&painter, pos2(x(0.0), y), pos2(x(length), y), theme::Grid::Row, &t);
+            }
             // (the grid, as short ticks under the ruler, when it is finer than its ticks)
             if snapping && step < 4.0 && step as f32 * beat_width >= 6.0 {
                 let n = (length / step).round() as usize;

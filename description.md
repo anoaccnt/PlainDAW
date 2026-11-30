@@ -52,7 +52,7 @@ The window, as the vision draws it:
   `out`, nodes in no path dotted, in rows under it (as wide as it, no wider). A node's right-click
   menu: Duplicate (its file copied under a name of its own, dotted until it is wired), Copy its
   place (`nodes/bass.node`, to tell an AI). A click on a node picks it, a click on no node lets
-  it go. Below it the picked node, view or code: its knobs, or
+  it go; held and dragged, the graph moves with the pointer. Below it the picked node, view or code: its knobs, or
   its file. A knob is a ring drawn up to its starting value; dragged up or down (Shift: finely,
   the wheel never turning it; by ratios over a range of a hundredfold or more) it is heard as it
   turns, and its starting value is written into the node's file when the drag ends (only that
@@ -76,6 +76,11 @@ The window, as the vision draws it:
   on an empty spot plays a pattern there, or a new one (its name typed in the menu, Enter: four
   beats, empty). The roll's pitches only grow while a pattern is shown, so a note added or moved
   does not move the rows under the pointer.
+- **A grid under the commands and the song**: a line at each bar, each beat and each step of the
+  grid (as many as are far enough apart to read, over what is shown), and one under each row (the
+  roll's semitones, a C's as a bar's; the rows of blocks). Soft draws them in shades off the
+  ground, the less they mark the quieter; Sharp in its ink, a bar's a thin line, the rest dotted,
+  the sparser the less they mark (`theme::grid`).
 - **Zoom**, in the commands and the song alike: Ctrl+wheel, about a fifth a wheel notch, the beat
   under the pointer staying where it is; a pinch zooms both ways (winit 0.30 gives a touchpad's
   only on macOS, so on X11 the program reads the X server's XInput 2.4 pinch gestures itself, on

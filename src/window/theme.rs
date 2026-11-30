@@ -337,6 +337,48 @@ pub fn dotted(painter: &egui::Painter, points: &[Pos2], color: Color32) {
     painter.add(mesh);
 }
 
+/// How much a line of a timeline's grid marks: a row's edge, a step of the grid, a beat, a bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grid {
+    Row,
+    Step,
+    Beat,
+    Bar,
+}
+
+/// A line of a timeline's grid, from `a` to `b`, the quieter the less it marks. Soft: shades off
+/// the ground; Sharp: the ink, dotted the sparser the less it marks (never fainter).
+pub fn grid(painter: &egui::Painter, a: Pos2, b: Pos2, level: Grid, p: &Palette) {
+    // (on the pixel, sharp)
+    let (a, b) = (a.floor() + egui::vec2(0.5, 0.5), b.floor() + egui::vec2(0.5, 0.5));
+    if look() == Look::Soft {
+        let c = match level {
+            Grid::Row | Grid::Step => p.boxes,
+            Grid::Beat => p.line,
+            Grid::Bar => p.faint,
+        };
+        painter.line_segment([a, b], egui::Stroke::new(1.0, c));
+        return;
+    }
+    // (a bar a thin line; a beat finely dotted; the rows and steps sparser, the steps sparsest)
+    if level == Grid::Bar {
+        painter.line_segment([a, b], egui::Stroke::new(1.0, p.fg));
+        return;
+    }
+    let gap = match level {
+        Grid::Beat => 3.0,
+        Grid::Row => 6.0,
+        _ => 12.0,
+    };
+    let mut mesh = egui::Mesh::default();
+    let steps = ((b - a).length() / gap).floor() as usize;
+    for i in 0..=steps {
+        let q = a + (b - a) * (i as f32 / steps.max(1) as f32);
+        mesh.add_colored_rect(egui::Rect::from_min_size(q.floor(), egui::vec2(1.0, 1.0)), p.fg);
+    }
+    painter.add(mesh);
+}
+
 /// The look, for both shades, and the theme chosen shown.
 pub fn install(ctx: &egui::Context, choice: Choice) {
     ctx.add_widget_theme::<ButtonStyle>(Widgets);
