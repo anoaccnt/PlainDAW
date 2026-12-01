@@ -10,6 +10,18 @@ pub enum Shape {
     Smooth,
 }
 
+impl Shape {
+    /// The value `t` (0 to 1) of the way from `from` to `to`.
+    pub fn at(self, from: f64, to: f64, t: f64) -> f64 {
+        match self {
+            Shape::Linear => from + (to - from) * t,
+            Shape::Smooth => from + (to - from) * t * t * (3.0 - 2.0 * t),
+            Shape::Exp if from > 0.0 && to > 0.0 => from * (to / from).powf(t),
+            Shape::Exp => from + (to - from) * t,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Verb {
     /// A note: pitch as a note number (60 is C4), velocity 0..1, length in beats.

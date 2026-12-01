@@ -374,8 +374,13 @@ a file with a mistake is reported while the last good version goes on playing.
 - **`check` points out a node that patterns play but no path brings to `out`**: not a mistake (a
   node can be listened to alone), but most likely one. Names suggested for a typo count two
   letters swapped as one slip (`kye` → `key`).
-- **Time:** commands are in beats. The clock's `tempo` commands, in any pattern, make one tempo
-  map that turns beats into seconds. Instruments see only seconds and samples.
+- **Time:** commands are in beats. The clock's commands, in any pattern, make one tempo map that
+  turns beats into seconds: `tempo BPM` at once, and `ramp tempo [FROM] -> TO over BEATS [shape]`
+  as a knob's ramp (from where it is without FROM; a change cuts one still going). A ramp's
+  seconds are 60/BPM added up along it in 512 steps, each as its two ends' average (any shape;
+  exact to a millionth of a second for a straight one); a beat at a time is found by halving
+  inside its step. Knobs in beats are told the tempo through a ramp at every 64th of it.
+  Instruments see only seconds and samples; recordings never change with the tempo.
 - **Every signal is stereo.** The sound code (`process`) runs once for each side, each side with
   its own state. A voice runs once per sample and is placed with `pan`, or sets both sides
   itself.
@@ -481,7 +486,7 @@ score/NAME.pat   commands: TIME TARGET VERB …, times in beats; score/song.pat 
 
 The verbs are `note`, `play` (a voice of a node, or another pattern, repeated, cut or
 transposed), `feed` (a recording into a node that takes sound), `set` and `ramp` (linear, exponential or smooth; values in beats or as they are),
-`bend` (a named note's) and `tempo` (sent to `clock`). The full text is
+`bend` (a named note's), and `tempo` and `ramp tempo` (sent to `clock`). The full text is
 `plaindaw reference`.
 
 ## The code

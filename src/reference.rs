@@ -400,6 +400,9 @@ pattern `song`, played from beat 0.
   left out and notes are shortened to it.
 - `TIME clock tempo BPM`: the tempo from that beat on (120 until the first). Tempo commands count
   wherever they are, in any pattern.
+- `TIME clock ramp tempo [FROM] -> TO over BEATS [linear|exp|smooth]`: the tempo moves to TO over
+  that many beats, as a knob's ramp (from where it is, without FROM); a tempo command cuts one
+  still going. Notes, knobs in beats and the playhead follow it; recordings never change.
 
 Commands to one sounding note: name it with `as NAME` at the end of its line, then send it
 commands, in the same pattern, at its time or after (each time the pattern plays, its own notes):

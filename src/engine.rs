@@ -229,12 +229,7 @@ fn name_seed(name: &str) -> u64 {
 }
 
 fn shaped(shape: Shape, from: f64, to: f64, t: f64) -> f64 {
-    match shape {
-        Shape::Linear => from + (to - from) * t,
-        Shape::Smooth => from + (to - from) * t * t * (3.0 - 2.0 * t),
-        Shape::Exp if from > 0.0 && to > 0.0 => from * (to / from).powf(t),
-        Shape::Exp => from + (to - from) * t,
-    }
+    shape.at(from, to, t)
 }
 
 /// A program's `init` or its code, native unless `native` is off (the interpreter, for comparing).

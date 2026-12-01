@@ -1060,3 +1060,56 @@ fn feed_mistakes_are_said_where_they_are() {
     assert!(wrong("0 fx feed \"sounds/ramp.wav\" vel 0.5\n").contains("takes only the sound file"));
     assert!(wrong("0 take feed \"sounds/ramp.wav\"\n").contains("is a pattern"));
 }
+
+#[test]
+fn the_tempo_ramps_as_a_knob_does() {
+    use plaindaw::score::Shape;
+    use plaindaw::timeline::{TempoChange, TempoMap};
+    // 120 to 60 BPM over 4 beats, straight: the seconds are 60/bpm added up, 2 ln 2 for the ramp.
+    let t = TempoMap::with(&[TempoChange::Ramp { beat: 0.0, from: None, to: 60.0, over: 4.0, shape: Shape::Linear }]);
+    let ramp = 4.0 * 60.0 / 60.0 * (2.0f64).ln(); // ∫ 60 / (120 - 15 b) db over 0..4
+    assert!((t.seconds(4.0) - ramp).abs() < 1e-6, "{}", t.seconds(4.0));
+    assert!((t.seconds(6.0) - ramp - 2.0).abs() < 1e-6);
+    assert_eq!(t.tempo_at(2.0), 90.0);
+    assert_eq!(t.tempo_at(9.0), 60.0);
+    for beat in [0.0, 0.3, 1.7, 3.999, 4.0, 5.5] {
+        assert!((t.beat(t.seconds(beat)) - beat).abs() < 1e-9, "{beat}");
+    }
+    // A change cuts a ramp still going; a step change is as before.
+    let cut = TempoMap::with(&[
+        TempoChange::Ramp { beat: 0.0, from: Some(100.0), to: 200.0, over: 8.0, shape: Shape::Smooth },
+        TempoChange::At { beat: 2.0, bpm: 60.0 },
+    ]);
+    assert_eq!(cut.tempo_at(5.0), 60.0);
+    assert!((cut.seconds(4.0) - cut.seconds(2.0) - 2.0).abs() < 1e-9);
+    assert_eq!(TempoMap::new(&[(0.0, 60.0), (4.0, 120.0)]).seconds(6.0), 5.0);
+}
+
+#[test]
+fn notes_follow_a_tempo_ramp_and_the_clock_says_what_it_takes() {
+    let files = |song: &str| {
+        vec![
+            ("graph", "keys -> out\n".to_string()),
+            ("nodes/keys.node", "in notes\nout audio\nvoice {\n out = gate\n}\n".to_string()),
+            ("score/song.pat", song.to_string()),
+        ]
+    };
+    let make = |name: &str, song: &str| {
+        let f = files(song);
+        let refs: Vec<(&str, &str)> = f.iter().map(|(a, b)| (*a, b.as_str())).collect();
+        (project(name, &refs), mistakes(&format!("{name}-m"), &refs))
+    };
+    // From 120 to 60 over 4 beats: the note at beat 4 starts 2 ln 2 s in.
+    let (p, _) = make("tempo-ramp", "length 6\n0 clock ramp tempo 120 -> 60 over 4\n4 keys note C4 len 1\n");
+    let r = song(&p);
+    let start = r.left.iter().position(|v| *v > 0.5).unwrap() as f64 / 48000.0;
+    assert!((start - 4.0 * (2.0f64).ln()).abs() < 1.0 / 48000.0 + 1e-6, "{start}");
+    let wrong = |song: &str| {
+        let f = files(song);
+        let refs: Vec<(&str, &str)> = f.iter().map(|(a, b)| (*a, b.as_str())).collect();
+        mistakes("tempo-wrong", &refs).join("\n")
+    };
+    assert!(wrong("0 clock ramp tempo 120 -> 2000 over 4\n").contains("1 to 1000"));
+    assert!(wrong("0 clock ramp speed -> 90 over 4\n").contains("ramp tempo"));
+    assert!(wrong("0 clock set tempo 90\n").contains("ramp tempo"));
+}

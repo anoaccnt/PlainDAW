@@ -15,44 +15,189 @@ use crate::score::{Shape, Verb, PLAY_VEL};
 pub const DEFAULT_TEMPO: f64 = 120.0;
 pub const PLAY_PITCH: f64 = 60.0;
 
+/// A tempo change: at a beat, at once, or a ramp from there (from where it is, if no `from`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TempoChange {
+    At { beat: f64, bpm: f64 },
+    Ramp { beat: f64, from: Option<f64>, to: f64, over: f64, shape: Shape },
+}
+
+impl TempoChange {
+    pub fn beat(&self) -> f64 {
+        match self {
+            TempoChange::At { beat, .. } | TempoChange::Ramp { beat, .. } => *beat,
+        }
+    }
+}
+
+/// The steps a ramp's seconds are added up in.
+const RAMP_STEPS: usize = 512;
+
+/// The tempo through the song, piece by piece: each from a beat (at a second), steady or a ramp.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TempoMap {
-    /// (beat, second, tempo) where each tempo starts.
-    segments: Vec<(f64, f64, f64)>,
+    pieces: Vec<Piece>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Piece {
+    beat: f64,
+    sec: f64,
+    kind: Kind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Kind {
+    Steady(f64),
+    /// From `from` to `to` BPM over `over` beats; `secs[k]` the seconds from its start to its
+    /// `k`th of [`RAMP_STEPS`] steps (each step's seconds as its two ends' average).
+    Ramp {
+        from: f64,
+        to: f64,
+        over: f64,
+        shape: Shape,
+        secs: Vec<f64>,
+    },
+}
+
+impl Kind {
+    fn bpm(&self, x: f64) -> f64 {
+        match self {
+            Kind::Steady(bpm) => *bpm,
+            Kind::Ramp { from, to, over, shape, .. } => shape.at(*from, *to, (x / over).clamp(0.0, 1.0)),
+        }
+    }
+
+    /// Seconds from the piece's start to `x` beats into it.
+    fn seconds(&self, x: f64) -> f64 {
+        match self {
+            Kind::Steady(bpm) => x * 60.0 / bpm,
+            Kind::Ramp { over, to, secs, .. } => {
+                if x >= *over {
+                    return secs[RAMP_STEPS] + (x - over) * 60.0 / to;
+                }
+                let step = over / RAMP_STEPS as f64;
+                let k = ((x / step).floor() as usize).min(RAMP_STEPS - 1);
+                let u = k as f64 * step;
+                secs[k] + (x - u) * 30.0 * (1.0 / self.bpm(u) + 1.0 / self.bpm(x))
+            }
+        }
+    }
 }
 
 impl TempoMap {
-    /// From tempo changes (beat, bpm), in the order they happen.
+    /// From tempo changes (beat, bpm), at once, in the order they happen.
     pub fn new(changes: &[(f64, f64)]) -> Self {
-        let mut segments = vec![(0.0, 0.0, DEFAULT_TEMPO)];
-        for &(beat, bpm) in changes {
-            let last = *segments.last().unwrap();
-            if beat <= last.0 {
-                segments.last_mut().unwrap().2 = bpm;
+        let changes: Vec<TempoChange> = changes.iter().map(|&(beat, bpm)| TempoChange::At { beat, bpm }).collect();
+        Self::with(&changes)
+    }
+
+    /// From tempo changes, at once or ramps, in the order they happen. A change cuts a ramp still
+    /// going; a ramp with no `from` starts where the tempo is.
+    pub fn with(changes: &[TempoChange]) -> Self {
+        let mut map = TempoMap { pieces: vec![Piece { beat: 0.0, sec: 0.0, kind: Kind::Steady(DEFAULT_TEMPO) }] };
+        for c in changes {
+            let beat = c.beat().max(0.0);
+            let now = map.tempo_at(beat);
+            // (what came after it goes: it changes from here)
+            while map.pieces.len() > 1 && map.pieces.last().unwrap().beat >= beat {
+                map.pieces.pop();
+            }
+            let sec = map.seconds(beat);
+            let first = map.pieces.len() == 1 && map.pieces[0].beat >= beat;
+            let kind = match *c {
+                TempoChange::At { bpm, .. } => Kind::Steady(bpm),
+                TempoChange::Ramp { from, to, over, shape, .. } => {
+                    let from = from.unwrap_or(now);
+                    let mut kind = Kind::Ramp { from, to, over, shape, secs: Vec::new() };
+                    let step = over / RAMP_STEPS as f64;
+                    let mut secs = vec![0.0; RAMP_STEPS + 1];
+                    for k in 1..=RAMP_STEPS {
+                        let (a, b) = ((k - 1) as f64 * step, k as f64 * step);
+                        secs[k] = secs[k - 1] + step * 30.0 * (1.0 / kind.bpm(a) + 1.0 / kind.bpm(b));
+                    }
+                    if let Kind::Ramp { secs: s, .. } = &mut kind {
+                        *s = secs;
+                    }
+                    kind
+                }
+            };
+            let end = match &kind {
+                Kind::Ramp { to, over, .. } => Some((beat + over, *to, sec + kind.seconds(*over))),
+                Kind::Steady(_) => None,
+            };
+            let piece = Piece { beat, sec, kind };
+            if first {
+                map.pieces[0] = piece;
             } else {
-                let sec = last.1 + (beat - last.0) * 60.0 / last.2;
-                segments.push((beat, sec, bpm));
+                map.pieces.push(piece);
+            }
+            if let Some((b, to, s)) = end {
+                map.pieces.push(Piece { beat: b, sec: s, kind: Kind::Steady(to) });
             }
         }
-        TempoMap { segments }
+        map
+    }
+
+    fn piece_at(&self, beat: f64) -> &Piece {
+        let i = self.pieces.partition_point(|p| p.beat <= beat).max(1) - 1;
+        &self.pieces[i]
     }
 
     pub fn seconds(&self, beat: f64) -> f64 {
-        let i = self.segments.partition_point(|s| s.0 <= beat).max(1) - 1;
-        let (b, s, bpm) = self.segments[i];
-        s + (beat - b) * 60.0 / bpm
+        let p = self.piece_at(beat);
+        p.sec + p.kind.seconds(beat - p.beat)
     }
 
     /// The beat heard at a time: the reverse of `seconds`.
     pub fn beat(&self, seconds: f64) -> f64 {
-        let i = self.segments.partition_point(|s| s.1 <= seconds).max(1) - 1;
-        let (b, s, bpm) = self.segments[i];
-        b + (seconds - s) * bpm / 60.0
+        let i = self.pieces.partition_point(|p| p.sec <= seconds).max(1) - 1;
+        let p = &self.pieces[i];
+        match &p.kind {
+            Kind::Steady(bpm) => p.beat + (seconds - p.sec) * bpm / 60.0,
+            Kind::Ramp { over, to, secs, .. } => {
+                let s = seconds - p.sec;
+                if s >= secs[RAMP_STEPS] {
+                    return p.beat + over + (s - secs[RAMP_STEPS]) * to / 60.0;
+                }
+                // (its step, then the beat in it: the seconds only grow with the beats)
+                let k = secs.partition_point(|v| *v <= s).clamp(1, RAMP_STEPS) - 1;
+                let step = over / RAMP_STEPS as f64;
+                let (mut lo, mut hi) = (k as f64 * step, (k + 1) as f64 * step);
+                for _ in 0..40 {
+                    let mid = 0.5 * (lo + hi);
+                    if p.kind.seconds(mid) < s {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                p.beat + 0.5 * (lo + hi)
+            }
+        }
     }
 
     pub fn tempo_at(&self, beat: f64) -> f64 {
-        let i = self.segments.partition_point(|s| s.0 <= beat).max(1) - 1;
-        self.segments[i].2
+        let p = self.piece_at(beat);
+        p.kind.bpm(beat - p.beat)
+    }
+
+    /// Where the tempo changes, for what hears it (knobs in beats): every change, and through a
+    /// ramp, every 64th of it.
+    pub fn changes(&self) -> Vec<(f64, f64)> {
+        let mut out = Vec::new();
+        for p in &self.pieces {
+            match &p.kind {
+                Kind::Steady(bpm) => out.push((p.beat, *bpm)),
+                Kind::Ramp { over, .. } => {
+                    out.extend((0..64).map(|k| {
+                        let x = over * k as f64 / 64.0;
+                        (p.beat + x, p.kind.bpm(x))
+                    }));
+                }
+            }
+        }
+        out
     }
 }
 
@@ -261,11 +406,18 @@ pub fn build(project: &Project, start: &Start, rate: f64) -> Result<Timeline, Di
         Start::Pattern { tempo: Some(bpm), .. } => Some((0.0, *bpm)),
         _ => None,
     };
-    let changes: Vec<(f64, f64)> = first
+    let changes: Vec<TempoChange> = first
+        .map(|(beat, bpm)| TempoChange::At { beat, bpm })
         .into_iter()
-        .chain(abs.iter().filter_map(|a| if let Verb::Tempo { bpm } = a.verb { Some((a.beat, bpm)) } else { None }))
+        .chain(abs.iter().filter(|a| a.target == CLOCK).filter_map(|a| match &a.verb {
+            Verb::Tempo { bpm } => Some(TempoChange::At { beat: a.beat, bpm: *bpm }),
+            Verb::Ramp { from, to, over, shape, .. } => {
+                Some(TempoChange::Ramp { beat: a.beat, from: *from, to: *to, over: *over, shape: *shape })
+            }
+            _ => None,
+        }))
         .collect();
-    let tempo = TempoMap::new(&changes);
+    let tempo = TempoMap::with(&changes);
     let frame = |beat: f64| (tempo.seconds(beat) * rate).round() as u64;
     let mut actions: BTreeMap<String, Vec<(u64, u64, Action)>> = BTreeMap::new();
     // Every note its id first, so that a command to a named note finds it on any line.
@@ -347,9 +499,10 @@ pub fn build(project: &Project, start: &Start, rate: f64) -> Result<Timeline, Di
             Verb::Tempo { .. } | Verb::Bend { .. } => {}
         }
     }
+    let heard = tempo.changes();
     for node in &in_beats {
         let list = actions.get_mut(node).unwrap();
-        for &(beat, bpm) in &changes {
+        for &(beat, bpm) in &heard {
             list.push((frame(beat), 0, Action::Tempo { beat: 60.0 / bpm }));
         }
     }

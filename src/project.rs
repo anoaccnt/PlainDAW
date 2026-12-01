@@ -451,9 +451,17 @@ impl Project {
             return Err(err(format!("`bend` moves one note: name it with `as`, as in `0 {t} note C4 as a`, then `1 a bend 2 over 0.5`")));
         }
         if t == CLOCK {
-            return match ev.verb {
+            let bpm_ok = |v: f64| (1.0..=1000.0).contains(&v);
+            return match &ev.verb {
                 Verb::Tempo { .. } => Ok(()),
-                _ => Err(err("the clock takes `tempo BPM` only".into())),
+                Verb::Ramp { knob, from, to, beats: false, .. } if knob == "tempo" => {
+                    if std::iter::once(*to).chain(*from).all(bpm_ok) {
+                        Ok(())
+                    } else {
+                        Err(err("a tempo is from 1 to 1000 beats per minute".into()))
+                    }
+                }
+                _ => Err(err("the clock takes `tempo BPM` and `ramp tempo [FROM] -> TO over BEATS` only".into())),
             };
         }
         if let Verb::Tempo { .. } = ev.verb {
