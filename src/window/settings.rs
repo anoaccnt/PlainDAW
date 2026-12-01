@@ -1,6 +1,7 @@
-//! The Menu: a window of what is set now and then, its parts at the left. The song (its folder,
-//! the reference for an AI, the linked file), the look, where the sound goes, and the keys (each
-//! bound again by a click, then the key: Escape keeps it, Backspace leaves none). Escape closes it.
+//! The Menu: a window of what is set now and then, its parts at the left. The song (rendered as a
+//! WAV file, its folder), the AI (how one works with the song: the reference, the linked file), the
+//! look, where the sound goes, and the keys (each bound again by a click, then the key: Escape keeps
+//! it, Backspace leaves none). Escape closes it.
 
 use super::keys::{self, Act, Bind};
 use super::theme;
@@ -9,6 +10,7 @@ use super::theme;
 enum Part {
     #[default]
     Song,
+    Ai,
     Look,
     Sound,
     Keys,
@@ -17,6 +19,8 @@ enum Part {
 /// What the Menu asks the app to do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Said {
+    /// The song as its files are saved, written as `render.wav` in its folder.
+    Render,
     ShowFolder,
     CopyReference,
     Link,
@@ -34,6 +38,11 @@ pub struct Facts<'a> {
     pub output: &'a str,
     /// The linked file, if there is one.
     pub linked: Option<String>,
+    /// The song's folder.
+    pub folder: String,
+    /// Whether the song is being rendered, and what the last render said.
+    pub rendering: bool,
+    pub rendered: Option<&'a str>,
 }
 
 #[derive(Default)]
@@ -108,7 +117,9 @@ impl Menu {
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         ui.set_width(110.0);
-                        for (part, name) in [(Part::Song, "Song"), (Part::Look, "Look"), (Part::Sound, "Sound"), (Part::Keys, "Keys")] {
+                        for (part, name) in
+                            [(Part::Song, "Song"), (Part::Ai, "AI"), (Part::Look, "Look"), (Part::Sound, "Sound"), (Part::Keys, "Keys")]
+                        {
                             if ui.selectable_label(self.part == part, name).clicked() {
                                 self.part = part;
                                 self.waiting = None;
@@ -118,6 +129,7 @@ impl Menu {
                     ui.separator();
                     ui.vertical(|ui| match self.part {
                         Part::Song => self.song(ui, facts, &mut said),
+                        Part::Ai => self.ai(ui, facts, &mut said),
                         Part::Look => {
                             for c in theme::Choice::ALL {
                                 if ui.selectable_label(c == facts.theme, c.said()).clicked() {
@@ -138,32 +150,88 @@ impl Menu {
     }
 
     fn song(&mut self, ui: &mut egui::Ui, facts: &Facts, said: &mut Vec<Said>) {
-        if ui.button("Show the folder").on_hover_text("where the song's files are: where your AI writes").clicked() {
+        ui.horizontal(|ui| {
+            let render = ui
+                .add_enabled(!facts.rendering, egui::Button::new("Render to WAV"))
+                .on_hover_text("the song as its files are saved, as render.wav in its folder (as `plaindaw render .`)");
+            if render.clicked() {
+                said.push(Said::Render);
+            }
+            if facts.rendering {
+                ui.spinner();
+                ui.label(theme::quiet("rendering…"));
+            } else if let Some(r) = facts.rendered {
+                ui.label(theme::quiet(r));
+            }
+        });
+        if ui.button("Show the folder").on_hover_text("where the song's files are").clicked() {
             said.push(Said::ShowFolder);
         }
-        if ui.button("Copy the reference").on_hover_text("how the files are written, and where this song is: paste it to your AI").clicked()
-        {
-            said.push(Said::CopyReference);
-        }
-        match &facts.linked {
-            Some(file) => {
-                ui.horizontal(|ui| {
-                    if ui.button("End the link").on_hover_text("the file stays as it is").clicked() {
-                        said.push(Said::EndLink);
-                    }
-                    ui.label(theme::quiet(file.as_str()));
-                });
+    }
+
+    /// How an AI works with the song, said on the page (the one part that explains itself), with
+    /// what each way needs at hand.
+    fn ai(&mut self, ui: &mut egui::Ui, facts: &Facts, said: &mut Vec<Said>) {
+        let way = |ui: &mut egui::Ui, title: &str| {
+            ui.add_space(10.0);
+            ui.label(egui::RichText::new(title).strong().size(theme::BODY + 2.0));
+        };
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.label(
+                "An AI makes music here the way you would by hand: it writes the song's files, the instruments as code \
+                 and the patterns as lists of commands. The window plays every change as it is made, and says what is \
+                 wrong, if anything.",
+            );
+            ui.add_space(6.0);
+            ui.label(
+                "The reference tells it how the files are written, and where the program and this song are. Whichever \
+                 AI you use, give it the reference first.",
+            );
+            if ui.button("Copy the reference").clicked() {
+                said.push(Said::CopyReference);
             }
-            None => {
-                if ui
-                    .button("Link a file…")
-                    .on_hover_text("a file an AI writes commands into, as into a terminal in this song's folder")
-                    .clicked()
-                {
-                    said.push(Said::Link);
+
+            way(ui, "An AI that runs commands (Claude Code and the like)");
+            ui.label(
+                "Start it in the song's folder and paste it the reference. It writes the files itself, and checks and \
+                 listens to its work with the program's commands. The song's folder:",
+            );
+            ui.label(theme::quiet(facts.folder.as_str()));
+
+            way(ui, "An AI in a chat");
+            ui.label(
+                "Paste it the reference and ask for a song or a sound. It answers with whole files: save them in the \
+                 song's folder (Song: Show the folder), and the window plays them.",
+            );
+
+            way(ui, "An AI that sees only a folder of its own (in a container, say)");
+            ui.label(
+                "Link a file in that folder, and tell the AI to read it. The file works as a terminal in the song's \
+                 folder: the AI writes a command at its end, and the window runs it and writes the answer under it. \
+                 Through it the AI reaches only this song's folder, and reads your favourite sound folders.",
+            );
+            match &facts.linked {
+                Some(file) => {
+                    ui.horizontal(|ui| {
+                        if ui.button("End the link").on_hover_text("the file stays as it is").clicked() {
+                            said.push(Said::EndLink);
+                        }
+                        ui.label(theme::quiet(file.as_str()));
+                    });
+                }
+                None => {
+                    if ui.button("Link a file…").clicked() {
+                        said.push(Said::Link);
+                    }
                 }
             }
-        }
+
+            ui.add_space(10.0);
+            ui.label(theme::quiet(
+                "What you change in the views (notes, knobs, blocks) is written to the files at once, so the AI reads \
+                 it there; through a linked file it is also told what you changed.",
+            ));
+        });
     }
 
     fn sound(&mut self, ui: &mut egui::Ui, facts: &Facts, said: &mut Vec<Said>) {

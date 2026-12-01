@@ -31,8 +31,12 @@ Open from elsewhere… (the other folders, shown only then), Show the songs' fol
 reference (for an AI), Theme ▸. The program writes nothing anywhere else on the system: its
 folder carries the songs with it. Inside a song, the bar is kept short: "Songs" goes back, the
 pages, playing, the song's name, and a Menu button that opens a window of what is set now and
-then, its parts at the left: Song (Show the folder, Copy the reference, Link a file… or End the
-link), Look (the themes), Sound (where it goes: the system's default or a device, kept as
+then, its parts at the left: Song (Render to WAV: the song as its files are saved, written as
+`render.wav` in its folder in the background, as `plaindaw render .`, sample for sample; Show the
+folder), AI (how an AI works with the song, said on the page, the one part that explains itself:
+what an AI does here, the reference first, then each way with what it needs: an AI that runs
+commands, started in the song's folder, shown; one in a chat; one that sees only a folder of its
+own, through a linked file; Copy the reference, Link a file… or End the link), Look (the themes), Sound (where it goes: the system's default or a device, kept as
 `output` in `settings.txt`; what plays stops), Keys (every key the window takes, by group: a
 click, then the new key; Escape keeps it, Backspace leaves none; a key bound again leaves the act
 that had it; "default" puts an act's back; kept as `key.NAME = …` in `settings.txt`). Escape
@@ -399,7 +403,7 @@ a file with a mistake is reported while the last good version goes on playing.
   from the compiler, its examples are the starter project's files, and tests check that every
   example compiles and that every built-in is explained.
 - **A linked file: a terminal in the song's folder for an AI that has only that file** (in a
-  container that shares one folder, say), as svGUI's followed file. Menu, "Link a file…" (or
+  container that shares one folder, say), as svGUI's followed file. Menu, AI, "Link a file…" (or
   `open --link FILE`) links any file, made if it is not there, saying at its top how it works; the
   song stays where it is. The AI adds a command, as in a terminal in the song's folder: `ls`,
   `cat`, `cat > FILE <<'EOF'` (a file written whole), `rm`, `mv`, `cp`, `mkdir`, and `plaindaw`

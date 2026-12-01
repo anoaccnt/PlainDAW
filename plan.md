@@ -26,10 +26,6 @@ details (notes drawn, moved, lengthened, deleted; knobs turned; blocks moved, re
 a pattern played somewhere or a new one; a node duplicated), from right-click menus, undone with
 Ctrl+Z, and said to the AI.
 
-## Next
-
-- WAV export: the song as a WAV file from the window.
-
 ## Later, as the music asks for it
 
 - Tempo that ramps; sound that stretches with the tempo.

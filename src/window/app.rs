@@ -93,6 +93,9 @@ pub struct App {
     octave: u8,
     last_key: Instant,
     next_live: u64,
+    /// The song being rendered to `render.wav` (Menu, Song), and what the last render said.
+    rendering: Option<Receiver<Result<String, String>>>,
+    rendered: Option<String>,
 }
 
 impl App {
@@ -167,6 +170,8 @@ impl App {
             octave: 3,
             last_key: Instant::now(),
             next_live: 0,
+            rendering: None,
+            rendered: None,
             options,
         };
         if app.has_song() {
@@ -196,6 +201,7 @@ impl App {
         self.player = None;
         self.preview = None;
         self.hearing = None;
+        (self.rendering, self.rendered) = (None, None);
         self.sounds = Sounds::new(&folder);
         self.files = FilesPage::new(&folder);
         self.log = Log::new(&folder);
@@ -476,10 +482,35 @@ impl App {
 
     /// The Menu, if open, and what it asks for.
     fn settings(&mut self, ctx: &egui::Context) {
-        let facts =
-            Facts { theme: self.theme, output: &self.output_note, linked: self.link.as_ref().map(|f| f.file.display().to_string()) };
+        let done = match self.rendering.as_ref().map(|r| r.try_recv()) {
+            Some(Ok(done)) => Some(done.unwrap_or_else(|e| e)),
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => Some("not rendered: the render stopped".to_string()),
+            _ => None,
+        };
+        if let Some(said) = done {
+            self.status = said.clone();
+            (self.rendering, self.rendered) = (None, Some(said));
+        }
+        let facts = Facts {
+            theme: self.theme,
+            output: &self.output_note,
+            linked: self.link.as_ref().map(|f| f.file.display().to_string()),
+            folder: self.options.folder.display().to_string(),
+            rendering: self.rendering.is_some(),
+            rendered: self.rendered.as_deref(),
+        };
         for said in self.settings.show(ctx, &facts) {
             match said {
+                Said::Render => {
+                    let (tell, read) = channel();
+                    let (folder, ctx) = (self.options.folder.clone(), ctx.clone());
+                    std::thread::spawn(move || {
+                        let _ = tell.send(render_song(&folder));
+                        ctx.request_repaint();
+                    });
+                    self.rendering = Some(read);
+                    self.status = "rendering the song…".into();
+                }
                 Said::ShowFolder => {
                     if let Err(e) = crate::platform::show_folder(&self.options.folder) {
                         self.status = e;
@@ -746,13 +777,14 @@ impl App {
             ui.separator();
             let name = self.options.folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             ui.label(name).on_hover_text(self.options.folder.display().to_string());
-            if ui.button("Menu").on_hover_text("the song's folder, the reference, the link; the look, the sound, the keys").clicked() {
+            if ui.button("Menu").on_hover_text("the song rendered, its folder; the AI; the look, the sound, the keys").clicked() {
                 self.settings.open = !self.settings.open;
             }
             if let Some(f) = &self.link {
                 let name = f.file.file_name().unwrap_or_default().to_string_lossy().to_string();
                 let said = if f.busy() { "linked (running)" } else { "linked" };
-                ui.label(theme::quiet(said)).on_hover_text(format!("{name}: an AI's terminal in this song's folder (Menu: End the link)"));
+                ui.label(theme::quiet(said))
+                    .on_hover_text(format!("{name}: an AI's terminal in this song's folder (Menu, AI: End the link)"));
             }
             if !self.mistakes.is_empty() {
                 ui.separator();
@@ -1000,6 +1032,23 @@ impl eframe::App for App {
         }
         self.after_frame(ui);
     }
+}
+
+/// The song as its files are saved, written as `render.wav` in its folder (as `plaindaw render .`):
+/// what came of it, for the bar.
+fn render_song(folder: &std::path::Path) -> Result<String, String> {
+    let p = project::load(folder).map_err(|e| {
+        format!("not rendered: the song has {} mistake{} (on the Files page)", e.len(), if e.len() == 1 { "" } else { "s" })
+    })?;
+    let r = crate::engine::render(&p, &crate::engine::Request::default()).map_err(|e| format!("not rendered: {e}"))?;
+    let path = folder.join("render.wav");
+    crate::wav::write(&path, &r, 32).map_err(|e| e.to_string())?;
+    let s = r.seconds().round() as u64;
+    let mut said = format!("rendered: render.wav in the song's folder, {}:{:02}", s / 60, s % 60);
+    if let Some(w) = r.warnings.first() {
+        said.push_str(&format!(" ({w})"));
+    }
+    Ok(said)
 }
 
 /// The first mistake a change would make in the song (none: it reads as well as before). Mistakes

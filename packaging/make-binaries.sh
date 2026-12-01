@@ -115,7 +115,8 @@ checks, plays, renders and measures them.
 
 Start: double-click the program (on Linux, if your file manager does not run it, run $1 in a
 terminal in this folder). The window opens on your songs: "New song" makes one, a short starter
-song, and opens it. Play plays it; the window plays every change made to its files.
+song, and opens it. Play plays it; the window plays every change made to its files. Menu, Song,
+"Render to WAV" writes it as render.wav in the song's folder.
 
 Your songs are in the "songs" folder next to the program. The program writes nothing anywhere
 else on your system: move this folder, and your songs go with it.
@@ -126,14 +127,15 @@ From a terminal:
   $1 help                         every command
 
 With an AI:
-  In the window, "Copy the reference" puts on the clipboard how the files are written, and where
-  the program and the song are: paste it to your AI and ask it for a song or a sound. An AI that
-  can run commands (Claude Code and the like) works in the song's folder itself: it writes the
-  files, "check" says what is wrong, "measure --notes" and "compare" let it hear what it made.
-  An AI in a chat writes the files for you to save in the song's folder ("Show the folder" opens
-  it). An AI that has only a folder of its own (in a container, say) gets a terminal in the
-  song's folder through one file: "Link a file..." inside the song, and put the file in the
-  folder the AI shares. The file tells it how it works. The window plays every change and says what is wrong, if anything is.
+  Inside a song, Menu, AI says how it works. "Copy the reference" puts on the clipboard how the
+  files are written, and where the program and the song are: paste it to your AI and ask it for a
+  song or a sound. An AI that can run commands (Claude Code and the like) works in the song's
+  folder itself: it writes the files, "check" says what is wrong, "measure --notes" and "compare"
+  let it hear what it made. An AI in a chat writes the files for you to save in the song's folder
+  (Menu, Song, "Show the folder" opens it). An AI that has only a folder of its own (in a
+  container, say) gets a terminal in the song's folder through one file: Menu, AI, "Link a
+  file...", and put the file in the folder the AI shares. The file tells it how it works. The
+  window plays every change and says what is wrong, if anything is.
   ("$1 reference FOLDER" prints the same, for a song.)
 
 THIRD-PARTY-LICENSES.txt: the libraries built into it, with their licences. PlainDAW's own licence

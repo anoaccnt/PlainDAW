@@ -84,7 +84,7 @@ impl StartPage {
         let how = "The reference says how the files are written, and where the program and your songs are: paste it to your \
                    AI, then ask it for a song. An AI that runs commands works in the song's folder itself; one in a chat writes \
                    the files for you to save there; one with only a folder of its own (in a container) gets a terminal in the \
-                   song's folder through one file (Menu, Link a file…, inside the song).";
+                   song's folder through one file (inside a song: Menu, AI).";
         if ui.add(item("Copy the reference")).on_hover_text(how).clicked() {
             ui.ctx().copy_text(crate::reference::for_ai(None));
             self.said = "the reference is copied: paste it to your AI".into();
