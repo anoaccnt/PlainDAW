@@ -189,6 +189,7 @@ pub fn pattern(p: &Project, name: &str) -> Drawn {
             }
             Verb::Tempo { bpm } => d.tempos.push((ev.time, *bpm)),
             Verb::Bend { .. } => {} // (a named note's: shown in the code)
+            Verb::Feed { .. } => {} // (drawn in the next step)
         }
     }
     for ((node, knob), changes) in lanes {

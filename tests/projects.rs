@@ -991,3 +991,76 @@ fn a_song_is_read_as_an_edit_would_leave_it_with_nothing_written() {
     assert!(with(&[("score/riff.pat", None)]).is_err());
     assert!(load(&dir).is_ok());
 }
+
+/// A one-second recording at 48 kHz that says where it is: 0 to 1 over its length.
+fn ramp_wav(dir: &Path) {
+    std::fs::create_dir_all(dir.join("sounds")).unwrap();
+    let spec = hound::WavSpec { channels: 1, sample_rate: 48000, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+    let mut w = hound::WavWriter::create(dir.join("sounds/ramp.wav"), spec).unwrap();
+    for i in 0..48000 {
+        w.write_sample(i as f32 / 48000.0).unwrap();
+    }
+    w.finalize().unwrap();
+}
+
+#[test]
+fn feed_sends_a_recording_into_a_node_that_takes_sound() {
+    // At 120 BPM a beat is 0.5 s: 24000 samples. The effect halves what comes in.
+    let dir = folder("feed");
+    ramp_wav(&dir);
+    write(
+        &dir,
+        &[
+            ("graph", "fx -> out\n"),
+            ("nodes/fx.node", "in audio\nout audio\nprocess {\n out = in * 0.5\n}\n"),
+            ("score/song.pat", "length 8\n1 fx feed \"sounds/ramp.wav\"\n4 fx feed sounds/ramp.wav from 0.5 len 0.5 vel 0.5\n"),
+        ],
+    );
+    let p = load(&dir).unwrap();
+    let r = song(&p);
+    let at = |i: usize| r.left[i];
+    assert_eq!(at(24000 - 1), 0.0);
+    assert!((at(24000) - 0.0).abs() < 1e-6);
+    assert!((at(24000 + 12000) - 0.25 * 0.5).abs() < 1e-5, "{}", at(36000));
+    // (to its end, then nothing)
+    assert_eq!(at(24000 + 48000 + 10), 0.0);
+    // From half a second in, for half a beat (a quarter of a second), half as loud.
+    assert!((at(96000) - 0.5 * 0.5 * 0.5).abs() < 1e-5, "{}", at(96000));
+    assert!((at(96000 + 11999) - (0.5 + 11999.0 / 48000.0) * 0.25).abs() < 1e-5);
+    assert_eq!(at(96000 + 12000), 0.0);
+    // Jumped into, it goes on from where it would be.
+    let mut s = Song::new(&p, &Start::default(), None, 48000).unwrap();
+    s.seek(24000 + 12000);
+    let (mut l, mut rr) = ([0f32; 64], [0f32; 64]);
+    s.render_block(&mut l, &mut rr);
+    assert!((l[0] - 0.25 * 0.5).abs() < 1e-5, "{}", l[0]);
+}
+
+#[test]
+fn feed_is_cut_with_its_pattern_and_said_wrong_where_it_is() {
+    let dir = folder("feed-cut");
+    ramp_wav(&dir);
+    write(
+        &dir,
+        &[
+            ("graph", "fx -> out\nkeys -> out\n"),
+            ("nodes/fx.node", "in audio\nout audio\nprocess {\n out = in\n}\n"),
+            ("nodes/keys.node", "in notes\nout audio\nvoice {\n out = gate\n}\n"),
+            ("score/take.pat", "0 fx feed \"sounds/ramp.wav\"\n"),
+            ("score/song.pat", "length 4\n0 take play len 1\n"),
+        ],
+    );
+    let r = song(&load(&dir).unwrap());
+    // (one beat of the pattern: half a second of the recording)
+    assert!(r.left[23999] > 0.49 && r.left[24000] == 0.0, "{} {}", r.left[23999], r.left[24000]);
+    let wrong = |pat: &str| {
+        write(&dir, &[("score/song.pat", pat)]);
+        load(&dir).err().unwrap_or_default().into_iter().map(|d| d.to_string()).collect::<Vec<_>>().join("\n")
+    };
+    assert!(wrong("0 keys feed \"sounds/ramp.wav\"\n").contains("takes no sound"));
+    let missing = wrong("0 fx feed \"sounds/none.wav\"\n");
+    assert!(missing.contains("song.pat:1:11") && missing.contains("none.wav"), "{missing}");
+    assert!(wrong("0 fx feed notes.txt\n").contains("not a WAV file"));
+    assert!(wrong("0 fx feed\n").contains("needs a sound file"));
+    assert!(wrong("0 take feed \"sounds/ramp.wav\"\n").contains("is a pattern"));
+}

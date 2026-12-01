@@ -19,7 +19,7 @@ as a feature is here a view of these two, or content made from them.
 - Instruments do not know what time it is. All "when" lives in commands.
 - The same project always makes the same sound.
 - Patterns are commands that play commands, so structure nests as deep as the music needs.
-- Sound that has no shorter description (a recorded voice) is material: held by an instrument,
+- Sound that has no shorter description (a recorded voice) is material: held by an instrument, or sent into one by a command,
   played by a command.
 
 ## What it looks like

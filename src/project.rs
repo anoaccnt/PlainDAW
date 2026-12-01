@@ -31,6 +31,8 @@ pub struct Project {
     /// The text each file was read from (`graph`, `nodes/…`, `score/…`): what the window draws,
     /// and edits.
     pub texts: BTreeMap<String, Arc<str>>,
+    /// The recordings `feed` sends into nodes, by their path in the song.
+    pub fed: BTreeMap<String, Arc<crate::lang::vm::Sound>>,
 }
 
 fn valid_name(name: &str) -> bool {
@@ -151,10 +153,29 @@ pub fn load_with(root: &Path, changed: &Changed) -> Result<Project, Vec<Diag>> {
     if let Some(src) = &graph {
         texts.insert("graph".into(), src.as_str().into());
     }
-    let project = Project { root: root.to_path_buf(), nodes, patterns, edges, texts };
+    let mut project = Project { root: root.to_path_buf(), nodes, patterns, edges, texts, fed: BTreeMap::new() };
     if errors.is_empty() {
         errors.extend(project.check_graph());
         errors.extend(project.check_patterns());
+    }
+    // The recordings fed into nodes, each read once.
+    if errors.is_empty() {
+        let mut fed = BTreeMap::new();
+        for p in project.patterns.values() {
+            for ev in &p.events {
+                let Verb::Feed { path, path_col, .. } = &ev.verb else { continue };
+                if fed.contains_key(path) {
+                    continue;
+                }
+                match crate::node::load_sound(root, path) {
+                    Ok(s) => {
+                        fed.insert(path.clone(), Arc::new(s));
+                    }
+                    Err(e) => errors.push(Diag::at(&p.file, ev.line, *path_col, e)),
+                }
+            }
+        }
+        project.fed = fed;
     }
     if errors.is_empty() {
         Ok(project)
@@ -441,7 +462,7 @@ impl Project {
         if self.patterns.contains_key(t) {
             return match ev.verb {
                 Verb::Play { from: None, .. } => Ok(()),
-                Verb::Play { .. } => Err(err(format!("`{t}` is a pattern: it takes `len`, `times`, `transpose` and `vel`, not `from`"))),
+                Verb::Play { .. } => Err(err(format!("`{t}` is a pattern: it takes `len`, `transpose` and `vel`, not `from`"))),
                 _ => Err(err(format!("`{t}` is a pattern: it can only be played (`{} {t} play`)", ev.time))),
             };
         }
@@ -453,6 +474,10 @@ impl Project {
         };
         match &ev.verb {
             Verb::Note { .. } if !node.plays_notes() => Err(err(format!("`{t}` plays no notes: it has no `voice` ({})", node.file))),
+            Verb::Feed { .. } if !node.takes_audio() => Err(err(format!(
+                "`{t}` takes no sound (`in audio`): `feed` sends a recording into one that does, as an effect ({})",
+                node.file
+            ))),
             Verb::Play { .. } if !node.plays_notes() => Err(err(format!("`{t}` has no `voice` to play ({})", node.file))),
             Verb::Set { knob, value, beats } | Verb::Ramp { knob, to: value, beats, .. } => {
                 let Some(k) = node.knob(knob) else {

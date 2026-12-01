@@ -287,6 +287,15 @@ a file with a mistake is reported while the last good version goes on playing.
   scripts, so that every line can be edited in the views. So `play … times N` was taken out: each
   time a pattern plays is a `play` line of its own (a song that still says `times` is told so), and
   in the views each block is one line, moved, changed or deleted on its own.
+- **`feed` sends a recording into a node that takes sound:** `16 echo feed "sounds/vox.wav"
+  [from SECONDS] [len BEATS] [vel V]`. Sound, as the live input is, so the same way in: added to
+  the node's input, read from the file at the song's rate (between samples by straight lines),
+  as it is (a pattern's `transpose` does not move it; its `vel` scales it, its `len` cuts it).
+  Every WAV fed is read once when the song is read (`Project.fed`); a missing one is a mistake
+  at its line and column. Jumped into, a recording goes on from where it would be (its place is
+  the time since it began). A take goes through an effect with no node of its own; a node that
+  declares the sound plays it as an instrument instead (notes, pitches, slices). The vision's
+  line on recorded sound says it: held by an instrument, or sent into one by a command.
 - **The window has two pages**, switched in its bar: Song (the song's sounds, the instruments, the
   commands, the song along the bottom) and Files. `open --page files` opens on Files. At the side
   of the Song page, the song's sounds: click to play one (again, to stop it); right-click one to
@@ -465,7 +474,7 @@ score/NAME.pat   commands: TIME TARGET VERB …, times in beats; score/song.pat 
 ```
 
 The verbs are `note`, `play` (a voice of a node, or another pattern, repeated, cut or
-transposed), `set` and `ramp` (linear, exponential or smooth; values in beats or as they are),
+transposed), `feed` (a recording into a node that takes sound), `set` and `ramp` (linear, exponential or smooth; values in beats or as they are),
 `bend` (a named note's) and `tempo` (sent to `clock`). The full text is
 `plaindaw reference`.
 

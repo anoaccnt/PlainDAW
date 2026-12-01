@@ -164,7 +164,7 @@ a line, and up to two blocks of code:
 
 - `in notes`: it is given notes: each to a `voice`, and all of them, held, to its sound code
   (`note_count()`, `note_pitch(k)` …): a node with no `voice` plays its notes its own way. Or
-  `in audio`: it takes sound (from the graph).
+  `in audio`: it takes sound (from the graph, and the recordings `feed` sends it).
 - `out audio`: it makes sound. Every node has it.
 - `knob NAME MIN .. MAX = START [unit]`: a value that commands set or ramp, and the code reads.
   The unit is only a word for people (hz, s, db).
@@ -380,6 +380,12 @@ pattern `song`, played from beat 0.
 - `TIME NODE play [from SECONDS] [len BEATS] [vel V] [transpose N]`: starts a voice at
   pitch 60 (or N from it), with `from` set (for a sound); without `len` it sounds until it ends
   itself.
+- `TIME NODE feed "sounds/NAME.wav" [from SECONDS] [len BEATS] [vel V]`: sends a recording into
+  NODE, one that takes sound (`in audio`), added to what the graph brings it: as it is (a
+  pattern's `transpose` does not move it), from SECONDS into it (0 if not said), for BEATS at
+  most (to its end if not said), its samples times V (1 if not said). A take put through an
+  effect, with no node of its own; a node that declares the sound (`sound`) plays it as an
+  instrument instead (notes, pitches, slices).
 - `TIME NODE set KNOB VALUE`: the knob takes the value at once.
 - `TIME NODE ramp KNOB [FROM] -> TO over BEATS [linear|exp|smooth]`: the knob moves from FROM
   (or from where it is) to TO. `exp` is even in ratios (for frequencies), `smooth` eases in and out.

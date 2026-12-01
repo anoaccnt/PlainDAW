@@ -51,6 +51,15 @@ pub enum Verb {
         over: Option<f64>,
         shape: Shape,
     },
+    /// A recording sent into a node that takes sound, from this time: `from` seconds into it,
+    /// for `len` beats at most (to its end if not said), its samples times `vel`.
+    Feed {
+        path: String,
+        path_col: usize,
+        from: f64,
+        len: Option<f64>,
+        vel: f64,
+    },
 }
 
 /// `beat` or `beats` after a value: the value is in beats.
@@ -190,7 +199,7 @@ pub fn parse_pattern(name: &str, file: &str, src: &str) -> Result<Pattern, Diag>
             return Err(err(w[0].0, "a command is `TIME TARGET VERB …`, as in `0 bass note C2`: the target is missing".into()));
         };
         let Some(&(verb_col, verb)) = w.get(2) else {
-            return Err(err(target_col, format!("what should `{target}` do? A verb is missing: note, play, set, ramp, bend or tempo")));
+            return Err(err(target_col, format!("what should `{target}` do? A verb is missing: note, play, feed, set, ramp, bend or tempo")));
         };
         // Options are `key value` pairs after the verb's own words.
         let options = |from: usize, allowed: &[&str]| -> Result<Vec<(String, f64, usize)>, Diag> {
@@ -350,6 +359,31 @@ pub fn parse_pattern(name: &str, file: &str, src: &str) -> Result<Pattern, Diag>
                 }
                 Verb::Bend { to, over, shape }
             }
+            "feed" => {
+                // feed "sounds/x.wav" [from SECONDS] [len BEATS] [vel V]
+                let Some(&(pcol, ptext)) = w.get(3) else {
+                    return Err(err(verb_col, "`feed` needs a sound file, as in `feed \"sounds/voice.wav\"`".into()));
+                };
+                let path = ptext.trim_matches('"');
+                if path.is_empty() || !path.to_ascii_lowercase().ends_with(".wav") {
+                    return Err(err(pcol, format!("`{ptext}` is not a WAV file of the song, as in \"sounds/voice.wav\"")));
+                }
+                let o = options(4, &["from", "len", "vel"])?;
+                let from = match get(&o, "from") {
+                    Some((v, c)) if v < 0.0 => return Err(err(c, "`from` is 0 or more seconds".into())),
+                    Some((v, _)) => v,
+                    None => 0.0,
+                };
+                let len = get(&o, "len")
+                    .map(|(v, c)| if v <= 0.0 { Err(err(c, "`len` is more than 0 beats".into())) } else { Ok(v) })
+                    .transpose()?;
+                let vel = match get(&o, "vel") {
+                    Some((v, c)) if !(0.0..=1.0).contains(&v) => return Err(err(c, "`vel` is from 0 to 1".into())),
+                    Some((v, _)) => v,
+                    None => PLAY_VEL,
+                };
+                Verb::Feed { path: path.to_string(), path_col: pcol, from, len, vel }
+            }
             "tempo" => {
                 let bpm = num(3, "the tempo in beats per minute")?;
                 if !(1.0..=1000.0).contains(&bpm) {
@@ -361,8 +395,8 @@ pub fn parse_pattern(name: &str, file: &str, src: &str) -> Result<Pattern, Diag>
                 Verb::Tempo { bpm }
             }
             other => {
-                let hint = did_you_mean(other, ["note", "play", "set", "ramp", "bend", "tempo"]);
-                return Err(err(verb_col, format!("`{other}` is not a verb: note, play, set, ramp, bend or tempo.{hint}")));
+                let hint = did_you_mean(other, ["note", "play", "feed", "set", "ramp", "bend", "tempo"]);
+                return Err(err(verb_col, format!("`{other}` is not a verb: note, play, feed, set, ramp, bend or tempo.{hint}")));
             }
         };
         if let Some((_, col)) = &label {
@@ -448,7 +482,7 @@ mod tests {
         let e = |src: &str| parse_pattern("p", "score/p.pat", src).unwrap_err().to_string();
         assert_eq!(
             e("0 bass nite C4"),
-            "score/p.pat:1:8: `nite` is not a verb: note, play, set, ramp, bend or tempo. Did you mean `note`?"
+            "score/p.pat:1:8: `nite` is not a verb: note, play, feed, set, ramp, bend or tempo. Did you mean `note`?"
         );
         assert!(e("0 a bend 2 over 0").contains("more than 0 beats"));
         assert!(e("0 a bend 2 smooth").contains("not `smooth`"));

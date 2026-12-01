@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::error::{did_you_mean, Diag};
-use crate::lang::compile::{expr_base, knob_base, side_base, slot, Kind, Program};
+use crate::lang::compile::{expr_base, knob_base, side_base, slot, Channel, Kind, Program};
 use crate::lang::vm::{self, Ctx};
 use crate::node::NodeDef;
 use crate::project::{Project, OUT};
@@ -208,6 +208,8 @@ struct NodeRun {
     native: bool,
     /// Notes to start at the next sample: those a jump landed in the middle of.
     chased: Vec<Chased>,
+    /// The recordings sent into its input now (`feed`).
+    feeding: Vec<Feeding>,
     /// The notes it holds now, oldest first.
     held: Vec<Held>,
     /// What a note's own values start at: no bend, then the `expression`s' starting values.
@@ -292,6 +294,7 @@ impl NodeRun {
             runaway_from: None,
             native: true,
             chased: Vec::new(),
+            feeding: Vec::new(),
             held: Vec::new(),
             value_starts: std::iter::once(0.0).chain(def.exprs.iter().map(|e| e.default)).collect(),
             def,
@@ -353,6 +356,7 @@ impl NodeRun {
     /// `frame` or after.
     fn chase(&mut self, frame: u64, rate: f64) {
         self.chased.clear();
+        self.feeding.clear();
         self.held.clear();
         for k in 0..self.knobs.len() {
             self.knobs[k] = self.starts[k];
@@ -390,6 +394,10 @@ impl NodeRun {
                     self.last_pitch = Some(pitch);
                 }
                 Action::NoteOff { id } => self.chased.retain(|c| c.id != id),
+                // (one under way goes on where it would be: its place is the time since it began)
+                Action::Feed { ref sound, from, until, vel } => {
+                    self.feeding.push(Feeding { sound: sound.clone(), start: at, from, until, vel });
+                }
                 Action::NoteValue { id, index, from, to, frames, shape } => {
                     if let Some(c) = self.chased.iter_mut().find(|c| c.id == id) {
                         c.values.command(index, from, to, frames, shape, at);
@@ -407,6 +415,7 @@ impl NodeRun {
         for c in &mut self.chased {
             c.values.advance(frame);
         }
+        self.feeding.retain(|f| f.goes_on(frame, rate));
         for k in 0..self.knobs.len() {
             if let Some(r) = self.ramps[k] {
                 let (value, done) = r.at(frame);
@@ -556,6 +565,9 @@ impl NodeRun {
                     self.ramps[knob] = Some(Ramp { from, to, start: frame, frames, shape });
                     self.hear(frame);
                 }
+                Action::Feed { ref sound, from, until, vel } => {
+                    self.feeding.push(Feeding { sound: sound.clone(), start: frame, from, until, vel });
+                }
             }
             self.next += 1;
         }
@@ -573,10 +585,18 @@ impl NodeRun {
 
     /// One sample at timeline `frame` (on the song's clock `now`), from `input` (and its side
     /// inputs, each `[left, right]`).
-    fn sample(&mut self, frame: u64, now: u64, input: [f64; 2], sides: &[[f64; 2]], rate: f64) -> [f64; 2] {
+    fn sample(&mut self, frame: u64, now: u64, mut input: [f64; 2], sides: &[[f64; 2]], rate: f64) -> [f64; 2] {
         let def = self.def.clone();
         let quiet_limit = (0.05 * rate) as u32;
         self.apply(frame, now, rate);
+        if !self.feeding.is_empty() {
+            for f in &self.feeding {
+                let t = f.from + (frame - f.start) as f64 / rate;
+                input[0] += f.sound.read(Channel::Left, t) * f.vel;
+                input[1] += f.sound.read(Channel::Right, t) * f.vel;
+            }
+            self.feeding.retain(|f| f.goes_on(frame + 1, rate));
+        }
         let mut voices = [0.0f64; 2];
         if let Some(prog) = &def.voice {
             let base = knob_base(Kind::Voice) as usize;
@@ -712,6 +732,24 @@ impl NodeRun {
 }
 
 /// A project ready to sound, from some beat on.
+/// A recording going into a node's input (`feed`): where it began on the timeline, from how far
+/// into it, until when, how loud.
+#[derive(Debug, Clone)]
+struct Feeding {
+    sound: Arc<vm::Sound>,
+    start: u64,
+    from: f64,
+    until: Option<u64>,
+    vel: f64,
+}
+
+impl Feeding {
+    /// Whether it still sounds at `frame` (before its end, and before `until`).
+    fn goes_on(&self, frame: u64, rate: f64) -> bool {
+        frame >= self.start && self.until.is_none_or(|u| frame < u) && self.from + (frame - self.start) as f64 / rate < self.sound.seconds()
+    }
+}
+
 pub struct Song {
     rate: f64,
     runs: Vec<NodeRun>,

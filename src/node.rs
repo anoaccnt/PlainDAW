@@ -196,7 +196,7 @@ fn use_library(root: &Path, path: &str, pos: Pos, by: &str, node: &mut NodeAst, 
 }
 
 /// A WAV file inside the project; a mono file gives both sides.
-fn load_sound(root: &Path, path: &str) -> Result<Sound, String> {
+pub(crate) fn load_sound(root: &Path, path: &str) -> Result<Sound, String> {
     let rel = Path::new(path);
     if rel.is_absolute() || rel.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(format!("`{path}`: sounds are files inside the project, named from its folder (as in \"sounds/voice.wav\")"));
