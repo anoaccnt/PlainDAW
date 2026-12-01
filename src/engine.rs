@@ -395,9 +395,7 @@ impl NodeRun {
                 }
                 Action::NoteOff { id } => self.chased.retain(|c| c.id != id),
                 // (one under way goes on where it would be: its place is the time since it began)
-                Action::Feed { ref sound, from, until, vel } => {
-                    self.feeding.push(Feeding { sound: sound.clone(), start: at, from, until, vel });
-                }
+                Action::Feed { ref sound } => self.feeding.push(Feeding { sound: sound.clone(), start: at }),
                 Action::NoteValue { id, index, from, to, frames, shape } => {
                     if let Some(c) = self.chased.iter_mut().find(|c| c.id == id) {
                         c.values.command(index, from, to, frames, shape, at);
@@ -565,9 +563,7 @@ impl NodeRun {
                     self.ramps[knob] = Some(Ramp { from, to, start: frame, frames, shape });
                     self.hear(frame);
                 }
-                Action::Feed { ref sound, from, until, vel } => {
-                    self.feeding.push(Feeding { sound: sound.clone(), start: frame, from, until, vel });
-                }
+                Action::Feed { ref sound } => self.feeding.push(Feeding { sound: sound.clone(), start: frame }),
             }
             self.next += 1;
         }
@@ -591,9 +587,9 @@ impl NodeRun {
         self.apply(frame, now, rate);
         if !self.feeding.is_empty() {
             for f in &self.feeding {
-                let t = f.from + (frame - f.start) as f64 / rate;
-                input[0] += f.sound.read(Channel::Left, t) * f.vel;
-                input[1] += f.sound.read(Channel::Right, t) * f.vel;
+                let t = (frame - f.start) as f64 / rate;
+                input[0] += f.sound.read(Channel::Left, t);
+                input[1] += f.sound.read(Channel::Right, t);
             }
             self.feeding.retain(|f| f.goes_on(frame + 1, rate));
         }
@@ -732,21 +728,17 @@ impl NodeRun {
 }
 
 /// A project ready to sound, from some beat on.
-/// A recording going into a node's input (`feed`): where it began on the timeline, from how far
-/// into it, until when, how loud.
+/// A recording going into a node's input (`feed`), and where on the timeline it began.
 #[derive(Debug, Clone)]
 struct Feeding {
     sound: Arc<vm::Sound>,
     start: u64,
-    from: f64,
-    until: Option<u64>,
-    vel: f64,
 }
 
 impl Feeding {
-    /// Whether it still sounds at `frame` (before its end, and before `until`).
+    /// Whether it still sounds at `frame`.
     fn goes_on(&self, frame: u64, rate: f64) -> bool {
-        frame >= self.start && self.until.is_none_or(|u| frame < u) && self.from + (frame - self.start) as f64 / rate < self.sound.seconds()
+        frame >= self.start && ((frame - self.start) as f64 / rate) < self.sound.seconds()
     }
 }
 

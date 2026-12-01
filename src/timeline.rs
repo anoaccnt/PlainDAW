@@ -96,13 +96,9 @@ pub enum Action {
         frames: u64,
         shape: Shape,
     },
-    /// A recording into the node's input from here: `from` seconds into it, until the sample
-    /// `until` (or its end), its samples times `vel`.
+    /// A recording into the node's input from here, the whole of it.
     Feed {
         sound: Arc<Sound>,
-        from: f64,
-        until: Option<u64>,
-        vel: f64,
     },
 }
 
@@ -221,15 +217,6 @@ fn expand(
             Verb::Note { pitch, vel, len } => {
                 let len = cut.map_or(*len, |c| len.min(c - ev.time));
                 push(offset + ev.time, Verb::Note { pitch: *pitch + transpose, vel: *vel * loud, len });
-            }
-            // (a recording is not transposed: it is sound, played as it is)
-            Verb::Feed { path, path_col, from, len, vel } => {
-                let len = match (len, cut) {
-                    (Some(l), Some(c)) => Some(l.min(c - ev.time)),
-                    (None, Some(c)) => Some(c - ev.time),
-                    (l, None) => *l,
-                };
-                push(offset + ev.time, Verb::Feed { path: path.clone(), path_col: *path_col, from: *from, len, vel: *vel * loud });
             }
             other => push(offset + ev.time, other.clone()),
         }
@@ -352,10 +339,10 @@ pub fn build(project: &Project, start: &Start, rate: f64) -> Result<Timeline, Di
                 list.push((at, a.seq, Action::Ramp { knob: node.knob(knob).unwrap(), from: *from, to: *to, frames, shape: *shape, beat }));
                 in_beats.insert(a.target.clone());
             }
-            Verb::Feed { path, from, len, vel, .. } => {
+            // (the whole recording, as it is: no command changes it)
+            Verb::Feed { path, .. } => {
                 let Some(sound) = project.fed.get(path) else { continue };
-                let until = len.map(|l| frame(a.beat + l).max(at + 1));
-                list.push((at, a.seq, Action::Feed { sound: sound.clone(), from: *from, until, vel: *vel }));
+                list.push((at, a.seq, Action::Feed { sound: sound.clone() }));
             }
             Verb::Tempo { .. } | Verb::Bend { .. } => {}
         }

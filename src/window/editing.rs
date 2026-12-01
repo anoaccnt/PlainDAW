@@ -156,26 +156,14 @@ pub fn add_feed(p: &Project, pattern: &str, node: &str, path: &str, beat: f64) -
     Change::one(file, text, to, format!("{file}:{}: `{line}` added", after + 1))
 }
 
-/// A sound dropped on a pattern at `beat`: fed into the node of the row it fell on, if that row
-/// feeds one, else into the instrument picked, if it takes sound. Only the song's own sounds.
-pub fn dropped(
-    p: &Project,
-    pattern: &str,
-    file: &std::path::Path,
-    beat: f64,
-    row: Option<&str>,
-    picked: Option<&str>,
-) -> Result<Change, String> {
-    let rel = file.strip_prefix(&p.root).map_err(|_| "only the song's own sounds: copy it in first (drop it on Sounds)".to_string())?;
+/// A sound of the song dropped on a pattern (not the song) at `beat`: fed into the instrument
+/// picked, which takes sound.
+pub fn dropped(p: &Project, pattern: &str, file: &std::path::Path, beat: f64, picked: Option<&str>) -> Result<Change, String> {
+    let rel = file.strip_prefix(&p.root).map_err(|_| "only the song's own sounds".to_string())?;
     let path = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
-    if !path.to_ascii_lowercase().ends_with(".wav") || path.contains(' ') {
-        return Err(format!("{path}: a WAV file of the song, its name with no spaces, is fed"));
-    }
-    let takes = |n: &str| p.nodes.get(n).is_some_and(|d| d.takes_audio());
-    let node = row
-        .filter(|n| takes(n))
-        .or(picked.filter(|n| takes(n)))
-        .ok_or_else(|| "a sound goes into an instrument that takes sound: pick one (an effect) in the graph, then drop it".to_string())?;
+    let node = picked
+        .filter(|n| p.nodes.get(*n).is_some_and(|d| d.takes_audio()))
+        .ok_or_else(|| "a sound goes into an instrument that takes sound: pick one in the graph, then drop it".to_string())?;
     add_feed(p, pattern, node, &path, beat).ok_or_else(|| "it could not be written".to_string())
 }
 
@@ -289,19 +277,13 @@ mod tests {
     }
 
     #[test]
-    fn a_sound_dropped_is_fed_into_the_row_it_falls_on_or_the_instrument_picked() {
+    fn a_sound_dropped_is_fed_into_the_instrument_picked() {
         let p = starter_project();
         let vox = p.root.join("sounds").join("vox.wav");
-        // (into the echo, picked: a line of its own, at the beat it fell on)
-        let c = dropped(&p, "song", &vox, 8.0, None, Some("echo")).unwrap();
-        assert!(after(&c, 0).lines().any(|l| l == "8 echo feed \"sounds/vox.wav\""), "{}", after(&c, 0));
-        // (a row fed into wins over the one picked)
-        let c = dropped(&p, "song", &vox, 2.0, Some("echo"), Some("bass")).unwrap();
-        assert!(after(&c, 0).contains("2 echo feed"));
-        // (nothing that takes sound: said so; nor a file from outside the song)
-        assert!(dropped(&p, "song", &vox, 0.0, Some("beat"), Some("bass")).unwrap_err().contains("takes sound"));
-        assert!(dropped(&p, "song", std::path::Path::new("/elsewhere/a.wav"), 0.0, None, Some("echo")).unwrap_err().contains("copy it in"));
-        assert!(dropped(&p, "song", &p.root.join("sounds/a b.wav"), 0.0, None, Some("echo")).is_err());
+        let c = dropped(&p, "beat", &vox, 2.0, Some("echo")).unwrap();
+        assert!(after(&c, 0).lines().any(|l| l == "2 echo feed \"sounds/vox.wav\""), "{}", after(&c, 0));
+        assert!(dropped(&p, "beat", &vox, 0.0, Some("bass")).unwrap_err().contains("takes sound"));
+        assert!(dropped(&p, "beat", std::path::Path::new("/elsewhere/a.wav"), 0.0, Some("echo")).is_err());
     }
 
     #[test]

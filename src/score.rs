@@ -51,14 +51,10 @@ pub enum Verb {
         over: Option<f64>,
         shape: Shape,
     },
-    /// A recording sent into a node that takes sound, from this time: `from` seconds into it,
-    /// for `len` beats at most (to its end if not said), its samples times `vel`.
+    /// A recording sent into a node that takes sound, from this time: the whole of it, as it is.
     Feed {
         path: String,
         path_col: usize,
-        from: f64,
-        len: Option<f64>,
-        vel: f64,
     },
 }
 
@@ -363,7 +359,7 @@ pub fn parse_pattern(name: &str, file: &str, src: &str) -> Result<Pattern, Diag>
                 Verb::Bend { to, over, shape }
             }
             "feed" => {
-                // feed "sounds/x.wav" [from SECONDS] [len BEATS] [vel V]
+                // feed "sounds/x.wav": the whole recording, as it is
                 let Some(&(pcol, ptext)) = w.get(3) else {
                     return Err(err(verb_col, "`feed` needs a sound file, as in `feed \"sounds/voice.wav\"`".into()));
                 };
@@ -371,21 +367,13 @@ pub fn parse_pattern(name: &str, file: &str, src: &str) -> Result<Pattern, Diag>
                 if path.is_empty() || !path.to_ascii_lowercase().ends_with(".wav") {
                     return Err(err(pcol, format!("`{ptext}` is not a WAV file of the song, as in \"sounds/voice.wav\"")));
                 }
-                let o = options(4, &["from", "len", "vel"])?;
-                let from = match get(&o, "from") {
-                    Some((v, c)) if v < 0.0 => return Err(err(c, "`from` is 0 or more seconds".into())),
-                    Some((v, _)) => v,
-                    None => 0.0,
-                };
-                let len = get(&o, "len")
-                    .map(|(v, c)| if v <= 0.0 { Err(err(c, "`len` is more than 0 beats".into())) } else { Ok(v) })
-                    .transpose()?;
-                let vel = match get(&o, "vel") {
-                    Some((v, c)) if !(0.0..=1.0).contains(&v) => return Err(err(c, "`vel` is from 0 to 1".into())),
-                    Some((v, _)) => v,
-                    None => PLAY_VEL,
-                };
-                Verb::Feed { path: path.to_string(), path_col: pcol, from, len, vel }
+                if let Some(&(c, extra)) = w.get(4) {
+                    return Err(err(
+                        c,
+                        format!("`feed` takes only the sound file (the whole of it, as it is); `{extra}` is one word too many"),
+                    ));
+                }
+                Verb::Feed { path: path.to_string(), path_col: pcol }
             }
             "tempo" => {
                 let bpm = num(3, "the tempo in beats per minute")?;

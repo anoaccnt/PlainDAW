@@ -297,13 +297,13 @@ impl View for Commands {
             let room = ui.available_width() - KEYS - 40.0;
             self.zoom.beat_width = (room / d.length.max(1.0) as f32).clamp(6.0, 120.0);
         }
-        // (a row for each thing played, and each node recordings are fed into: with the recording
-        // a click on an empty spot of it feeds again)
-        let play_rows: Vec<(String, Option<String>)> = {
-            let mut rows: Vec<(String, Option<String>)> = Vec::new();
+        // (a row for each thing played, and for each recording fed: (what it is, a recording?))
+        let play_rows: Vec<(String, bool)> = {
+            let mut rows: Vec<(String, bool)> = Vec::new();
             for p in &d.plays {
-                if !rows.iter().any(|r| r.0 == p.target) {
-                    rows.push((p.target.clone(), p.feed.clone()));
+                let key = p.feed.clone().unwrap_or_else(|| p.target.clone());
+                if !rows.iter().any(|r| r.0 == key) {
+                    rows.push((key, p.feed.is_some()));
                 }
             }
             rows
@@ -351,9 +351,13 @@ impl View for Commands {
         // (the one chosen, while its line in this pattern still holds a note or a play)
         let chosen = self.chosen.as_ref().filter(|(p, _)| p == cx.pattern.as_str()).map(|(_, l)| *l).filter(|l| {
             project.patterns.get(cx.pattern.as_str()).is_some_and(|pat| {
-                pat.events
-                    .iter()
-                    .any(|e| e.line == *l && matches!(e.verb, crate::score::Verb::Note { .. } | crate::score::Verb::Play { .. }))
+                pat.events.iter().any(|e| {
+                    e.line == *l
+                        && matches!(
+                            e.verb,
+                            crate::score::Verb::Note { .. } | crate::score::Verb::Play { .. } | crate::score::Verb::Feed { .. }
+                        )
+                })
             })
         });
         let shown = area.show(ui, |ui| {
@@ -398,35 +402,54 @@ impl View for Commands {
             }
             // What it plays: a box for each time, with what it is.
             let plays_rect = Rect::from_min_max(pos2(x(0.0), o.y), pos2(x(d.length.max(1.0)), o.y + roll_top));
-            for (row, (target, _)) in play_rows.iter().enumerate() {
+            for (row, (key, _)) in play_rows.iter().enumerate() {
                 let y = o.y + row as f32 * plays;
                 theme::grid(&painter, pos2(x(0.0), y + plays), pos2(x(d.length), y + plays), theme::Grid::Row, &t);
-                labels.push((4.0, y + plays / 2.0, Align2::LEFT_CENTER, target.clone()));
-                let mine: Vec<&super::layout::Play> = d.plays.iter().filter(|p| &p.target == target).collect();
+                // (a recording's row: its file's name; its blocks: the instrument each goes into)
+                labels.push((4.0, y + plays / 2.0, Align2::LEFT_CENTER, key.rsplit('/').next().unwrap_or(key).to_string()));
+                let mine: Vec<&super::layout::Play> = d.plays.iter().filter(|p| p.feed.as_ref().unwrap_or(&p.target) == key).collect();
                 for p in &mine {
                     let end = p.beats.map(|b| p.beat + b).unwrap_or(p.beat + 0.5);
                     let r = Rect::from_min_max(pos2(x(p.beat) + 1.0, y + 3.0), pos2(x(end).max(x(p.beat) + 4.0) - 1.0, y + plays - 3.0));
                     let round = t.round.min(r.height() / 2.0);
                     let lit = chosen == Some(p.line);
-                    painter.rect_filled(r, round, if lit { t.pick } else { t.boxes });
-                    painter.rect_stroke(r, round, Stroke::new(1.0, if lit { t.pick } else { t.line }), egui::StrokeKind::Inside);
+                    // (a recording fed, as a note: solid when its instrument is picked, else in outline)
+                    let own = p.feed.is_none() || cx.node.as_deref().is_none_or(|picked| picked == p.target);
+                    if lit {
+                        painter.rect_filled(r, round, t.pick);
+                    } else if own {
+                        painter.rect_filled(r, round, if p.feed.is_some() { t.content } else { t.boxes });
+                    }
+                    if !lit && (p.feed.is_none() || !own) {
+                        painter.rect_stroke(
+                            r,
+                            round,
+                            Stroke::new(1.0, if p.feed.is_some() { t.content } else { t.line }),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
                     if r.width() > 24.0 {
-                        // (a recording fed: its file's name)
-                        let said = p.feed.as_deref().map_or(target.as_str(), |f| f.rsplit('/').next().unwrap_or(f));
+                        let ink = if lit {
+                            t.on_pick
+                        } else if p.feed.is_some() && own {
+                            t.bg
+                        } else {
+                            t.fg
+                        };
                         painter.with_clip_rect(r.shrink(1.0)).text(
                             r.left_center() + vec2(5.0, 0.0),
                             Align2::LEFT_CENTER,
-                            said,
+                            &p.target,
                             small.clone(),
-                            if lit { t.on_pick } else { t.fg },
+                            ink,
                         );
                     }
                     if p.is_pattern && response.double_clicked() && response.interact_pointer_pos().is_some_and(|q| r.contains(q)) {
-                        pick = Some(target.clone());
+                        pick = Some(p.target.clone());
                     }
                     hits.push((
                         r,
-                        Hit::Play { line: p.line, beat: p.beat, one: p.beats, target: target.clone(), is_pattern: p.is_pattern },
+                        Hit::Play { line: p.line, beat: p.beat, one: p.beats, target: p.target.clone(), is_pattern: p.is_pattern },
                     ));
                 }
             }
@@ -579,7 +602,11 @@ impl View for Commands {
                                     ))
                                 }
                                 (crate::score::Verb::Play { .. } | crate::score::Verb::Feed { .. }, Hit::Play { one, .. }) => {
-                                    let k = play_rows.iter().position(|r| r.0 == ev.target).unwrap_or(0) as f32;
+                                    let key = match &ev.verb {
+                                        crate::score::Verb::Feed { path, .. } => path,
+                                        _ => &ev.target,
+                                    };
+                                    let k = play_rows.iter().position(|r| &r.0 == key).unwrap_or(0) as f32;
                                     let y = o.y + k * plays;
                                     let long = one.unwrap_or(0.5);
                                     Some(Rect::from_min_max(pos2(x(ev.time), y + 2.0), pos2(x(ev.time + long), y + plays - 2.0)))
@@ -608,13 +635,23 @@ impl View for Commands {
                 match (response.interact_pointer_pos().and_then(hit_at), drawing.as_deref()) {
                     (Some(Hit::Note { line, .. } | Hit::Play { line, .. }), _) => self.chosen = Some((cx.pattern.clone(), line)),
                     (Some(Hit::Empty { beat, row: Some(target), .. }), _) => {
-                        let fed = play_rows.iter().find(|r| r.0 == target).and_then(|r| r.1.clone());
-                        let added = match &fed {
-                            Some(path) => editing::add_feed(project, cx.pattern, &target, path, beat),
-                            None => editing::add_play(project, cx.pattern, &target, beat),
+                        // (a recording's row: fed again, into the instrument picked)
+                        let fed = play_rows.iter().any(|r| r.0 == target && r.1);
+                        let added = if fed {
+                            match editing::dropped(project, cx.pattern, &project.root.join(&target), beat, cx.node.as_deref()) {
+                                Ok(c) => Some(c),
+                                Err(e) => {
+                                    cx.asks.push(Ask::Say(e));
+                                    None
+                                }
+                            }
+                        } else {
+                            editing::add_play(project, cx.pattern, &target, beat)
                         };
                         if let Some(c) = added {
-                            let line = project.texts.get(&file).map(|text| editing::play_line(text, &target, beat));
+                            // (its line: among the instrument's own, for a recording fed)
+                            let among = if fed { cx.node.clone().unwrap_or_default() } else { target.clone() };
+                            let line = project.texts.get(&file).map(|text| editing::play_line(text, &among, beat));
                             self.chosen = line.map(|l| (cx.pattern.clone(), l));
                             cx.asks.push(Ask::Write(c));
                         }
@@ -631,28 +668,9 @@ impl View for Commands {
                     _ => self.chosen = None,
                 }
             }
-            // A sound of the song dropped: fed there, into the node of the row it falls on (a row
-            // fed into), else into the instrument picked; while it is held over, where it would go.
-            let row_at = |q: egui::Pos2| -> Option<String> {
-                let k = ((q.y - o.y) / plays).floor();
-                (plays_rect.contains(q) && k >= 0.0).then(|| play_rows.get(k as usize).map(|r| r.0.clone())).flatten()
-            };
-            // (while something is dragged, nothing else counts as hovered: where the pointer is)
-            let over = ui.ctx().pointer_latest_pos().filter(|q| response.rect.contains(*q));
-            if let (Some(q), Some(_)) = (over, response.dnd_hover_payload::<super::Dragged>()) {
-                let at = place(beat_at(q.x)).max(0.0);
-                let takes = |n: &str| project.nodes.get(n).is_some_and(|d| d.takes_audio());
-                let into = row_at(q).filter(|n| takes(n)).or(cx.node.clone().filter(|n| takes(n)));
-                painter.line_segment([pos2(x(at), o.y), pos2(x(at), response.rect.bottom())], Stroke::new(2.0, t.pick));
-                let said = match &into {
-                    Some(n) => format!("fed into {n} at beat {}", crate::edit::number(at)),
-                    None => "pick an instrument that takes sound".to_string(),
-                };
-                painter.text(pos2(x(at) + 6.0, q.y - 6.0), Align2::LEFT_BOTTOM, said, small.clone(), t.fg);
-            }
+            // A sound of the song dropped: fed there, into the instrument picked.
             if let (Some(q), Some(d)) = (response.hover_pos(), response.dnd_release_payload::<super::Dragged>()) {
-                let at = place(beat_at(q.x)).max(0.0);
-                match editing::dropped(project, cx.pattern, &d.0, at, row_at(q).as_deref(), cx.node.as_deref()) {
+                match editing::dropped(project, cx.pattern, &d.0, place(beat_at(q.x)).max(0.0), cx.node.as_deref()) {
                     Ok(c) => cx.asks.push(Ask::Write(c)),
                     Err(e) => cx.asks.push(Ask::Say(e)),
                 }

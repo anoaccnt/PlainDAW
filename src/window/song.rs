@@ -84,15 +84,14 @@ impl View for Song {
             show_code(ui, "song code", self.text.read(ui, project.root.join(&file)), f32::INFINITY, &file);
             return;
         }
-        // A row for each pattern the song plays, and each node it feeds recordings into, in the
-        // order they first come (the other patterns are in the Patterns menu: a row would stay
-        // empty); a node's row with the recording a click on an empty spot of it feeds again.
-        let mut rows: Vec<(String, Option<String>)> = Vec::new();
+        // A row for each pattern the song plays, in the order they first play (the others are in
+        // the Patterns menu: a row would stay empty).
+        let mut rows: Vec<String> = Vec::new();
         for b in cx.blocks {
             if rows.len() <= b.row {
-                rows.resize(b.row + 1, (String::new(), None));
+                rows.resize(b.row + 1, String::new());
             }
-            rows[b.row] = (b.pattern.clone(), b.feed.clone());
+            rows[b.row] = b.pattern.clone();
         }
         let length = project.patterns.get(SONG).map(|_| project.pattern_length(SONG, &mut Vec::new()).unwrap_or(0.0)).unwrap_or(0.0);
         let area = self.zoom.area(ui, NAMES, RULER, egui::ScrollArea::both().id_salt("song").auto_shrink([false, false]));
@@ -173,22 +172,17 @@ impl View for Song {
             for b in cx.blocks {
                 let y = o.y + RULER + b.row as f32 * row;
                 let r = Rect::from_min_max(pos2(x(b.beat) + 1.0, y + 3.0), pos2(x(b.beat + b.beats) - 1.0, y + row - 3.0));
-                hits.push((
-                    r,
-                    Hit::Play { line: b.line, beat: b.beat, one: Some(b.beats), target: b.pattern.clone(), is_pattern: b.feed.is_none() },
-                ));
+                hits.push((r, Hit::Play { line: b.line, beat: b.beat, one: Some(b.beats), target: b.pattern.clone(), is_pattern: true }));
                 // (only the block chosen stands out: the pattern shown above is said by its row's name)
                 let picked = chosen == Some(b.line);
                 let round = t.round.min(r.height() / 2.0);
                 painter.rect_filled(r, round, if picked { t.pick } else { t.boxes });
                 painter.rect_stroke(r, round, Stroke::new(1.0, if picked { t.pick } else { t.line }), StrokeKind::Inside);
                 if r.width() > 24.0 {
-                    // (a recording fed: its file's name)
-                    let said = b.feed.as_deref().map_or(b.pattern.as_str(), |f| f.rsplit('/').next().unwrap_or(f));
                     painter.with_clip_rect(r.shrink(1.0)).text(
                         r.left_center() + vec2(4.0, 0.0),
                         Align2::LEFT_CENTER,
-                        said,
+                        &b.pattern,
                         small.clone(),
                         if picked { t.on_pick } else { t.fg },
                     );
@@ -200,7 +194,7 @@ impl View for Song {
                 }
                 let beat = place(((q.x - x(0.0)) / beat_width) as f64).max(0.0);
                 let k = ((q.y - o.y - RULER) / row).floor();
-                let on_row = (k >= 0.0).then(|| rows.get(k as usize).map(|r| r.0.clone())).flatten();
+                let on_row = (k >= 0.0).then(|| rows.get(k as usize).cloned()).flatten();
                 (q.y > o.y + RULER && q.x >= x(0.0)).then_some(Hit::Empty { beat, pitch: None, row: on_row })
             };
             let hover = response.hover_pos().and_then(hit_at);
@@ -224,11 +218,10 @@ impl View for Song {
                     if let Ok(new) = crate::score::parse_pattern(SONG, &file, after) {
                         if let Some(ev) = new.events.iter().find(|e| e.line == *line) {
                             // (on the row of what it plays now, as long as that is)
-                            let k = rows.iter().position(|r| r.0 == ev.target).unwrap_or(0) as f32;
+                            let k = rows.iter().position(|r| *r == ev.target).unwrap_or(0) as f32;
                             let y = o.y + RULER + k * row;
-                            let long = match (&ev.verb, hit) {
-                                (Verb::Play { len: Some(l), .. }, _) => *l,
-                                (Verb::Feed { .. }, Hit::Play { one: Some(l), .. }) => *l,
+                            let long = match &ev.verb {
+                                Verb::Play { len: Some(l), .. } => *l,
                                 _ => project.pattern_length(&ev.target, &mut Vec::new()).unwrap_or(1.0),
                             };
                             let g = Rect::from_min_max(pos2(x(ev.time), y + 2.0), pos2(x(ev.time + long), y + row - 2.0));
@@ -288,35 +281,8 @@ impl View for Song {
                 painter.rect_filled(Rect::from_min_max(pos2(left, top), pos2(left + NAMES - 2.0, end)), 0.0, t.bg);
                 painter.line_segment([pos2(left + NAMES - 2.0, top), pos2(left + NAMES - 2.0, end)], Stroke::new(1.0, t.line));
             }
-            for (row, (name, fed)) in rows.iter().enumerate() {
-                let shown = if fed.is_some() { cx.node.as_deref() == Some(name.as_str()) } else { name == cx.pattern.as_str() };
-                name_at(row_rect(row), name, shown);
-            }
-            // A sound of the song dropped: fed there, into the node of the row it falls on (a row
-            // fed into), else into the instrument picked; while it is held over, where it would go.
-            let row_at = |q: egui::Pos2| -> Option<String> {
-                let k = ((q.y - o.y - RULER) / row).floor();
-                (k >= 0.0).then(|| rows.get(k as usize).map(|r| r.0.clone())).flatten()
-            };
-            // (while something is dragged, nothing else counts as hovered: where the pointer is)
-            let over = ui.ctx().pointer_latest_pos().filter(|q| response.rect.contains(*q));
-            if let (Some(q), Some(_)) = (over, response.dnd_hover_payload::<super::Dragged>()) {
-                let at = place(((q.x - x(0.0)) / beat_width) as f64).max(0.0);
-                let takes = |n: &str| project.nodes.get(n).is_some_and(|d| d.takes_audio());
-                let into = row_at(q).filter(|n| takes(n)).or(cx.node.clone().filter(|n| takes(n)));
-                painter.line_segment([pos2(x(at), o.y + RULER), pos2(x(at), o.y + height)], Stroke::new(2.0, t.pick));
-                let said = match &into {
-                    Some(n) => format!("fed into {n} at beat {}", crate::edit::number(at)),
-                    None => "pick an instrument that takes sound".to_string(),
-                };
-                painter.text(pos2(x(at) + 6.0, q.y - 6.0), Align2::LEFT_BOTTOM, said, small.clone(), t.fg);
-            }
-            if let (Some(q), Some(d)) = (response.hover_pos(), response.dnd_release_payload::<super::Dragged>()) {
-                let at = place(((q.x - x(0.0)) / beat_width) as f64).max(0.0);
-                match super::editing::dropped(project, SONG, &d.0, at, row_at(q).as_deref(), cx.node.as_deref()) {
-                    Ok(c) => cx.asks.push(Ask::Write(c)),
-                    Err(e) => cx.asks.push(Ask::Say(e)),
-                }
+            for (row, name) in rows.iter().enumerate() {
+                name_at(row_rect(row), name, name == cx.pattern.as_str());
             }
             if response.clicked() {
                 if let Some(q) = response.interact_pointer_pos() {
@@ -324,30 +290,17 @@ impl View for Song {
                         let beat = ((q.x - x(0.0)) / beat_width).max(0.0) as f64;
                         cx.asks.push(Ask::Play { from: beat.floor() });
                     } else if let Some(row) = (0..rows.len()).find(|r| row_rect(*r).contains(q)) {
-                        // (a node fed into: it is picked, in the graph)
-                        match &rows[row] {
-                            (node, Some(_)) => *cx.node = Some(node.clone()),
-                            (pattern, None) => *cx.pattern = pattern.clone(),
-                        }
+                        *cx.pattern = rows[row].clone();
                     } else {
                         // A block: its pattern shown above, the block chosen; an empty spot of a
                         // row: that row's pattern played there (and chosen); else none chosen.
                         match hit_at(q) {
-                            Some(Hit::Play { line, target, is_pattern, .. }) => {
-                                if is_pattern {
-                                    *cx.pattern = target;
-                                } else {
-                                    *cx.node = Some(target);
-                                }
+                            Some(Hit::Play { line, target, .. }) => {
+                                *cx.pattern = target;
                                 self.chosen = Some(line);
                             }
                             Some(Hit::Empty { beat, row: Some(target), .. }) => {
-                                let fed = rows.iter().find(|r| r.0 == target).and_then(|r| r.1.clone());
-                                let added = match &fed {
-                                    Some(path) => super::editing::add_feed(project, SONG, &target, path, beat),
-                                    None => super::editing::add_play(project, SONG, &target, beat),
-                                };
-                                if let Some(c) = added {
+                                if let Some(c) = super::editing::add_play(project, SONG, &target, beat) {
                                     self.chosen = project.texts.get(&file).map(|text| super::editing::play_line(text, &target, beat));
                                     cx.asks.push(Ask::Write(c));
                                 }

@@ -71,13 +71,13 @@ The window, as the vision draws it:
   is, with no end to drag: a click on an empty spot of a row plays that row's pattern there (among
   that pattern's plays, in time, as a note goes among its instrument's); dragged, it moves in time
   only (another pattern there: delete it, and click that pattern's row). A recording fed
-  (`feed`) is a block too, on its node's row, named by its file and as long as what is left of it
-  (or its `len`) at the pattern's tempo: moved, deleted, or fed again by a click on an empty spot
-  of the row. A song's sound dragged from Sounds onto a pattern (or the song along the bottom) is
-  fed there, at the beat it falls on: into the node of the row it falls on, if that row is fed
-  into, else into the instrument picked, if it takes sound (else the bar says to pick one); while
-  it is held over, a line and "fed into echo at beat 24" say where. Only the song's own sounds
-  (one from elsewhere goes into Sounds first). The grid is quarter beats, half beats or beats, by
+  (`feed`) has a row of its own, named by its file; each block says the instrument it goes into,
+  solid when that instrument is picked (all of them when none is), as notes are, and as long as
+  the recording (its seconds, as beats at the pattern's tempo). A song's sound dragged from Sounds
+  onto a pattern (not the song) is fed there, at the beat it falls on, into the instrument picked
+  (one that takes sound, else the bar says to pick one); a click on an empty spot of a
+  recording's row feeds it again, into the instrument picked. Fed blocks move and are deleted as
+  the others. The grid is quarter beats, half beats or beats, by
   the zoom, or one picked in the right-click menu's Grid (1 beat to 1/16, thirds and sixths too:
   its ticks on the ruler), where Snap is turned off too (then to a hundredth of a beat). Delete (the pointer over one) or the right-click menu deletes a note or a block; the
   menu also copies its place (`score/bass.pat:12`), and a block's opens its pattern. The note or
@@ -294,15 +294,14 @@ a file with a mistake is reported while the last good version goes on playing.
   scripts, so that every line can be edited in the views. So `play … times N` was taken out: each
   time a pattern plays is a `play` line of its own (a song that still says `times` is told so), and
   in the views each block is one line, moved, changed or deleted on its own.
-- **`feed` sends a recording into a node that takes sound:** `16 echo feed "sounds/vox.wav"
-  [from SECONDS] [len BEATS] [vel V]`. Sound, as the live input is, so the same way in: added to
-  the node's input, read from the file at the song's rate (between samples by straight lines),
-  as it is (a pattern's `transpose` does not move it; its `vel` scales it, its `len` cuts it).
-  Every WAV fed is read once when the song is read (`Project.fed`); a missing one is a mistake
-  at its line and column. Jumped into, a recording goes on from where it would be (its place is
-  the time since it began). A take goes through an effect with no node of its own; a node that
-  declares the sound plays it as an instrument instead (notes, pitches, slices). The vision's
-  line on recorded sound says it: held by an instrument, or sent into one by a command.
+- **`feed` sends a recording into a node that takes sound:** `16 echo feed "sounds/vox.wav"`.
+  The whole recording, as it is: no command changes it (no options; a pattern's `transpose`,
+  `vel` and `len` neither). Sound, as the live input is, so the same way in: added to the node's
+  input, read from the file at its own rate (a tempo never speeds it up). Every WAV fed is read
+  once when the song is read (`Project.fed`); a missing one is a mistake at its line and column.
+  Jumped into, a recording goes on from where it would be. A node that declares the sound plays
+  it as an instrument instead (notes, pitches, slices). The vision's line on recorded sound says
+  it: held by an instrument, or sent into one by a command.
 - **The window has two pages**, switched in its bar: Song (the song's sounds, the instruments, the
   commands, the song along the bottom) and Files. `open --page files` opens on Files. At the side
   of the Song page, the song's sounds: click to play one (again, to stop it); right-click one to

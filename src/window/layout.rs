@@ -77,10 +77,8 @@ pub struct Block {
     pub beats: f64,
     /// The row it is drawn on: one for each pattern, in the order they first play.
     pub row: usize,
-    /// Its line in the song: a `play`, or a `feed` (then its node is in `pattern`'s place, and
-    /// `feed` the recording).
+    /// Its `play` line in the song.
     pub line: usize,
-    pub feed: Option<String>,
 }
 
 /// The patterns the song plays, each `play` a block.
@@ -91,13 +89,11 @@ pub fn song_blocks(p: &Project) -> Vec<Block> {
     let mut events: Vec<_> = song.events.iter().collect();
     events.sort_by(|a, b| a.time.total_cmp(&b.time));
     for ev in events {
-        let (one, feed) = match &ev.verb {
-            Verb::Play { len, .. } if p.patterns.contains_key(&ev.target) => {
-                (len.unwrap_or_else(|| p.pattern_length(&ev.target, &mut Vec::new()).unwrap_or(0.0)), None)
-            }
-            Verb::Feed { path, from, len, .. } => (fed_beats(p, SONG, ev.time, path, *from, *len), Some(path.clone())),
-            _ => continue,
-        };
+        let Verb::Play { len, .. } = &ev.verb else { continue };
+        if !p.patterns.contains_key(&ev.target) {
+            continue;
+        }
+        let one = len.unwrap_or_else(|| p.pattern_length(&ev.target, &mut Vec::new()).unwrap_or(0.0));
         let row = match rows.iter().position(|r| r == &ev.target) {
             Some(r) => r,
             None => {
@@ -105,18 +101,16 @@ pub fn song_blocks(p: &Project) -> Vec<Block> {
                 rows.len() - 1
             }
         };
-        out.push(Block { pattern: ev.target.clone(), beat: ev.time, beats: one, row, line: ev.line, feed });
+        out.push(Block { pattern: ev.target.clone(), beat: ev.time, beats: one, row, line: ev.line });
     }
     out
 }
 
-/// How many beats a recording fed at `beat` of a pattern sounds: its `len`, or what is left of it
-/// from `from`, at the pattern's tempo (its own tempo commands, else the song's; 120 if none).
-pub fn fed_beats(p: &Project, pattern: &str, beat: f64, path: &str, from: f64, len: Option<f64>) -> f64 {
-    if let Some(l) = len {
-        return l;
-    }
-    let seconds = p.fed.get(path).map_or(1.0, |s| (s.seconds() - from).max(0.0));
+/// How many beats a recording fed at `beat` of a pattern covers (it is as many seconds long as it
+/// is: the tempo only says how many beats that is), at the pattern's tempo (its own tempo
+/// commands, else the song's; 120 if none).
+pub fn fed_beats(p: &Project, pattern: &str, beat: f64, path: &str) -> f64 {
+    let seconds = p.fed.get(path).map_or(1.0, |s| s.seconds());
     let tempos = |name: &str| -> Vec<(f64, f64)> {
         let Some(pat) = p.patterns.get(name) else { return Vec::new() };
         let mut t: Vec<(f64, f64)> = pat
@@ -221,9 +215,9 @@ pub fn pattern(p: &Project, name: &str) -> Drawn {
             }
             Verb::Tempo { bpm } => d.tempos.push((ev.time, *bpm)),
             Verb::Bend { .. } => {} // (a named note's: shown in the code)
-            Verb::Feed { path, from, len, .. } => d.plays.push(Play {
+            Verb::Feed { path, .. } => d.plays.push(Play {
                 beat: ev.time,
-                beats: Some(fed_beats(p, name, ev.time, path, *from, *len)),
+                beats: Some(fed_beats(p, name, ev.time, path)),
                 target: ev.target.clone(),
                 is_pattern: false,
                 line: ev.line,
