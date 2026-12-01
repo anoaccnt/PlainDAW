@@ -141,9 +141,29 @@ fn grid_name(step: f64) -> String {
 /// (its `play` line), or an empty spot (of the roll: a pitch; of a row of blocks: what it plays).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Hit {
-    Note { line: usize, beat: f64, beats: f64, pitch: f64, end: bool },
-    Play { line: usize, beat: f64, one: Option<f64>, target: String, is_pattern: bool },
-    Empty { beat: f64, pitch: Option<f64>, row: Option<String> },
+    Note {
+        line: usize,
+        beat: f64,
+        beats: f64,
+        pitch: f64,
+        end: bool,
+    },
+    Play {
+        line: usize,
+        beat: f64,
+        one: Option<f64>,
+        target: String,
+        is_pattern: bool,
+    },
+    Empty {
+        beat: f64,
+        pitch: Option<f64>,
+        row: Option<String>,
+    },
+    /// The pattern's end: dragged, its length.
+    Length {
+        beats: f64,
+    },
 }
 
 /// The grid a pattern's edits snap to, by how wide a beat is drawn: quarters, halves or beats.
@@ -182,6 +202,7 @@ pub(crate) fn dragged(
             editing::move_note(p, pattern, *line, at, to.unwrap_or(*pitch))
         }
         Hit::Play { line, beat, .. } if moved => editing::move_play(p, pattern, *line, snap(beat + dx).max(0.0)),
+        Hit::Length { beats } if moved => editing::set_length(p, pattern, snap(beats + dx).max(step)),
         _ => None,
     }
 }
@@ -211,6 +232,7 @@ pub(crate) fn menu(ui: &mut egui::Ui, p: &Project, pattern: &str, hit: &Hit, nam
                 ui.close();
             }
         }
+        Hit::Length { .. } => ui.close(),
         Hit::Empty { beat, .. } => {
             let beat = *beat;
             ui.menu_button(format!("Play here (beat {})", crate::edit::number(beat)), |ui| {
@@ -536,6 +558,11 @@ impl View for Commands {
                     }
                 }
             }
+            // (the pattern's end, grabbed along its line: below what is drawn there)
+            hits.push((
+                Rect::from_min_max(pos2(x(d.length) - 4.0, o.y - 17.0), pos2(x(d.length) + 4.0, bottom)),
+                Hit::Length { beats: d.length },
+            ));
             // What is under a point: a note or block (their ends first), else an empty spot of the
             // roll or of the plays' rows (its beat on the grid, below it).
             let hit_at = |q: egui::Pos2| -> Option<Hit> {
@@ -554,7 +581,7 @@ impl View for Commands {
             };
             let hover = response.hover_pos().and_then(hit_at);
             match &hover {
-                Some(Hit::Note { end: true, .. }) => ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal),
+                Some(Hit::Note { end: true, .. } | Hit::Length { .. }) => ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal),
                 Some(Hit::Note { .. } | Hit::Play { .. }) => ui.ctx().set_cursor_icon(egui::CursorIcon::Grab),
                 _ => {}
             }
@@ -587,9 +614,12 @@ impl View for Commands {
                     // (where it goes: the change, drawn from what it would make)
                     let after = change.files[0].to.as_deref().unwrap_or("");
                     if let Ok(new) = crate::score::parse_pattern(cx.pattern, &file, after) {
+                        if let (Hit::Length { .. }, Some(l)) = (hit, new.length) {
+                            painter.line_segment([pos2(x(l), o.y - 17.0), pos2(x(l), bottom)], Stroke::new(2.0, t.pick));
+                        }
                         let line = match hit {
                             Hit::Note { line, .. } | Hit::Play { line, .. } => *line,
-                            Hit::Empty { .. } => 0,
+                            Hit::Empty { .. } | Hit::Length { .. } => 0,
                         };
                         if let Some(ev) = new.events.iter().find(|e| e.line == line) {
                             let ghost = match (&ev.verb, hit) {

@@ -68,7 +68,9 @@ The window, as the vision draws it:
   BPM written at it). The playhead follows the song into the pattern. A click
   on an empty spot of the roll adds a note for the instrument picked (when it plays notes: the roll
   is there for it even in an empty pattern), a grid step long; a note dragged moves in time and
-  pitch, its right end lengthens it. A block of what it plays is a `play` line, edited as a note
+  pitch, its right end lengthens it. The pattern's end (its solid line, grabbed anywhere along it
+  under what is drawn there) is dragged to its new length, on the grid: its `length` line, put in
+  at the top if it has none (refused if a command would be past it). A block of what it plays is a `play` line, edited as a note
   is, with no end to drag: a click on an empty spot of a row plays that row's pattern there (among
   that pattern's plays, in time, as a note goes among its instrument's); dragged, it moves in time
   only (another pattern there: delete it, and click that pattern's row). A recording fed
@@ -375,6 +377,9 @@ a file with a mistake is reported while the last good version goes on playing.
 - **`check` points out a node that patterns play but no path brings to `out`**: not a mistake (a
   node can be listened to alone), but most likely one. Names suggested for a typo count two
   letters swapped as one slip (`kye` → `key`).
+- **A pattern's `length` cuts what sounds past it:** notes are shortened to it, voices that
+  `play` starts and recordings fed end there (as a `play … len` cuts; the shorter of the two). A
+  pattern with no `length` ends where its last command ends and cuts nothing.
 - **Time:** commands are in beats. The clock's commands, in any pattern, make one tempo map that
   turns beats into seconds: `tempo BPM` at once, and `ramp tempo [FROM] -> TO over BEATS [shape]`
   as a knob's ramp (from where it is without FROM; a change cuts one still going). A ramp's

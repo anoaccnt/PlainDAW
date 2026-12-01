@@ -390,7 +390,7 @@ impl NodeRun {
                 }
                 Action::NoteOff { id } => self.chased.retain(|c| c.id != id),
                 // (one under way goes on where it would be: its place is the time since it began)
-                Action::Feed { ref sound } => self.feeding.push(Feeding { sound: sound.clone(), start: at }),
+                Action::Feed { ref sound, until } => self.feeding.push(Feeding { sound: sound.clone(), start: at, until }),
                 Action::NoteValue { id, index, from, to, frames, shape } => {
                     if let Some(c) = self.chased.iter_mut().find(|c| c.id == id) {
                         c.values.command(index, from, to, frames, shape, at);
@@ -558,7 +558,7 @@ impl NodeRun {
                     self.ramps[knob] = Some(Ramp { from, to, start: frame, frames, shape });
                     self.hear(frame);
                 }
-                Action::Feed { ref sound } => self.feeding.push(Feeding { sound: sound.clone(), start: frame }),
+                Action::Feed { ref sound, until } => self.feeding.push(Feeding { sound: sound.clone(), start: frame, until }),
             }
             self.next += 1;
         }
@@ -728,12 +728,13 @@ impl NodeRun {
 struct Feeding {
     sound: Arc<vm::Sound>,
     start: u64,
+    until: Option<u64>,
 }
 
 impl Feeding {
     /// Whether it still sounds at `frame`.
     fn goes_on(&self, frame: u64, rate: f64) -> bool {
-        frame >= self.start && ((frame - self.start) as f64 / rate) < self.sound.seconds()
+        frame >= self.start && self.until.is_none_or(|u| frame < u) && ((frame - self.start) as f64 / rate) < self.sound.seconds()
     }
 }
 

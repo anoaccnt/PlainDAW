@@ -146,6 +146,19 @@ pub fn add_play(p: &Project, pattern: &str, target: &str, beat: f64) -> Option<C
     Change::one(file, text, to, format!("{file}:{}: `{line}` added", after + 1))
 }
 
+/// A pattern's length: its `length` line given `beats`, or one put in at its top.
+pub fn set_length(p: &Project, pattern: &str, beats: f64) -> Option<Change> {
+    let (file, text) = pattern_text(p, pattern)?;
+    let n = edit::number(beats);
+    let line = (1..=text.lines().count()).find(|k| edit::words(text, *k).first().map(String::as_str) == Some("length"));
+    let to = match line {
+        Some(k) => edit::set_word(text, k, 1, &n)?,
+        None => edit::insert_line(text, 0, &format!("length {n}")),
+    };
+    (to != text.as_ref()).then_some(())?;
+    Change::one(file, text, to, format!("{file}: length {n}"))
+}
+
 /// A recording of the song (`path`, from its folder) fed into `node` at `beat` in a pattern (among
 /// that node's lines, in time).
 pub fn add_feed(p: &Project, pattern: &str, node: &str, path: &str, beat: f64) -> Option<Change> {
@@ -274,6 +287,15 @@ mod tests {
 
     fn line(c: &Change, n: usize) -> String {
         after(c, 0).lines().nth(n - 1).unwrap().to_string()
+    }
+
+    #[test]
+    fn a_patterns_length_is_set_or_put_in() {
+        let p = starter_project();
+        // beat.pat starts with `length 4`; bassline.pat too: set. A pattern with none gets one.
+        let c = set_length(&p, "beat", 6.0).unwrap();
+        assert_eq!(line(&c, 1), "length 6");
+        assert!(set_length(&p, "beat", 4.0).is_none());
     }
 
     #[test]

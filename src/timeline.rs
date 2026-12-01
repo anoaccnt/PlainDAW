@@ -241,9 +241,11 @@ pub enum Action {
         frames: u64,
         shape: Shape,
     },
-    /// A recording into the node's input from here, the whole of it.
+    /// A recording into the node's input from here, the whole of it (cut at the sample `until`,
+    /// where its pattern ends).
     Feed {
         sound: Arc<Sound>,
+        until: Option<u64>,
     },
 }
 
@@ -304,6 +306,8 @@ struct Abs {
     /// Which time a pattern was played: a note's name (`as`) means a note of the same one.
     instance: u64,
     label: Option<String>,
+    /// For a recording fed: the beat its pattern ends at, where it is cut.
+    until: Option<f64>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -324,13 +328,26 @@ fn expand(
     let instance = *instances;
     *instances += 1;
     let p = &project.patterns[name];
+    // (a pattern that says its length cuts what it plays there: notes, voices, recordings)
+    let cut = match (cut, p.length) {
+        (Some(c), Some(l)) => Some(c.min(l)),
+        (c, l) => c.or(l),
+    };
     for ev in &p.events {
         if cut.is_some_and(|c| ev.time >= c) {
             continue;
         }
         let mut push = |beat: f64, verb: Verb| {
             let seq = out.len() as u64;
-            out.push(Abs { beat, seq, target: ev.target.clone(), verb, instance, label: ev.label.as_ref().map(|l| l.0.clone()) });
+            out.push(Abs {
+                beat,
+                seq,
+                target: ev.target.clone(),
+                verb,
+                instance,
+                label: ev.label.as_ref().map(|l| l.0.clone()),
+                until: None,
+            });
         };
         match &ev.verb {
             Verb::Play { len, transpose: by, vel, .. } if project.patterns.contains_key(&ev.target) => {
@@ -362,6 +379,10 @@ fn expand(
             Verb::Note { pitch, vel, len } => {
                 let len = cut.map_or(*len, |c| len.min(c - ev.time));
                 push(offset + ev.time, Verb::Note { pitch: *pitch + transpose, vel: *vel * loud, len });
+            }
+            Verb::Feed { .. } => {
+                push(offset + ev.time, ev.verb.clone());
+                out.last_mut().unwrap().until = cut.map(|c| offset + c);
             }
             other => push(offset + ev.time, other.clone()),
         }
@@ -397,6 +418,7 @@ pub fn build(project: &Project, start: &Start, rate: f64) -> Result<Timeline, Di
                 verb: Verb::Note { pitch: *pitch, vel: *vel, len: *len },
                 instance: 0,
                 label: None,
+                until: None,
             });
             *len
         }
@@ -494,7 +516,8 @@ pub fn build(project: &Project, start: &Start, rate: f64) -> Result<Timeline, Di
             // (the whole recording, as it is: no command changes it)
             Verb::Feed { path, .. } => {
                 let Some(sound) = project.fed.get(path) else { continue };
-                list.push((at, a.seq, Action::Feed { sound: sound.clone() }));
+                let until = a.until.map(|b| frame(b).max(at));
+                list.push((at, a.seq, Action::Feed { sound: sound.clone(), until }));
             }
             Verb::Tempo { .. } | Verb::Bend { .. } => {}
         }

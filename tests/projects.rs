@@ -1024,9 +1024,10 @@ fn feed_sends_a_whole_recording_into_a_node_that_takes_sound() {
     assert!((at(24000 + 12000) - 0.25 * 0.5).abs() < 1e-5, "{}", at(36000));
     // (the whole of it, then nothing)
     assert!(at(24000 + 47999) > 0.49 && at(24000 + 48000 + 10) == 0.0);
-    // In a pattern played for one beat, half as loud: the recording as it is, whole.
+    // In a pattern played for one beat, half as loud: the recording as it is, cut where the
+    // pattern ends (one beat: half a second).
     assert!((at(96000 + 12000) - 0.25 * 0.5).abs() < 1e-5, "{}", at(108000));
-    assert!(at(96000 + 47999) > 0.49, "{}", at(96000 + 47999));
+    assert!(at(96000 + 23999) > 0.24 && at(96000 + 24000) == 0.0, "{} {}", at(96000 + 23999), at(96000 + 24000));
     // Jumped into, it goes on from where it would be.
     let mut s = Song::new(&p, &Start::default(), None, 48000).unwrap();
     s.seek(24000 + 12000);
@@ -1112,4 +1113,26 @@ fn notes_follow_a_tempo_ramp_and_the_clock_says_what_it_takes() {
     assert!(wrong("0 clock ramp tempo 120 -> 2000 over 4\n").contains("1 to 1000"));
     assert!(wrong("0 clock ramp speed -> 90 over 4\n").contains("ramp tempo"));
     assert!(wrong("0 clock set tempo 90\n").contains("ramp tempo"));
+}
+
+#[test]
+fn a_patterns_length_cuts_what_sounds_past_it() {
+    // A 4-beat note in a 2-beat pattern ends at beat 2 (1 s at 120 BPM); the recording fed at
+    // beat 1 too (half a second of it).
+    let dir = folder("length-cuts");
+    ramp_wav(&dir);
+    write(
+        &dir,
+        &[
+            ("graph", "keys -> out\nfx -> out\n"),
+            ("nodes/keys.node", "in notes\nout audio\nvoice {\n out = gate\n}\n"),
+            ("nodes/fx.node", "in audio\nout audio\nprocess {\n out = in\n}\n"),
+            ("score/short.pat", "length 2\n0 keys note C4 len 4\n1 fx feed \"sounds/ramp.wav\"\n"),
+            ("score/song.pat", "length 4\n0 short play\n"),
+        ],
+    );
+    let r = song(&load(&dir).unwrap());
+    // (the note's gate: 1 until beat 2; the recording: from beat 1 to 2)
+    assert!(r.left[47999] > 0.99 && r.left[48010] < 0.01, "{} {}", r.left[47999], r.left[48010]);
+    assert!(r.left[24000 + 12000] > 1.2 && r.left[24000 + 12000] < 1.3, "{}", r.left[36000]);
 }

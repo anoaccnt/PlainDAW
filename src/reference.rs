@@ -372,8 +372,9 @@ too slow to play live still renders.
 
 A pattern is a file `score/NAME.pat`: one command a line, `TIME TARGET VERB …`, the time in beats
 from the pattern's start (decimals allowed, lines in any order). `length BEATS` on a line of its
-own gives the pattern's length; otherwise it ends where its last command ends. The song is the
-pattern `song`, played from beat 0.
+own gives the pattern's length, and cuts what sounds past it (notes, voices, recordings end
+there); otherwise it ends where its last command ends. The song is the pattern `song`, played
+from beat 0.
 
 - `TIME NODE note PITCH [vel V] [len BEATS]`: a note. PITCH is a name, `C4`, `F#2`, `Bb3` (C4 is
   middle C, note number 60), or a note number. vel 0 to 1 ({note_vel} if not said); len {note_len} beat if not said.
@@ -382,7 +383,7 @@ pattern `song`, played from beat 0.
   itself.
 - `TIME NODE feed "sounds/NAME.wav"`: sends the whole recording into NODE, one that takes sound
   (`in audio`), added to what the graph brings it, as it is: no command changes it (a pattern's
-  `transpose`, `vel` or `len` neither). A node that declares the sound (`sound`) plays it as an
+  `transpose` and `vel` neither); only where its pattern ends cuts it. A node that declares the sound (`sound`) plays it as an
   instrument instead (notes, pitches, slices).
 - `TIME NODE set KNOB VALUE`: the knob takes the value at once.
 - `TIME NODE ramp KNOB [FROM] -> TO over BEATS [linear|exp|smooth]`: the knob moves from FROM
