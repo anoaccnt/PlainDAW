@@ -1207,6 +1207,7 @@ impl eframe::App for App {
                         self.redo.clear();
                     }
                 }
+                Ask::Say(s) => self.status = s,
                 Ask::Turn { node, knob, value } => {
                     for p in self.player.iter().chain(&self.live) {
                         p.turn(&node, &knob, value);

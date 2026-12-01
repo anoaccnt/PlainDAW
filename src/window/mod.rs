@@ -57,6 +57,8 @@ pub enum Ask {
     Page(Page),
     /// An edit made in a view: its files rewritten (if they still hold what was drawn).
     Write(editing::Change),
+    /// Something to say in the bar.
+    Say(String),
     /// A knob being turned: heard at once while the song plays (written when the turn ends).
     Turn {
         node: String,

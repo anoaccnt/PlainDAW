@@ -3,8 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::project::{Project, OUT, SONG};
+use crate::project::{Project, CLOCK, OUT, SONG};
 use crate::score::{Shape, Verb};
+use crate::timeline::TempoMap;
 
 /// Where a node sits: its column (sound goes left to right) and its row in that column.
 #[derive(Debug, Clone, PartialEq)]
@@ -76,8 +77,10 @@ pub struct Block {
     pub beats: f64,
     /// The row it is drawn on: one for each pattern, in the order they first play.
     pub row: usize,
-    /// Its `play` line in the song.
+    /// Its line in the song: a `play`, or a `feed` (then its node is in `pattern`'s place, and
+    /// `feed` the recording).
     pub line: usize,
+    pub feed: Option<String>,
 }
 
 /// The patterns the song plays, each `play` a block.
@@ -88,11 +91,13 @@ pub fn song_blocks(p: &Project) -> Vec<Block> {
     let mut events: Vec<_> = song.events.iter().collect();
     events.sort_by(|a, b| a.time.total_cmp(&b.time));
     for ev in events {
-        let Verb::Play { len, .. } = &ev.verb else { continue };
-        if !p.patterns.contains_key(&ev.target) {
-            continue;
-        }
-        let one = len.unwrap_or_else(|| p.pattern_length(&ev.target, &mut Vec::new()).unwrap_or(0.0));
+        let (one, feed) = match &ev.verb {
+            Verb::Play { len, .. } if p.patterns.contains_key(&ev.target) => {
+                (len.unwrap_or_else(|| p.pattern_length(&ev.target, &mut Vec::new()).unwrap_or(0.0)), None)
+            }
+            Verb::Feed { path, from, len, .. } => (fed_beats(p, SONG, ev.time, path, *from, *len), Some(path.clone())),
+            _ => continue,
+        };
         let row = match rows.iter().position(|r| r == &ev.target) {
             Some(r) => r,
             None => {
@@ -100,9 +105,34 @@ pub fn song_blocks(p: &Project) -> Vec<Block> {
                 rows.len() - 1
             }
         };
-        out.push(Block { pattern: ev.target.clone(), beat: ev.time, beats: one, row, line: ev.line });
+        out.push(Block { pattern: ev.target.clone(), beat: ev.time, beats: one, row, line: ev.line, feed });
     }
     out
+}
+
+/// How many beats a recording fed at `beat` of a pattern sounds: its `len`, or what is left of it
+/// from `from`, at the pattern's tempo (its own tempo commands, else the song's; 120 if none).
+pub fn fed_beats(p: &Project, pattern: &str, beat: f64, path: &str, from: f64, len: Option<f64>) -> f64 {
+    if let Some(l) = len {
+        return l;
+    }
+    let seconds = p.fed.get(path).map_or(1.0, |s| (s.seconds() - from).max(0.0));
+    let tempos = |name: &str| -> Vec<(f64, f64)> {
+        let Some(pat) = p.patterns.get(name) else { return Vec::new() };
+        let mut t: Vec<(f64, f64)> = pat
+            .events
+            .iter()
+            .filter_map(|e| if let Verb::Tempo { bpm } = e.verb { (e.target == CLOCK).then_some((e.time, bpm)) } else { None })
+            .collect();
+        t.sort_by(|a, b| a.0.total_cmp(&b.0));
+        t
+    };
+    let mut changes = tempos(pattern);
+    if changes.is_empty() && pattern != SONG {
+        changes = tempos(SONG);
+    }
+    let map = TempoMap::new(&changes);
+    map.beat(map.seconds(beat) + seconds) - beat
 }
 
 /// Where in a pattern the song's playhead is, if it is in one of the pattern's blocks.
@@ -156,6 +186,8 @@ pub struct Play {
     pub target: String,
     pub is_pattern: bool,
     pub line: usize,
+    /// A `feed` line's recording (then `target` is the node it goes into).
+    pub feed: Option<String>,
 }
 
 /// A knob's changes in a pattern: (beat, over beats, from, to, shape); a `set` is over 0 beats.
@@ -179,7 +211,7 @@ pub fn pattern(p: &Project, name: &str) -> Drawn {
                     (None, true) => p.pattern_length(&ev.target, &mut Vec::new()).ok(),
                     (None, false) => None,
                 };
-                d.plays.push(Play { beat: ev.time, beats: one, target: ev.target.clone(), is_pattern, line: ev.line });
+                d.plays.push(Play { beat: ev.time, beats: one, target: ev.target.clone(), is_pattern, line: ev.line, feed: None });
             }
             Verb::Set { knob, value, .. } => {
                 lanes.entry((ev.target.clone(), knob.clone())).or_default().push((ev.time, 0.0, Some(*value), *value, Shape::Linear))
@@ -189,7 +221,14 @@ pub fn pattern(p: &Project, name: &str) -> Drawn {
             }
             Verb::Tempo { bpm } => d.tempos.push((ev.time, *bpm)),
             Verb::Bend { .. } => {} // (a named note's: shown in the code)
-            Verb::Feed { .. } => {} // (drawn in the next step)
+            Verb::Feed { path, from, len, .. } => d.plays.push(Play {
+                beat: ev.time,
+                beats: Some(fed_beats(p, name, ev.time, path, *from, *len)),
+                target: ev.target.clone(),
+                is_pattern: false,
+                line: ev.line,
+                feed: Some(path.clone()),
+            }),
         }
     }
     for ((node, knob), changes) in lanes {

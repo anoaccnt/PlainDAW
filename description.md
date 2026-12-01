@@ -70,7 +70,14 @@ The window, as the vision draws it:
   pitch, its right end lengthens it. A block of what it plays is a `play` line, edited as a note
   is, with no end to drag: a click on an empty spot of a row plays that row's pattern there (among
   that pattern's plays, in time, as a note goes among its instrument's); dragged, it moves in time
-  only (another pattern there: delete it, and click that pattern's row). The grid is quarter beats, half beats or beats, by
+  only (another pattern there: delete it, and click that pattern's row). A recording fed
+  (`feed`) is a block too, on its node's row, named by its file and as long as what is left of it
+  (or its `len`) at the pattern's tempo: moved, deleted, or fed again by a click on an empty spot
+  of the row. A song's sound dragged from Sounds onto a pattern (or the song along the bottom) is
+  fed there, at the beat it falls on: into the node of the row it falls on, if that row is fed
+  into, else into the instrument picked, if it takes sound (else the bar says to pick one); while
+  it is held over, a line and "fed into echo at beat 24" say where. Only the song's own sounds
+  (one from elsewhere goes into Sounds first). The grid is quarter beats, half beats or beats, by
   the zoom, or one picked in the right-click menu's Grid (1 beat to 1/16, thirds and sixths too:
   its ticks on the ruler), where Snap is turned off too (then to a hundredth of a beat). Delete (the pointer over one) or the right-click menu deletes a note or a block; the
   menu also copies its place (`score/bass.pat:12`), and a block's opens its pattern. The note or

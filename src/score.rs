@@ -199,7 +199,10 @@ pub fn parse_pattern(name: &str, file: &str, src: &str) -> Result<Pattern, Diag>
             return Err(err(w[0].0, "a command is `TIME TARGET VERB …`, as in `0 bass note C2`: the target is missing".into()));
         };
         let Some(&(verb_col, verb)) = w.get(2) else {
-            return Err(err(target_col, format!("what should `{target}` do? A verb is missing: note, play, feed, set, ramp, bend or tempo")));
+            return Err(err(
+                target_col,
+                format!("what should `{target}` do? A verb is missing: note, play, feed, set, ramp, bend or tempo"),
+            ));
         };
         // Options are `key value` pairs after the verb's own words.
         let options = |from: usize, allowed: &[&str]| -> Result<Vec<(String, f64, usize)>, Diag> {
