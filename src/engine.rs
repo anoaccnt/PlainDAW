@@ -733,6 +733,10 @@ pub struct Song {
     cpu: Vec<Duration>,
     /// Every sample timed (to measure), or one in 16 (playing).
     time_all: bool,
+    /// Sound from outside (the sound card's input, played live) for the next block: into which
+    /// node, and its two sides. Renders are never fed.
+    fed: Option<(usize, usize)>,
+    fed_sides: Box<[[f64; BLOCK]; 2]>,
 }
 
 impl Song {
@@ -779,6 +783,8 @@ impl Song {
             tempo: timeline.tempo,
             cpu: vec![Duration::ZERO; n],
             time_all: false,
+            fed: None,
+            fed_sides: Box::new([[0.0; BLOCK]; 2]),
         })
     }
 
@@ -827,6 +833,19 @@ impl Song {
     pub fn live(&mut self, node: &str, id: u64, note: Option<(f64, f64)>) -> bool {
         let Some(run) = self.runs.iter_mut().find(|r| r.def.name == node && r.def.plays_notes()) else { return false };
         run.live.push((id, note));
+        true
+    }
+
+    /// Sound from outside (the sound card's input, played live) into `node`, one that takes sound,
+    /// added to what the graph brings it over the next block (at most a block of it).
+    pub fn feed(&mut self, node: &str, left: &[f32], right: &[f32]) -> bool {
+        let Some(i) = self.runs.iter().position(|r| r.def.name == node && r.def.takes_audio()) else { return false };
+        let n = left.len().min(right.len()).min(BLOCK);
+        for j in 0..n {
+            self.fed_sides[0][j] = left[j] as f64;
+            self.fed_sides[1][j] = right[j] as f64;
+        }
+        self.fed = Some((i, n));
         true
     }
 
@@ -887,6 +906,12 @@ impl Song {
                     input[0] += v[0];
                     input[1] += v[1];
                 }
+                if let Some((to, len)) = self.fed {
+                    if to == i && j < len {
+                        input[0] += self.fed_sides[0][j];
+                        input[1] += self.fed_sides[1][j];
+                    }
+                }
                 let sides = self.runs[i].sides.len();
                 for s in 0..sides {
                     let mut sum = [0.0; 2];
@@ -923,6 +948,7 @@ impl Song {
             left[j] = l as f32;
             right[j] = r as f32;
         }
+        self.fed = None;
         self.pos += n as u64;
         self.clock += n as u64;
     }

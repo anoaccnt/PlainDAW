@@ -30,6 +30,10 @@ pub enum Said {
     Output(Option<String>),
     /// Another delay between a key pressed and its sound (ms, about).
     Delay(u32),
+    /// The sound card's input heard live through the instrument picked, or not.
+    Input(bool),
+    /// Another input to hear live: a device by name, or the system's.
+    InputDevice(Option<String>),
     /// What happened, for the bar.
     Status(String),
 }
@@ -49,6 +53,10 @@ pub struct Facts<'a> {
     pub midi: Vec<String>,
     /// The delay chosen between a key pressed and its sound (ms, about).
     pub delay: u32,
+    /// Whether the input is heard live, the one chosen (none: the system's), and the one heard.
+    pub input_on: bool,
+    pub input: Option<String>,
+    pub input_heard: Option<String>,
 }
 
 #[derive(Default)]
@@ -57,8 +65,9 @@ pub struct Menu {
     part: Part,
     /// The act whose key is being waited for.
     waiting: Option<Act>,
-    /// The sound devices, read when the Sound part is first shown.
+    /// The sound devices, read when the Sound part is first shown: outputs, and inputs.
     devices: Option<Vec<String>>,
+    inputs: Option<Vec<String>>,
 }
 
 impl Menu {
@@ -253,7 +262,7 @@ impl Menu {
             }
         }
         if ui.small_button("Look again").on_hover_text("the devices there are now").clicked() {
-            self.devices = None;
+            (self.devices, self.inputs) = (None, None);
         }
         ui.add_space(10.0);
         ui.label(egui::RichText::new("Delay playing live").strong().size(theme::BODY + 2.0)).on_hover_text(
@@ -267,6 +276,32 @@ impl Menu {
                 }
             }
         });
+        ui.add_space(10.0);
+        ui.label(egui::RichText::new("Input played live").strong().size(theme::BODY + 2.0)).on_hover_text(
+            "the sound card's input (a voice, a guitar) heard through the instrument picked, if it takes sound, as the keys \
+             play one that plays notes: only heard, nothing kept (Recording keeps it plain). Headphones: else the speakers \
+             come back in",
+        );
+        let mut on = facts.input_on;
+        if ui.checkbox(&mut on, "Heard through the instrument picked").changed() {
+            said.push(Said::Input(on));
+        }
+        let inputs = self.inputs.get_or_insert_with(crate::record::input_names).clone();
+        ui.horizontal_wrapped(|ui| {
+            if ui.selectable_label(facts.input.is_none(), "The system's").clicked() && facts.input.is_some() {
+                said.push(Said::InputDevice(None));
+            }
+            for d in inputs {
+                if ui.selectable_label(facts.input.as_deref() == Some(d.as_str()), d.as_str()).clicked()
+                    && facts.input.as_deref() != Some(d.as_str())
+                {
+                    said.push(Said::InputDevice(Some(d)));
+                }
+            }
+        });
+        if let Some(name) = &facts.input_heard {
+            ui.label(theme::quiet(format!("hearing {name}")));
+        }
         ui.add_space(10.0);
         ui.label(egui::RichText::new("MIDI keyboards").strong().size(theme::BODY + 2.0))
             .on_hover_text("each one plugged in plays the instrument picked, as the note keys do (found within seconds)");

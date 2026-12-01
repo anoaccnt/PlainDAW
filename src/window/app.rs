@@ -100,6 +100,12 @@ pub struct App {
     /// last looked for.
     midi: Option<(crate::midi::Keyboards, Receiver<crate::midi::Said>)>,
     midi_look: Instant,
+    /// Whether the sound card's input is heard live through the instrument picked (one that takes
+    /// sound; off at each start), the input listened to, and which player it was given to, for
+    /// which node.
+    input_on: bool,
+    listening: Option<crate::record::Listening>,
+    input_given: Option<(u64, String)>,
 }
 
 /// What holds a note: a note key (by its place in the layout), or a MIDI keyboard's key (by its
@@ -186,6 +192,9 @@ impl App {
             rendered: None,
             midi: None,
             midi_look: Instant::now(),
+            input_on: false,
+            listening: None,
+            input_given: None,
             options,
         };
         if app.has_song() {
@@ -241,6 +250,7 @@ impl App {
         self.hearing = None;
         self.release(|h| matches!(h, Held::Midi(_)));
         self.midi = None;
+        (self.input_on, self.listening, self.input_given) = (false, None, None);
         self.options.folder = PathBuf::new();
         self.project = None;
         self.mistakes.clear();
@@ -516,6 +526,9 @@ impl App {
             rendered: self.rendered.as_deref(),
             midi: self.midi.as_ref().map(|(k, _)| k.names()).unwrap_or_default(),
             delay: delay(),
+            input_on: self.input_on,
+            input: theme::setting("input").filter(|n| !n.is_empty()),
+            input_heard: self.listening.as_ref().map(|l| l.name.clone()),
         };
         for said in self.settings.show(ctx, &facts) {
             match said {
@@ -542,6 +555,16 @@ impl App {
                 Said::EndLink => self.set_link(None),
                 Said::Theme(c) => self.set_theme(ctx, c),
                 Said::Output(name) => self.set_output(name),
+                Said::Input(on) => self.input_on = on,
+                Said::InputDevice(name) => {
+                    if let Err(e) = theme::set_setting("input", name.as_deref().unwrap_or("")) {
+                        self.status = e;
+                    }
+                    (self.listening, self.input_given) = (None, None);
+                    for p in self.player.iter().chain(&self.live) {
+                        p.input(None);
+                    }
+                }
                 Said::Delay(ms) => {
                     if let Err(e) = theme::set_setting("delay", &ms.to_string()) {
                         self.status = e;
@@ -556,6 +579,8 @@ impl App {
     /// Another sound output (a device by name, or the system's default), kept: what plays stops.
     fn set_output(&mut self, name: Option<String>) {
         (self.player, self.live, self.preview, self.hearing) = (None, None, None, None);
+        // (the input again, at the new output's rate)
+        (self.listening, self.input_given) = (None, None);
         self.output = None; // (the old one lets the device go first)
         match player::open_with(OutputKind::Device(name.clone()), crate::engine::DEFAULT_RATE, delay()) {
             Ok(o) => {
@@ -610,7 +635,7 @@ impl App {
             }
         }
         // (the keys' own player goes when they have been quiet a while)
-        if self.live.is_some() && self.held.is_empty() && self.last_key.elapsed() > Duration::from_secs(10) {
+        if self.live.is_some() && self.held.is_empty() && self.input_given.is_none() && self.last_key.elapsed() > Duration::from_secs(10) {
             self.live = None;
         }
     }
@@ -627,7 +652,8 @@ impl App {
     fn set_lead(&self) {
         let Some(out) = &self.output else { return };
         let picked = self.node.as_ref().zip(self.project.as_ref()).is_some_and(|(n, p)| p.nodes.get(n).is_some_and(|d| d.plays_notes()));
-        out.ring.set_lead(if picked || self.live.is_some() { out.live_lead } else { out.ring.capacity() });
+        let live = picked || self.live.is_some() || self.input_given.is_some();
+        out.ring.set_lead(if live { out.live_lead } else { out.ring.capacity() });
     }
 
     /// The MIDI keyboards' notes, played as the note keys' are (from any page, whatever has the
@@ -665,18 +691,8 @@ impl App {
         if !(0.0..=127.0).contains(&pitch) {
             return;
         }
-        if self.player.is_none() && self.live.is_none() {
-            let Some(out) = &self.output else { return };
-            match Song::new(project, &Start::default(), None, out.rate) {
-                Ok(song) => {
-                    (self.preview, self.hearing) = (None, None);
-                    self.live = Some(Player::start(song.live_only(), Range { from: 0.0, to: None, looping: false }, out));
-                }
-                Err(e) => {
-                    self.status = e.to_string();
-                    return;
-                }
-            }
+        if !self.start_live() {
+            return;
         }
         self.next_live += 1;
         let id = (1u64 << 62) + self.next_live;
@@ -685,6 +701,76 @@ impl App {
         }
         self.held.push((by, id, node));
         self.last_key = Instant::now();
+    }
+
+    /// The keys' own player (the song's graph, none of its commands), started unless the song or
+    /// it plays already. Whether one plays now.
+    fn start_live(&mut self) -> bool {
+        if self.player.is_some() || self.live.is_some() {
+            return true;
+        }
+        let (Some(project), Some(out)) = (&self.project, &self.output) else { return false };
+        match Song::new(project, &Start::default(), None, out.rate) {
+            Ok(song) => {
+                (self.preview, self.hearing) = (None, None);
+                self.live = Some(Player::start(song.live_only(), Range { from: 0.0, to: None, looping: false }, out));
+                true
+            }
+            Err(e) => {
+                self.status = e.to_string();
+                false
+            }
+        }
+    }
+
+    /// The instrument picked, if it takes sound (where the input goes).
+    fn picked_takes_sound(&self) -> Option<String> {
+        let (node, project) = (self.node.as_ref()?, self.project.as_ref()?);
+        project.nodes.get(node).is_some_and(|d| d.takes_audio()).then(|| node.clone())
+    }
+
+    /// The sound card's input, while on: listened to, and given to the player playing (the song's,
+    /// else the keys' own, started for it), into the instrument picked if it takes sound. Not while
+    /// a sound is heard on its own (one player at a time).
+    fn input(&mut self) {
+        if !self.input_on {
+            if self.input_given.take().is_some() {
+                for p in self.player.iter().chain(&self.live) {
+                    p.input(None);
+                }
+            }
+            self.listening = None;
+            return;
+        }
+        if self.listening.is_none() {
+            let Some(rate) = self.output.as_ref().map(|o| o.rate) else { return };
+            let name = theme::setting("input").filter(|n| !n.is_empty());
+            match crate::record::Listening::start(name.as_deref(), rate, delay()) {
+                Ok(l) => self.listening = Some(l),
+                Err(e) => {
+                    self.status = e;
+                    self.input_on = false;
+                    return;
+                }
+            }
+            self.input_given = None;
+        }
+        let target = self.picked_takes_sound();
+        if target.is_some() && self.preview.is_none() && self.hearing.is_none() {
+            self.start_live();
+        }
+        let player = self.player.as_ref().or(self.live.as_ref());
+        let want = target.zip(player).map(|(node, p)| (p.id, node));
+        if want == self.input_given {
+            return;
+        }
+        for p in self.player.iter().chain(&self.live) {
+            p.input(None);
+        }
+        if let (Some((_, node)), Some(p), Some(l)) = (&want, player, &self.listening) {
+            p.input(Some(crate::player::LiveInput { node: node.clone(), ring: l.ring.clone(), cushion: l.cushion }));
+        }
+        self.input_given = want;
     }
 
     fn note_off(&mut self, by: Held) {
@@ -842,6 +928,20 @@ impl App {
             if ui.button("Menu").on_hover_text("the song rendered, its folder; the AI; the look, the sound, the keys").clicked() {
                 self.settings.open = !self.settings.open;
             }
+            if self.input_on {
+                let (said, tip) = match &self.input_given {
+                    Some((_, node)) => {
+                        (format!("input → {node}"), "the sound card's input, heard live through it (nothing kept): a click turns it off")
+                    }
+                    None => (
+                        "input".to_string(),
+                        "the sound card's input goes into the instrument picked: pick one that takes sound (a click turns it off)",
+                    ),
+                };
+                if ui.add(egui::Label::new(theme::quiet(said)).sense(egui::Sense::click())).on_hover_text(tip).clicked() {
+                    self.input_on = false;
+                }
+            }
             if let Some(f) = &self.link {
                 let name = f.file.file_name().unwrap_or_default().to_string_lossy().to_string();
                 let said = if f.busy() { "linked (running)" } else { "linked" };
@@ -951,6 +1051,7 @@ impl eframe::App for App {
         let heard = self.heard_file();
         self.editor.heard = self.heard_rows();
         let mut asks = Vec::new();
+        self.input();
         self.set_lead();
         self.midi(&ui.ctx().clone());
         self.keys(ui, &mut asks);

@@ -288,6 +288,62 @@ fn a_short_lead_plays_a_live_note_sooner() {
     assert!(short <= 480 + 2 * 64, "{short}");
 }
 
+fn through_fx(name: &str) -> PathBuf {
+    folder(
+        name,
+        &[
+            ("graph", "fx -> out\nkeys -> out\n"),
+            ("nodes/fx.node", "in audio\nout audio\nprocess {\n out = in * 0.5\n}\n"),
+            ("nodes/keys.node", "in notes\nout audio\nvoice {\n out = gate * 0.5\n}\n"),
+            ("score/song.pat", "length 1\n"),
+        ],
+    )
+}
+
+#[test]
+fn sound_from_outside_goes_into_a_node_that_takes_sound_for_one_block() {
+    let p = project(&through_fx("feed"));
+    let mut s = song(&p).live_only();
+    assert!(!s.feed("keys", &[1.0; 64], &[1.0; 64]), "keys takes no sound");
+    assert!(s.feed("fx", &[0.5; 64], &[-0.5; 64]));
+    let (mut l, mut r) = ([0f32; 64], [0f32; 64]);
+    s.render_block(&mut l, &mut r);
+    assert!(l.iter().all(|v| *v == 0.25) && r.iter().all(|v| *v == -0.25), "{l:?}");
+    // (a block only: then silence again)
+    s.render_block(&mut l, &mut r);
+    assert!(l.iter().chain(&r).all(|v| *v == 0.0));
+}
+
+#[test]
+fn a_player_hears_a_live_input_through_a_node_while_it_is_given() {
+    let p = project(&through_fx("input"));
+    let record = Arc::new(Mutex::new(Vec::new()));
+    let out = open(OutputKind::Null { paced: true, record: Some(record.clone()) }, 48000).unwrap();
+    let player = Player::start(song(&p).live_only(), Range { from: 0.0, to: None, looping: false }, &out);
+    // (a sound card's input, as its callback would: a block every 1.3 ms)
+    let ring = Arc::new(plaindaw::player::Ring::new(24000));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (r, s) = (ring.clone(), stop.clone());
+    let card = std::thread::spawn(move || {
+        while !s.load(std::sync::atomic::Ordering::Relaxed) {
+            for _ in 0..64 {
+                r.push([0.5, 0.5]);
+            }
+            std::thread::sleep(Duration::from_micros(1333));
+        }
+    });
+    player.input(Some(plaindaw::player::LiveInput { node: "fx".into(), ring, cushion: 128 }));
+    std::thread::sleep(Duration::from_millis(400));
+    let heard = record.lock().unwrap().iter().filter(|v| **v == 0.25).count();
+    assert!(heard > 10_000, "{heard}");
+    player.input(None);
+    std::thread::sleep(Duration::from_millis(300));
+    let n = record.lock().unwrap().len();
+    assert!(record.lock().unwrap()[n - 4000..].iter().all(|v| *v == 0.0));
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    card.join().unwrap();
+}
+
 #[test]
 fn the_playhead_waits_at_the_end_while_the_song_rings_out() {
     let dir = folder("ring", &starter::FILES);

@@ -50,6 +50,144 @@ pub fn input_names() -> Vec<String> {
     cpal::default_host().input_devices().map(|d| d.filter_map(|d| d.name().ok()).collect()).unwrap_or_default()
 }
 
+/// An input, by name, or the system's.
+fn input_device(name: Option<&str>) -> Result<cpal::Device, String> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let host = cpal::default_host();
+    match name {
+        None => host.default_input_device().ok_or_else(|| "there is no sound card input".to_string()),
+        Some(n) => host
+            .input_devices()
+            .map_err(|e| e.to_string())?
+            .find(|d| d.name().map(|x| x == n).unwrap_or(false))
+            .ok_or_else(|| format!("there is no input `{n}`")),
+    }
+}
+
+/// What an input gives, at another rate: each of its frames (two sides) in, the output's frames
+/// out, the line between two of its own read where each falls.
+pub struct Resampler {
+    /// Its samples for one of the output's.
+    step: f64,
+    /// Where the next output frame falls, from the last input frame.
+    at: f64,
+    last: [f32; 2],
+}
+
+impl Resampler {
+    pub fn new(from: u32, to: u32) -> Self {
+        Resampler { step: from as f64 / to.max(1) as f64, at: 1.0, last: [0.0; 2] }
+    }
+
+    pub fn take(&mut self, frame: [f32; 2], mut out: impl FnMut([f32; 2])) {
+        while self.at <= 1.0 {
+            let t = self.at as f32;
+            out([self.last[0] + (frame[0] - self.last[0]) * t, self.last[1] + (frame[1] - self.last[1]) * t]);
+            self.at += self.step;
+        }
+        self.at -= 1.0;
+        self.last = frame;
+    }
+}
+
+/// The input heard live (into an instrument that takes sound, as the keys play one that plays
+/// notes): its frames put in a ring at the output's rate as they come; nothing kept.
+pub struct Listening {
+    pub ring: Arc<crate::player::Ring>,
+    /// How much is kept in the ring before it is taken from.
+    pub cushion: usize,
+    pub name: String,
+    // (as the recorder's: it stays on the thread that made it)
+    _stream: cpal::Stream,
+}
+
+impl Listening {
+    /// Starts listening to an input, by name, or the system's, for an output at `rate`, its own
+    /// buffer about as short as the delay chosen asks.
+    pub fn start(name: Option<&str>, rate: u32, delay_ms: u32) -> Result<Listening, String> {
+        use cpal::traits::{DeviceTrait, StreamTrait};
+        let device = input_device(name)?;
+        let device_name = device.name().unwrap_or_else(|_| "the input".into());
+        // (at the output's rate if it can; one or two channels if it can)
+        let at_rate = device.supported_input_configs().ok().and_then(|configs| {
+            configs
+                .filter(|c| c.min_sample_rate().0 <= rate && rate <= c.max_sample_rate().0)
+                .min_by_key(|c| c.channels().abs_diff(2).min(c.channels().abs_diff(1)))
+                .map(|c| c.with_sample_rate(cpal::SampleRate(rate)))
+        });
+        let supported = match at_rate {
+            Some(c) => c,
+            None => device.default_input_config().map_err(|e| format!("{device_name} cannot be heard: {e}"))?,
+        };
+        let format = supported.sample_format();
+        let range = match supported.buffer_size() {
+            cpal::SupportedBufferSize::Range { min, max } => Some((*min, *max)),
+            cpal::SupportedBufferSize::Unknown => None,
+        };
+        let mut config: cpal::StreamConfig = supported.into();
+        let (from, channels) = (config.sample_rate.0, config.channels as usize);
+        let ring = Arc::new(crate::player::Ring::new(rate as usize / 2));
+
+        fn build<T: cpal::SizedSample + Send + 'static>(
+            device: &cpal::Device,
+            config: &cpal::StreamConfig,
+            channels: usize,
+            mut resampler: Resampler,
+            ring: Arc<crate::player::Ring>,
+        ) -> Result<cpal::Stream, cpal::BuildStreamError>
+        where
+            f32: cpal::FromSample<T>,
+        {
+            use cpal::Sample;
+            device.build_input_stream(
+                config,
+                move |data: &[T], _: &cpal::InputCallbackInfo| {
+                    for f in data.chunks_exact(channels.max(1)) {
+                        let l = f32::from_sample(f[0]);
+                        let r = if channels > 1 { f32::from_sample(f[1]) } else { l };
+                        // (a full ring: the player is not taking; what comes is let go)
+                        resampler.take([l, r], |frame| {
+                            ring.push(frame);
+                        });
+                    }
+                },
+                |e| eprintln!("sound card input: {e}"),
+                None,
+            )
+        }
+        use cpal::SampleFormat as F;
+        let open = |config: &cpal::StreamConfig| {
+            let (q, r) = (Resampler::new(from, rate), ring.clone());
+            match format {
+                F::F32 => build::<f32>(&device, config, channels, q, r),
+                F::F64 => build::<f64>(&device, config, channels, q, r),
+                F::I16 => build::<i16>(&device, config, channels, q, r),
+                F::I32 => build::<i32>(&device, config, channels, q, r),
+                F::U16 => build::<u16>(&device, config, channels, q, r),
+                F::U8 => build::<u8>(&device, config, channels, q, r),
+                F::I8 => build::<i8>(&device, config, channels, q, r),
+                other => Err(cpal::BuildStreamError::BackendSpecific {
+                    err: cpal::BackendSpecificError {
+                        description: format!("it gives samples as {other}, which PlainDAW does not read yet"),
+                    },
+                }),
+            }
+        };
+        let (_, buffer) = crate::player::halves(delay_ms, from);
+        config.buffer_size = cpal::BufferSize::Fixed(range.map_or(buffer, |(lo, hi)| buffer.clamp(lo, hi)));
+        // (its buffer's half kept in the ring; a twentieth of a second with the system's buffer)
+        let (stream, cushion) = match open(&config) {
+            Ok(s) => (s, (buffer as usize / 2).max(crate::engine::BLOCK * 2)),
+            Err(_) => {
+                config.buffer_size = cpal::BufferSize::Default;
+                (open(&config).map_err(|e| format!("{device_name} cannot be heard: {e}"))?, rate as usize / 20)
+            }
+        };
+        stream.play().map_err(|e| format!("{device_name} cannot be heard: {e}"))?;
+        Ok(Listening { ring, cushion, name: device_name, _stream: stream })
+    }
+}
+
 /// A recording going on: the input's sound kept on a tape.
 pub struct Recorder {
     tape: Arc<Mutex<Tape>>,
@@ -62,16 +200,8 @@ pub struct Recorder {
 impl Recorder {
     /// Starts recording from an input, by name, or the system's.
     pub fn start(name: Option<&str>) -> Result<Recorder, String> {
-        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-        let host = cpal::default_host();
-        let device = match name {
-            None => host.default_input_device().ok_or("there is no sound card input to record from")?,
-            Some(n) => host
-                .input_devices()
-                .map_err(|e| e.to_string())?
-                .find(|d| d.name().map(|x| x == n).unwrap_or(false))
-                .ok_or_else(|| format!("there is no input `{n}`"))?,
-        };
+        use cpal::traits::{DeviceTrait, StreamTrait};
+        let device = input_device(name)?;
         let device_name = device.name().unwrap_or_else(|_| "the input".into());
         let supported = device.default_input_config().map_err(|e| format!("{device_name} cannot record: {e}"))?;
         let format = supported.sample_format();
@@ -135,6 +265,30 @@ impl Recorder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resampler_gives_the_same_at_the_same_rate_and_the_line_between_at_another() {
+        let mut same = Resampler::new(48000, 48000);
+        let mut got = Vec::new();
+        for i in 0..4 {
+            same.take([i as f32, -(i as f32)], |f| got.push(f));
+        }
+        assert_eq!(got, vec![[0.0, -0.0], [1.0, -1.0], [2.0, -2.0], [3.0, -3.0]]);
+        // (from 24 kHz to 48: one between each two)
+        let mut up = Resampler::new(24000, 48000);
+        let mut got = Vec::new();
+        for i in 0..3 {
+            up.take([i as f32 * 2.0; 2], |f| got.push(f[0]));
+        }
+        assert_eq!(got, vec![0.0, 1.0, 2.0, 3.0, 4.0]);
+        // (44.1 kHz to 48: as many as the rates say, about)
+        let mut odd = Resampler::new(44100, 48000);
+        let mut n = 0;
+        for _ in 0..44100 {
+            odd.take([0.5; 2], |_| n += 1);
+        }
+        assert!((47999..=48001).contains(&n), "{n}");
+    }
 
     #[test]
     fn a_tape_keeps_two_sides_of_any_input() {

@@ -161,7 +161,7 @@ pub const DEFAULT_DELAY: u32 = 20;
 
 /// A delay's two halves, as samples: how far ahead the player renders while something can be
 /// played live, and the sound card's own buffer.
-fn halves(delay_ms: u32, rate: u32) -> (usize, u32) {
+pub fn halves(delay_ms: u32, rate: u32) -> (usize, u32) {
     let half = (rate as u64 * delay_ms.clamp(4, 200) as u64 / 2000) as usize;
     (half.max(BLOCK * 2), (half as u32).max(BLOCK as u32 * 2))
 }
@@ -337,7 +337,49 @@ pub enum Control {
         id: u64,
         note: Option<(f64, f64)>,
     },
+    /// The sound card's input played live into a node that takes sound, or (none) no longer.
+    Input(Option<LiveInput>),
     Stop,
+}
+
+/// Sound coming in live (the sound card's input), for a node that takes sound: a ring its
+/// callback fills, and how much it keeps in it before it is taken from (against the jitter of
+/// two sound cards' clocks).
+#[derive(Clone)]
+pub struct LiveInput {
+    pub node: String,
+    pub ring: Arc<Ring>,
+    pub cushion: usize,
+}
+
+/// Takes the next `n` samples of the input into `l` and `r` (silence while it is filling up
+/// again), dropping what has piled up beyond a few cushions (its clock a little faster). Whether
+/// it gave any.
+fn take_input(input: &LiveInput, primed: &mut bool, l: &mut [f32], r: &mut [f32]) -> bool {
+    let have = input.ring.len();
+    if have > input.cushion * 4 {
+        for _ in 0..have - input.cushion {
+            input.ring.pop();
+        }
+    }
+    if !*primed && input.ring.len() >= input.cushion {
+        *primed = true;
+    }
+    l.fill(0.0);
+    r.fill(0.0);
+    if !*primed {
+        return false;
+    }
+    for j in 0..l.len() {
+        match input.ring.pop() {
+            Some([a, b]) => (l[j], r[j]) = (a, b),
+            None => {
+                *primed = false;
+                break;
+            }
+        }
+    }
+    true
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -351,6 +393,8 @@ pub enum Event {
 }
 
 pub struct Player {
+    /// Apart from every other player (to tell whether the input was given to this one).
+    pub id: u64,
     control: Sender<Control>,
     pub events: Receiver<Event>,
     beat: Arc<AtomicU64>,
@@ -379,6 +423,7 @@ impl Player {
             let (mut l, mut r, mut ol, mut or) = ([0f32; BLOCK], [0f32; BLOCK], [0f32; BLOCK], [0f32; BLOCK]);
             let (tail, quiet_needed) = (10 * rate as u64, rate as u64 / 5);
             let mut quiet = 0u64;
+            let (mut input, mut primed, mut il, mut ir) = (None::<LiveInput>, false, [0f32; BLOCK], [0f32; BLOCK]);
             let (mut told_guard, mut told_underruns, mut since_told) = (0u64, 0u64, 0u64);
             let mut last_told: Option<std::time::Instant> = None; // (at most every 3 s: news, not a flood)
             loop {
@@ -399,6 +444,10 @@ impl Player {
                         song.live(&node, id, note);
                         continue;
                     }
+                    Ok(Control::Input(i)) => {
+                        (input, primed) = (i, false);
+                        continue;
+                    }
                     Ok(Control::Stop) | Err(TryRecvError::Disconnected) => return,
                     Err(TryRecvError::Empty) => {}
                 }
@@ -414,6 +463,11 @@ impl Player {
                         continue;
                     }
                     n = n.min(left as usize);
+                }
+                if let Some(i) = &input {
+                    if take_input(i, &mut primed, &mut il[..n], &mut ir[..n]) {
+                        song.feed(&i.node, &il[..n], &ir[..n]);
+                    }
                 }
                 song.render_block(&mut l[..n], &mut r[..n]);
                 if let Some((o, remaining)) = &mut old {
@@ -471,7 +525,8 @@ impl Player {
                 }
             }
         });
-        Player { control, events, beat, watched, thread: Some(thread) }
+        static PLAYERS: AtomicU64 = AtomicU64::new(0);
+        Player { id: PLAYERS.fetch_add(1, Ordering::Relaxed), control, events, beat, watched, thread: Some(thread) }
     }
 
     /// A knob turned: heard at once (until a command moves it), and the song starts with it.
@@ -482,6 +537,11 @@ impl Player {
     /// A note played live on `node`: started (pitch, velocity), or (none) ended.
     pub fn live(&self, node: &str, id: u64, note: Option<(f64, f64)>) {
         let _ = self.control.send(Control::Live { node: node.into(), id, note });
+    }
+
+    /// The sound card's input played live into a node that takes sound, or (none) no longer.
+    pub fn input(&self, input: Option<LiveInput>) {
+        let _ = self.control.send(Control::Input(input));
     }
 
     /// The knobs of `node` as its code hears them now (asked for from now on; none the first time).
