@@ -253,6 +253,41 @@ fn a_player_of_only_what_is_played_live() {
     assert!(tail && player.is_playing());
 }
 
+/// Samples heard between a live note sent and its sound, with the ring's lead at `lead`.
+fn heard_after(lead: Option<usize>) -> usize {
+    let dir = folder(
+        &format!("delay-{lead:?}"),
+        &[
+            ("graph", "keys -> out\n"),
+            ("nodes/keys.node", "in notes\nout audio\nvoice {\n out = gate * 0.5\n}\n"),
+            ("score/song.pat", "length 1\n"),
+        ],
+    );
+    let p = project(&dir);
+    let record = Arc::new(Mutex::new(Vec::new()));
+    let out = open(OutputKind::Null { paced: true, record: Some(record.clone()) }, 48000).unwrap();
+    if let Some(lead) = lead {
+        out.ring.set_lead(lead);
+    }
+    let player = Player::start(song(&p).live_only(), Range { from: 0.0, to: None, looping: false }, &out);
+    std::thread::sleep(Duration::from_millis(250));
+    let sent = record.lock().unwrap().len() / 2;
+    player.live("keys", 7, Some((60.0, 1.0)));
+    std::thread::sleep(Duration::from_millis(300));
+    let heard = record.lock().unwrap().chunks(2).position(|f| f[0] != 0.0).expect("the note is heard");
+    heard - sent
+}
+
+#[test]
+fn a_short_lead_plays_a_live_note_sooner() {
+    // (a tenth of a second at first: safe from hiccups)
+    let safe = heard_after(None);
+    assert!(safe > 4000, "{safe}");
+    // (20 ms, as the delay chosen by default: half of it the ring's lead)
+    let short = heard_after(Some(480));
+    assert!(short <= 480 + 2 * 64, "{short}");
+}
+
 #[test]
 fn the_playhead_waits_at_the_end_while_the_song_rings_out() {
     let dir = folder("ring", &starter::FILES);

@@ -28,9 +28,12 @@ Ctrl+Z, and said to the AI.
 
 ## Next
 
-- Less delay between a key pressed and its sound (the computer's keys, MIDI).
+- The voice played like the keys: the sound card's input goes into the instrument picked (one
+  that takes sound), live only, nothing written. Recording stays plain, as it is (a sound file,
+  no effects: an AI puts it through what sounded good); recording live through the instruments
+  is for later.
 
 ## Later, as the music asks for it
 
 - Tempo that ramps; sound that stretches with the tempo.
-- No outside plugins, no live audio (sound is recorded, then played).
+- No outside plugins.

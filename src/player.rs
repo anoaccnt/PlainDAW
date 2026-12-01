@@ -1,7 +1,10 @@
 //! Plays a song through the sound card, live.
 //!
 //! A render thread renders blocks into a ring; the sound card's callback only takes samples from
-//! it (it never waits, never allocates). Before the ring, a guard keeps live sound below full
+//! it (it never waits, never allocates). How far ahead it renders (the ring's lead) is the delay
+//! between something played and its sound: a tenth of a second while nothing is played live, safe
+//! from hiccups; the delay chosen (Menu → Sound) while the keys can play, the sound card's own
+//! buffer then about as short. Before the ring, a guard keeps live sound below full
 //! scale: renders are what the files say, the speakers are protected. A new version of the song
 //! can take over at the same beat, faded in over 20 ms.
 
@@ -14,11 +17,13 @@ use std::time::Duration;
 
 use crate::engine::{Song, BLOCK};
 
-/// A ring of stereo samples between one producer and one consumer.
+/// A ring of stereo samples between one producer and one consumer. The producer fills it up to
+/// its lead, not further: that much is rendered ahead of what is heard.
 pub struct Ring {
     slots: Box<[UnsafeCell<[f32; 2]>]>,
     written: AtomicUsize,
     read: AtomicUsize,
+    lead: AtomicUsize,
 }
 
 // One thread writes and one reads; each slot is handed over by the counters (release/acquire).
@@ -30,7 +35,24 @@ impl Ring {
             slots: (0..capacity.max(1)).map(|_| UnsafeCell::new([0.0; 2])).collect(),
             written: AtomicUsize::new(0),
             read: AtomicUsize::new(0),
+            lead: AtomicUsize::new(capacity.max(1)),
         }
+    }
+
+    /// How many samples ahead the producer renders: the whole ring at first.
+    pub fn lead(&self) -> usize {
+        self.lead.load(Ordering::Relaxed)
+    }
+
+    /// Another lead (at most the ring). A shorter one is reached as the samples already in it are
+    /// heard; nothing is skipped.
+    pub fn set_lead(&self, frames: usize) {
+        self.lead.store(frames.clamp(BLOCK, self.slots.len()), Ordering::Relaxed);
+    }
+
+    /// Whether the producer has rendered as far ahead as it should, for now.
+    pub fn ahead(&self) -> bool {
+        self.len() + BLOCK > self.lead()
     }
 
     pub fn capacity(&self) -> usize {
@@ -113,6 +135,8 @@ pub struct Output {
     pub name: String,
     pub rate: u32,
     pub ring: Arc<Ring>,
+    /// The ring's lead while something can be played live (the delay chosen, as samples).
+    pub live_lead: usize,
     /// Times the sound card asked for samples the ring did not have.
     pub underruns: Arc<AtomicU64>,
     _keep: Box<dyn std::any::Any>,
@@ -125,9 +149,21 @@ impl Drop for Output {
     }
 }
 
-/// About a tenth of a second between rendering and hearing.
+/// About a tenth of a second between rendering and hearing, at most.
 fn ring_for(rate: u32) -> Arc<Ring> {
     Arc::new(Ring::new((rate as usize / 10).max(BLOCK * 4)))
+}
+
+/// The delays there are to choose from, between a key pressed and its sound (ms, about): the
+/// shorter, the more a slow computer or a heavy song may crackle.
+pub const DELAYS: [u32; 4] = [10, 20, 50, 100];
+pub const DEFAULT_DELAY: u32 = 20;
+
+/// A delay's two halves, as samples: how far ahead the player renders while something can be
+/// played live, and the sound card's own buffer.
+fn halves(delay_ms: u32, rate: u32) -> (usize, u32) {
+    let half = (rate as u64 * delay_ms.clamp(4, 200) as u64 / 2000) as usize;
+    (half.max(BLOCK * 2), (half as u32).max(BLOCK as u32 * 2))
 }
 
 pub fn device_names() -> Vec<String> {
@@ -135,12 +171,19 @@ pub fn device_names() -> Vec<String> {
     cpal::default_host().output_devices().map(|d| d.filter_map(|d| d.name().ok()).collect()).unwrap_or_default()
 }
 
+/// The output, with the delay the program has by default.
 pub fn open(kind: OutputKind, null_rate: u32) -> Result<Output, String> {
+    open_with(kind, null_rate, DEFAULT_DELAY)
+}
+
+/// The output, with a delay (ms, about) between a key pressed and its sound while playing live.
+pub fn open_with(kind: OutputKind, null_rate: u32, delay_ms: u32) -> Result<Output, String> {
     let underruns = Arc::new(AtomicU64::new(0));
     let stop = Arc::new(AtomicBool::new(false));
     match kind {
         OutputKind::Null { paced, record } => {
             let ring = ring_for(null_rate);
+            let live_lead = halves(delay_ms, null_rate).0;
             let (r, u, s) = (ring.clone(), underruns.clone(), stop.clone());
             let block = Duration::from_secs_f64(BLOCK as f64 / null_rate as f64);
             let thread = std::thread::spawn(move || {
@@ -168,13 +211,13 @@ pub fn open(kind: OutputKind, null_rate: u32) -> Result<Output, String> {
                     }
                 }
             });
-            Ok(Output { name: "nowhere (null)".into(), rate: null_rate, ring, underruns, _keep: Box::new(Some(thread)), stop })
+            Ok(Output { name: "nowhere (null)".into(), rate: null_rate, ring, live_lead, underruns, _keep: Box::new(Some(thread)), stop })
         }
-        OutputKind::Device(name) => open_device(name, underruns, stop),
+        OutputKind::Device(name) => open_device(name, delay_ms, underruns, stop),
     }
 }
 
-fn open_device(name: Option<String>, underruns: Arc<AtomicU64>, stop: Arc<AtomicBool>) -> Result<Output, String> {
+fn open_device(name: Option<String>, delay_ms: u32, underruns: Arc<AtomicU64>, stop: Arc<AtomicBool>) -> Result<Output, String> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     let host = cpal::default_host();
     let device = match &name {
@@ -188,9 +231,14 @@ fn open_device(name: Option<String>, underruns: Arc<AtomicU64>, stop: Arc<Atomic
     let device_name = device.name().unwrap_or_else(|_| "the sound card".into());
     let supported = device.default_output_config().map_err(|e| format!("{device_name} cannot play: {e}"))?;
     let format = supported.sample_format();
-    let config: cpal::StreamConfig = supported.into();
+    let range = match supported.buffer_size() {
+        cpal::SupportedBufferSize::Range { min, max } => Some((*min, *max)),
+        cpal::SupportedBufferSize::Unknown => None,
+    };
+    let mut config: cpal::StreamConfig = supported.into();
     let rate = config.sample_rate.0;
     let ring = ring_for(rate);
+    let (live_lead, buffer) = halves(delay_ms, rate);
     let channels = config.channels as usize;
 
     fn build<T: cpal::SizedSample + cpal::FromSample<f32>>(
@@ -234,21 +282,33 @@ fn open_device(name: Option<String>, underruns: Arc<AtomicU64>, stop: Arc<Atomic
             None,
         )
     }
-    let (r, u) = (ring.clone(), underruns.clone());
     use cpal::SampleFormat as F;
-    let stream = match format {
-        F::F32 => build::<f32>(&device, &config, channels, r, u),
-        F::F64 => build::<f64>(&device, &config, channels, r, u),
-        F::I16 => build::<i16>(&device, &config, channels, r, u),
-        F::I32 => build::<i32>(&device, &config, channels, r, u),
-        F::U16 => build::<u16>(&device, &config, channels, r, u),
-        F::U8 => build::<u8>(&device, &config, channels, r, u),
-        F::I8 => build::<i8>(&device, &config, channels, r, u),
-        other => return Err(format!("{device_name} takes samples as {other}, which PlainDAW does not write yet")),
-    }
-    .map_err(|e| format!("{device_name} cannot play: {e}"))?;
+    let open = |config: &cpal::StreamConfig| {
+        let (r, u) = (ring.clone(), underruns.clone());
+        match format {
+            F::F32 => build::<f32>(&device, config, channels, r, u),
+            F::F64 => build::<f64>(&device, config, channels, r, u),
+            F::I16 => build::<i16>(&device, config, channels, r, u),
+            F::I32 => build::<i32>(&device, config, channels, r, u),
+            F::U16 => build::<u16>(&device, config, channels, r, u),
+            F::U8 => build::<u8>(&device, config, channels, r, u),
+            F::I8 => build::<i8>(&device, config, channels, r, u),
+            other => Err(cpal::BuildStreamError::BackendSpecific {
+                err: cpal::BackendSpecificError { description: format!("it takes samples as {other}, which PlainDAW does not write yet") },
+            }),
+        }
+    };
+    // The sound card's buffer about as short as the delay asks (the system's own, if it will not).
+    config.buffer_size = cpal::BufferSize::Fixed(range.map_or(buffer, |(lo, hi)| buffer.clamp(lo, hi)));
+    let stream = match open(&config) {
+        Ok(s) => s,
+        Err(_) => {
+            config.buffer_size = cpal::BufferSize::Default;
+            open(&config).map_err(|e| format!("{device_name} cannot play: {e}"))?
+        }
+    };
     stream.play().map_err(|e| format!("{device_name} cannot play: {e}"))?;
-    Ok(Output { name: device_name, rate, ring, underruns, _keep: Box::new(StreamHolder(stream)), stop })
+    Ok(Output { name: device_name, rate, ring, live_lead, underruns, _keep: Box::new(StreamHolder(stream)), stop })
 }
 
 // (cpal's stream is not Send on every system; it stays on the thread that opened it)
@@ -342,7 +402,7 @@ impl Player {
                     Ok(Control::Stop) | Err(TryRecvError::Disconnected) => return,
                     Err(TryRecvError::Empty) => {}
                 }
-                if ring.capacity() - ring.len() < BLOCK {
+                if ring.ahead() {
                     std::thread::sleep(Duration::from_millis(1));
                     continue;
                 }
@@ -433,7 +493,7 @@ impl Player {
         (!w.1.is_empty()).then(|| w.1.clone())
     }
 
-    /// The beat being rendered (heard about a tenth of a second later).
+    /// The beat being rendered (heard the ring's lead later).
     pub fn beat(&self) -> f64 {
         f64::from_bits(self.beat.load(Ordering::Relaxed))
     }
@@ -467,6 +527,8 @@ pub struct SoundPlayer {
     /// the output's makes.
     sent: Arc<AtomicU64>,
     step: f64,
+    /// The furthest it has said it is (an f64's bits): it never says less after.
+    said: AtomicU64,
 }
 
 impl SoundPlayer {
@@ -485,33 +547,40 @@ impl SoundPlayer {
                 a + (side.get(i + 1).copied().unwrap_or(0.0) - a) * f
             };
             while pos < left.len() as f64 && !s.load(Ordering::Relaxed) {
-                if ring.capacity() - ring.len() < BLOCK {
+                if ring.ahead() {
                     std::thread::sleep(Duration::from_millis(1));
                     continue;
                 }
+                // (up to its end, not past it)
                 for _ in 0..BLOCK {
+                    if pos >= left.len() as f64 {
+                        break;
+                    }
                     let (mut l, mut r) = (at(&left, pos), at(&right, pos));
                     guard.process(&mut l, &mut r);
                     ring.push([l, r]);
                     pos += step;
                 }
-                told.store(pos.to_bits(), Ordering::Relaxed);
+                told.store(pos.min(left.len() as f64).to_bits(), Ordering::Relaxed);
             }
             // (until what is sent has been heard)
             while !ring.is_empty() && !s.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(2));
             }
         });
-        SoundPlayer { stop, thread: Some(thread), ring: out.ring.clone(), sent, step }
+        SoundPlayer { stop, thread: Some(thread), ring: out.ring.clone(), sent, step, said: AtomicU64::new(0f64.to_bits()) }
     }
 
     pub fn is_playing(&self) -> bool {
         self.thread.as_ref().is_some_and(|t| !t.is_finished())
     }
 
-    /// Where it is: the sound's samples heard (those sent, less those still on their way).
+    /// Where it is: the sound's samples heard (those sent, less those still on their way). Never
+    /// back (while a block goes into the ring, the samples sent are counted only after).
     pub fn heard(&self) -> f64 {
-        (f64::from_bits(self.sent.load(Ordering::Relaxed)) - self.ring.len() as f64 * self.step).max(0.0)
+        let now = (f64::from_bits(self.sent.load(Ordering::Relaxed)) - self.ring.len() as f64 * self.step).max(0.0);
+        // (a positive f64's bits are in its order)
+        f64::from_bits(self.said.fetch_max(now.to_bits(), Ordering::Relaxed).max(now.to_bits()))
     }
 }
 
@@ -575,6 +644,34 @@ mod tests {
         assert!(ring.push([4.0, -4.0]));
         let rest: Vec<f32> = std::iter::from_fn(|| ring.pop()).map(|f| f[0]).collect();
         assert_eq!(rest, vec![1.0, 2.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn a_ring_is_filled_only_as_far_ahead_as_its_lead() {
+        let ring = Ring::new(BLOCK * 10);
+        assert_eq!(ring.lead(), BLOCK * 10);
+        ring.set_lead(BLOCK * 3);
+        let mut blocks = 0;
+        while !ring.ahead() {
+            for _ in 0..BLOCK {
+                ring.push([0.0; 2]);
+            }
+            blocks += 1;
+        }
+        assert_eq!(blocks, 3);
+        // (shorter than a block, or longer than the ring: held to them)
+        ring.set_lead(1);
+        assert_eq!(ring.lead(), BLOCK);
+        ring.set_lead(usize::MAX);
+        assert_eq!(ring.lead(), BLOCK * 10);
+    }
+
+    #[test]
+    fn a_delay_is_split_between_the_lead_and_the_sound_cards_buffer() {
+        assert_eq!(halves(20, 48000), (480, 480));
+        assert_eq!(halves(100, 48000), (2400, 2400));
+        // (never less than two blocks each)
+        assert_eq!(halves(1, 48000), (BLOCK * 2, BLOCK as u32 * 2));
     }
 
     #[test]

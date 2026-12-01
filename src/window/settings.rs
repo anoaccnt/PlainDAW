@@ -28,6 +28,8 @@ pub enum Said {
     Theme(theme::Choice),
     /// Another sound output: a device by name, or the system's default.
     Output(Option<String>),
+    /// Another delay between a key pressed and its sound (ms, about).
+    Delay(u32),
     /// What happened, for the bar.
     Status(String),
 }
@@ -45,6 +47,8 @@ pub struct Facts<'a> {
     pub rendered: Option<&'a str>,
     /// The MIDI keyboards listened to.
     pub midi: Vec<String>,
+    /// The delay chosen between a key pressed and its sound (ms, about).
+    pub delay: u32,
 }
 
 #[derive(Default)]
@@ -251,6 +255,18 @@ impl Menu {
         if ui.small_button("Look again").on_hover_text("the devices there are now").clicked() {
             self.devices = None;
         }
+        ui.add_space(10.0);
+        ui.label(egui::RichText::new("Delay playing live").strong().size(theme::BODY + 2.0)).on_hover_text(
+            "between a key pressed (or a MIDI key) and its sound, about, the system's own besides; shorter may crackle on a \
+             slower computer or with a heavy song",
+        );
+        ui.horizontal(|ui| {
+            for ms in crate::player::DELAYS {
+                if ui.selectable_label(facts.delay == ms, format!("{ms} ms")).clicked() && facts.delay != ms {
+                    said.push(Said::Delay(ms));
+                }
+            }
+        });
         ui.add_space(10.0);
         ui.label(egui::RichText::new("MIDI keyboards").strong().size(theme::BODY + 2.0))
             .on_hover_text("each one plugged in plays the instrument picked, as the note keys do (found within seconds)");

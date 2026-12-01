@@ -122,7 +122,7 @@ impl App {
         } else {
             OutputKind::Device(theme::setting("output").filter(|o| !o.is_empty()))
         };
-        let (output, output_note) = match player::open(kind, crate::engine::DEFAULT_RATE) {
+        let (output, output_note) = match player::open_with(kind, crate::engine::DEFAULT_RATE, delay()) {
             Ok(o) => {
                 let note = o.name.clone();
                 (Some(o), note)
@@ -515,6 +515,7 @@ impl App {
             rendering: self.rendering.is_some(),
             rendered: self.rendered.as_deref(),
             midi: self.midi.as_ref().map(|(k, _)| k.names()).unwrap_or_default(),
+            delay: delay(),
         };
         for said in self.settings.show(ctx, &facts) {
             match said {
@@ -541,6 +542,12 @@ impl App {
                 Said::EndLink => self.set_link(None),
                 Said::Theme(c) => self.set_theme(ctx, c),
                 Said::Output(name) => self.set_output(name),
+                Said::Delay(ms) => {
+                    if let Err(e) = theme::set_setting("delay", &ms.to_string()) {
+                        self.status = e;
+                    }
+                    self.set_output(theme::setting("output").filter(|o| !o.is_empty()));
+                }
                 Said::Status(s) => self.status = s,
             }
         }
@@ -550,7 +557,7 @@ impl App {
     fn set_output(&mut self, name: Option<String>) {
         (self.player, self.live, self.preview, self.hearing) = (None, None, None, None);
         self.output = None; // (the old one lets the device go first)
-        match player::open(OutputKind::Device(name.clone()), crate::engine::DEFAULT_RATE) {
+        match player::open_with(OutputKind::Device(name.clone()), crate::engine::DEFAULT_RATE, delay()) {
             Ok(o) => {
                 self.output_note = o.name.clone();
                 self.output = Some(o);
@@ -559,11 +566,14 @@ impl App {
                 }
             }
             Err(e) => {
-                self.status = e;
-                if let Ok(o) = player::open(OutputKind::Device(None), crate::engine::DEFAULT_RATE) {
+                // (the system's default instead, else nowhere: as when the window opened)
+                let fallback = player::open_with(OutputKind::Device(None), crate::engine::DEFAULT_RATE, delay())
+                    .or_else(|_| player::open(OutputKind::Null { paced: true, record: None }, crate::engine::DEFAULT_RATE));
+                if let Ok(o) = fallback {
                     self.output_note = o.name.clone();
                     self.output = Some(o);
                 }
+                self.status = e;
             }
         }
     }
@@ -609,6 +619,15 @@ impl App {
         self.octave = octave;
         let low = crate::score::note_name(((octave as i32 + 1) * 12) as f64);
         self.status = format!("the note keys: octave {octave} (from {low})");
+    }
+
+    /// How far ahead the sound is rendered: the delay chosen while something can be played live
+    /// (an instrument that plays notes is picked, or the keys' own player plays), else the safe
+    /// tenth of a second.
+    fn set_lead(&self) {
+        let Some(out) = &self.output else { return };
+        let picked = self.node.as_ref().zip(self.project.as_ref()).is_some_and(|(n, p)| p.nodes.get(n).is_some_and(|d| d.plays_notes()));
+        out.ring.set_lead(if picked || self.live.is_some() { out.live_lead } else { out.ring.capacity() });
     }
 
     /// The MIDI keyboards' notes, played as the note keys' are (from any page, whatever has the
@@ -911,6 +930,9 @@ impl eframe::App for App {
                     Event::Underruns(n, heavy) => {
                         let list: Vec<String> = heavy.iter().map(|(name, s)| format!("{name} {:.0}%", s * 100.0)).collect();
                         self.status = format!("the sound broke up ({n}): the time goes to {}", list.join(", "));
+                        if self.output.as_ref().is_some_and(|o| o.ring.lead() < o.ring.capacity()) {
+                            self.status.push_str(" (a longer delay, in Menu → Sound, may help)");
+                        }
                     }
                 }
             }
@@ -929,6 +951,7 @@ impl eframe::App for App {
         let heard = self.heard_file();
         self.editor.heard = self.heard_rows();
         let mut asks = Vec::new();
+        self.set_lead();
         self.midi(&ui.ctx().clone());
         self.keys(ui, &mut asks);
         let playhead = self.player.as_ref().map(|p| p.beat());
@@ -1076,6 +1099,11 @@ impl eframe::App for App {
         }
         self.after_frame(ui);
     }
+}
+
+/// The delay chosen between a key pressed and its sound (ms, about), kept next to the program.
+fn delay() -> u32 {
+    theme::setting("delay").and_then(|d| d.parse().ok()).filter(|d| player::DELAYS.contains(d)).unwrap_or(player::DEFAULT_DELAY)
 }
 
 /// The song as its files are saved, written as `render.wav` in its folder (as `plaindaw render .`):

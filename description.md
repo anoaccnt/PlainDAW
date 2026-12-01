@@ -248,7 +248,7 @@ a file with a mistake is reported while the last good version goes on playing.
   plays, the notes go into it; else a player of their own plays the song's graph with none of
   its commands (`Song::live_only`), only what the keys play going through the effects, and goes
   when the keys have been quiet ten seconds. Each note is told to the player at once and starts
-  at its next sample (the ring's tenth of a second after).
+  at its next sample, heard the delay chosen later (below).
 - **A MIDI keyboard plays the same way** (`midi.rs`, with midir: ALSA on Linux, WinMM on
   Windows): every MIDI input there is, listened to while a song is open, on any channel; a key
   plays the instrument picked at its own note number and how hard it was pressed (velocity / 127),
@@ -366,9 +366,19 @@ a file with a mistake is reported while the last good version goes on playing.
 - **Live sound is guarded, renders are not.** Before the sound card, a limiter keeps the sound
   below full scale (it acts at once, lets go over 100 ms, and is silent about nothing: the player
   says when it acted). A render is exactly what the files say.
-- **The sound card never waits.** A render thread fills a ring of a tenth of a second; the sound
-  card's callback only takes samples from it. When the ring runs dry, the player says so, with the
-  nodes that take the most time.
+- **The sound card never waits.** A render thread fills a ring; the sound card's callback only
+  takes samples from it. When the ring runs dry, the player says so, with the nodes that take the
+  most time (and, while the delay is short, that a longer one may help).
+- **The delay playing live is chosen** in Menu → Sound: 10, 20 (at first), 50 or 100 ms, about,
+  between a key (or a MIDI key) pressed and its sound; the system's own comes on top (PipeWire,
+  PulseAudio, Windows'). Half of it is how far ahead the player renders (the ring's lead), half
+  the sound card's own buffer (asked for when the output opens; the system's default if it will
+  not; on Linux cpal's default was another tenth of a second). The lead is that short only while
+  something can be played live: an instrument that plays notes picked, or the keys' own player
+  playing; else a tenth of a second, safe from hiccups. A shorter lead is reached as what is
+  already rendered is heard (nothing skipped); a longer one by rendering ahead. Kept as `delay` in
+  `settings.txt`; a change opens the output again (what plays stops). A sound heard on its own
+  stops at its end (no block of silence past it), and where it is never goes back.
 - **A new version fades in over 20 ms**, so a change heard while playing does not click.
 - **A sound looked at closer** (`analyse.rs`): `measure --partials` (the strongest frequencies
   from where it is loudest, a Hann window of 0.68 s, peaks found between bins by a parabola,
