@@ -1,4 +1,4 @@
-//! openDAW: a minimal, AI-friendly DAW. A project is plain files: instruments (nodes) that make
+//! PlainDAW: a minimal, AI-friendly DAW. A project is plain files: instruments (nodes) that make
 //! sound and commands (patterns) that say when; this crate checks, renders and measures them.
 
 // `!(a < b)` is meant: it is also true when a value is not a number, which must fail a check.

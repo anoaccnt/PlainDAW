@@ -235,7 +235,7 @@ mod tests {
     fn starter_project() -> Project {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("opendaw-editing-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("plaindaw-editing-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for (path, text) in starter::FILES.iter() {
             let full = dir.join(path);

@@ -1,4 +1,4 @@
-# openDAW
+# PlainDAW
 
 A minimal, AI-friendly DAW.
 

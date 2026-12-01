@@ -242,7 +242,7 @@ mod tests {
         // (one folder each: the tests run at the same time)
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("opendaw-layout-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("plaindaw-layout-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for (path, text) in starter::FILES.iter().chain(more) {
             let full = dir.join(path);

@@ -178,7 +178,7 @@ fn open_device(name: Option<String>, underruns: Arc<AtomicU64>, stop: Arc<Atomic
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     let host = cpal::default_host();
     let device = match &name {
-        None => host.default_output_device().ok_or("there is no sound card to play on (`opendaw play --null` plays nowhere)")?,
+        None => host.default_output_device().ok_or("there is no sound card to play on (`plaindaw play --null` plays nowhere)")?,
         Some(n) => host
             .output_devices()
             .map_err(|e| e.to_string())?
@@ -244,7 +244,7 @@ fn open_device(name: Option<String>, underruns: Arc<AtomicU64>, stop: Arc<Atomic
         F::U16 => build::<u16>(&device, &config, channels, r, u),
         F::U8 => build::<u8>(&device, &config, channels, r, u),
         F::I8 => build::<i8>(&device, &config, channels, r, u),
-        other => return Err(format!("{device_name} takes samples as {other}, which openDAW does not write yet")),
+        other => return Err(format!("{device_name} takes samples as {other}, which PlainDAW does not write yet")),
     }
     .map_err(|e| format!("{device_name} cannot play: {e}"))?;
     stream.play().map_err(|e| format!("{device_name} cannot play: {e}"))?;

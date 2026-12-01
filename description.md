@@ -4,25 +4,25 @@ What has been done. What is next is in [plan.md](plan.md); the direction is in [
 
 ## Where it stands
 
-A project is a folder of plain files, and one program, `opendaw`, that checks, renders, measures
+A project is a folder of plain files, and one program, `plaindaw`, that checks, renders, measures
 and plays it, and opens a window where the files are drawn. The files are written by hand or by
 an AI, and the window follows them; a few edits made in its views (notes, knobs, blocks) write
 them too, at once, not to compose there but to show an AI the details. An agent given only the
-files and `opendaw reference` makes songs with it start to end: what got in its way was put right
+files and `plaindaw reference` makes songs with it start to end: what got in its way was put right
 until nothing did.
 
 ```
-opendaw new song            a starter project: a short song using every kind of file
-opendaw check song          every file read; what is wrong, as file:line:col
-opendaw render song         the song as a WAV file
-opendaw measure song        length, peak, level, pitch, brightness, and what it costs to render
-opendaw measure song --notes        the notes heard; --over 4: a row for every 4 beats
-opendaw compare before.wav song     where an edit changed the sound, by beat
-opendaw play song --watch   through the sound card; a changed file takes over where it is
-opendaw tool …              normalize, reverse or cut a sound; quantize a pattern
-opendaw                     the window, on its start page (also a double-click)
-opendaw open song           the window, on a song
-opendaw reference [song]    how the files are written, and where the program and the song are
+plaindaw new song            a starter project: a short song using every kind of file
+plaindaw check song          every file read; what is wrong, as file:line:col
+plaindaw render song         the song as a WAV file
+plaindaw measure song        length, peak, level, pitch, brightness, and what it costs to render
+plaindaw measure song --notes        the notes heard; --over 4: a row for every 4 beats
+plaindaw compare before.wav song     where an edit changed the sound, by beat
+plaindaw play song --watch   through the sound card; a changed file takes over where it is
+plaindaw tool …              normalize, reverse or cut a sound; quantize a pattern
+plaindaw                     the window, on its start page (also a double-click)
+plaindaw open song           the window, on a song
+plaindaw reference [song]    how the files are written, and where the program and the song are
 ```
 
 The window opens on a start page when no song is given: the name, a line, and the songs in the
@@ -287,7 +287,7 @@ a file with a mistake is reported while the last good version goes on playing.
     what is recorded (kept in memory until it stops, so that the files do not change while it
     records) is a row in the sound editor, shown then, not saved until Save
     (`sounds/recording.wav`, then `recording-2.wav` …);
-  - a browser of the computer's sound files and openDAW files (`.node`, `.pat`, `.lib`: from
+  - a browser of the computer's sound files and PlainDAW files (`.node`, `.pat`, `.lib`: from
     another song), as svGUI's: folders that hold none hidden (found out in the background), a
     path to type, Up, favourite folders and files (`[*]`, kept in `favourites.txt` next to the
     program; shown by name, and names alike by as much of their path as tells them apart); a click plays a sound (read in the
@@ -321,8 +321,8 @@ a file with a mistake is reported while the last good version goes on playing.
   (a click shows what it answered), every file that changed, from anywhere (a click shows the
   lines, `- ` and `+ `, by their line numbers), the person's saves, the mistakes as they come
   and go; kept while the window is open, written nowhere. Under it a command line with the
-  linked file's commands (`ls`, `cat`, `opendaw check .` …), run in the song's folder.
-- **The AI does what the sound editor and its browser do, through commands:** `opendaw sounds`
+  linked file's commands (`ls`, `cat`, `plaindaw check .` …), run in the song's folder.
+- **The AI does what the sound editor and its browser do, through commands:** `plaindaw sounds`
   (the favourites), `sounds list`, `sounds find`, `measure FILE` (any of the kinds), `sounds add
   SONG FILE` (a sound, or a `.node`, `.pat` or `.lib`, into its folder), `tool cut|remove|silence|fade|gain|normalize|reverse`, and `tool mix A.wav B.wav …
   --at SECONDS… -o OUT.wav` (sounds added, each from its start: the rows, saved). Through the
@@ -402,7 +402,7 @@ a file with a mistake is reported while the last good version goes on playing.
   container that shares one folder, say), as svGUI's followed file. Menu, "Link a file…" (or
   `open --link FILE`) links any file, made if it is not there, saying at its top how it works; the
   song stays where it is. The AI adds a command, as in a terminal in the song's folder: `ls`,
-  `cat`, `cat > FILE <<'EOF'` (a file written whole), `rm`, `mv`, `cp`, `mkdir`, and `opendaw`
+  `cat`, `cat > FILE <<'EOF'` (a file written whole), `rm`, `mv`, `cp`, `mkdir`, and `plaindaw`
   with `check`, `render`, `measure`, `compare`, `tool`, `reference`, `help`. The window does it
   (the program's commands by running the program a second time, without a window), one at a time
   in the background, and puts what it printed right under it, fenced as `~~~answer`. The file is
@@ -410,7 +410,7 @@ a file with a mistake is reported while the last good version goes on playing.
   the window is opened again. It stays short: when the AI adds commands, those answered before are
   cleared away (it wrote after them, so it has read them). It is not a shell: only those commands,
   and no path leaves the song.
-- **The reference says where things are.** Handed to an AI (`opendaw reference [song]`, either
+- **The reference says where things are.** Handed to an AI (`plaindaw reference [song]`, either
   "Copy the reference"), it starts with the program's whole path (it is installed nowhere, so it
   must be run by its path) and the song's folder, or the songs folder, quoted as a terminal takes
   them; then how to work: by running commands in the song's folder, or, in a chat, by answering
@@ -430,7 +430,7 @@ score/NAME.pat   commands: TIME TARGET VERB …, times in beats; score/song.pat 
 The verbs are `note`, `play` (a voice of a node, or another pattern, repeated, cut or
 transposed), `set` and `ramp` (linear, exponential or smooth; values in beats or as they are),
 `bend` (a named note's) and `tempo` (sent to `clock`). The full text is
-`opendaw reference`.
+`plaindaw reference`.
 
 ## The code
 
@@ -495,9 +495,9 @@ a new version takes over where the old one was; the guard keeps loud sound below
 read-me (how to start, and how to work with an AI) and the licences of the libraries built in
 (`THIRD-PARTY-LICENSES.txt`, from the dependencies' own licence files):
 
-- `binaries/opendaw-linux-x86_64.tar.gz`: one file, linked against glibc 2.31 through Zig
+- `binaries/plaindaw-linux-x86_64.tar.gz`: one file, linked against glibc 2.31 through Zig
   (cargo-zigbuild), so it runs on distributions from 2020 on; it needs ALSA and OpenGL.
-- `binaries/opendaw-windows-x86_64.zip`: one file, cross-compiled with LLVM-MinGW (the Rust
+- `binaries/plaindaw-windows-x86_64.zip`: one file, cross-compiled with LLVM-MinGW (the Rust
   target `x86_64-pc-windows-gnullvm`); it needs only DLLs that come with Windows 10 and 11.
 
 The script checks each: the Linux program makes, checks and renders a song; the Windows program,

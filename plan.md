@@ -14,7 +14,7 @@ primitives for working on a window of samples: loops that run as the sound plays
 with Cranelift, the interpreter kept as the reference they match to the bit), and what an AI
 asked for after making a song with it (a cost guide, objects of a node's own, libraries, knob
 values in beats, transposed patterns), and making music with it (songs made by an
-agent with only the files and `opendaw reference`, start to end, until nothing got in its way).
+agent with only the files and `plaindaw reference`, start to end, until nothing got in its way).
 The language is as low-level as it can be: an agent writes it, and conveniences can come later, as
 libraries. The score stays a flat list of commands, so that the views can edit it line by line. The window has two pages, Song
 and Files; on Files a sound opens in a sound editor of rows (recordings, sounds from the computer)

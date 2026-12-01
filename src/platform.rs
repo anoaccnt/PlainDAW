@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 /// The program itself: its whole path.
 pub fn program() -> PathBuf {
-    std::env::current_exe().unwrap_or_else(|_| PathBuf::from(if cfg!(windows) { "opendaw.exe" } else { "opendaw" }))
+    std::env::current_exe().unwrap_or_else(|_| PathBuf::from(if cfg!(windows) { "plaindaw.exe" } else { "plaindaw" }))
 }
 
 /// The folder the program itself is in.

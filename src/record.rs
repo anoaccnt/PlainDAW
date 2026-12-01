@@ -107,7 +107,7 @@ impl Recorder {
             F::U16 => build::<u16>(&device, &config, t),
             F::U8 => build::<u8>(&device, &config, t),
             F::I8 => build::<i8>(&device, &config, t),
-            other => return Err(format!("{device_name} gives samples as {other}, which openDAW does not read yet")),
+            other => return Err(format!("{device_name} gives samples as {other}, which PlainDAW does not read yet")),
         }
         .map_err(|e| format!("{device_name} cannot record: {e}"))?;
         stream.play().map_err(|e| format!("{device_name} cannot record: {e}"))?;

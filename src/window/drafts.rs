@@ -286,7 +286,7 @@ mod tests {
     use super::*;
 
     fn place(name: &str) -> Drafts {
-        let dir = std::env::temp_dir().join(format!("opendaw-drafts-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("plaindaw-drafts-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         Drafts::at(&dir)
     }

@@ -1,4 +1,4 @@
-//! The `opendaw` program: check, render and measure a project folder.
+//! The `plaindaw` program: check, render and measure a project folder.
 
 // `!(a < b)` is meant: it is also true when a value is not a number.
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
@@ -6,38 +6,38 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use opendaw::engine::Rendered;
-use opendaw::engine::{render_with_cost, Request, Song, DEFAULT_RATE};
-use opendaw::listen;
-use opendaw::measure::measure;
-use opendaw::player::{self, Event, OutputKind, Player, Range};
-use opendaw::score::parse_pitch;
-use opendaw::timeline::Start;
-use opendaw::{project, reference, starter, wav};
+use plaindaw::engine::Rendered;
+use plaindaw::engine::{render_with_cost, Request, Song, DEFAULT_RATE};
+use plaindaw::listen;
+use plaindaw::measure::measure;
+use plaindaw::player::{self, Event, OutputKind, Player, Range};
+use plaindaw::score::parse_pitch;
+use plaindaw::timeline::Start;
+use plaindaw::{project, reference, starter, wav};
 
-const USAGE: &str = "opendaw: a minimal, AI-friendly DAW
+const USAGE: &str = "plaindaw: a minimal, AI-friendly DAW
 
-  opendaw                   (or a double-click) the window: your songs, a new one, any folder
+  plaindaw                   (or a double-click) the window: your songs, a new one, any folder
 
-  opendaw open FOLDER       the window: the project's files drawn, live, and played
-                            (--play to start at once; --screenshot FILE.png draws it to a file;
-                            --code or --view: every panel on its file as code, or drawn;
-                            --page song|files: the page it opens on;
-                            --link FILE: link a file, an AI's terminal in the song's folder;
-                            --theme soft|soft-dark|soft-light|sharp|sharp-dark|sharp-light)
-  opendaw new FOLDER        a starter project
-  opendaw check FOLDER      what is wrong in it, if anything
-  opendaw render FOLDER     the song as a WAV file (FOLDER/render.wav)
-  opendaw measure FOLDER    numbers about the sound: length, level, pitch, brightness
-  opendaw compare A B       where two versions differ (each a project folder or a WAV file)
-  opendaw play FOLDER       the song through the sound card (Ctrl+C stops)
-  opendaw devices           the sound card outputs there are
-  opendaw tool NAME FILE    an edit done once: normalize, reverse, cut, remove, silence, fade, gain or
-                            mix sounds;
-                            quantize a pattern
-  opendaw sounds            the favourite folders and files (the window's browser): list, find,
-                            hear (measure), copy one into a song (a sound, or a .node, .pat, .lib)
-  opendaw reference [FOLDER] how the files are written, and where this program and the song are
+  plaindaw open FOLDER       the window: the project's files drawn, live, and played
+                             (--play to start at once; --screenshot FILE.png draws it to a file;
+                             --code or --view: every panel on its file as code, or drawn;
+                             --page song|files: the page it opens on;
+                             --link FILE: link a file, an AI's terminal in the song's folder;
+                             --theme soft|soft-dark|soft-light|sharp|sharp-dark|sharp-light)
+  plaindaw new FOLDER        a starter project
+  plaindaw check FOLDER      what is wrong in it, if anything
+  plaindaw render FOLDER     the song as a WAV file (FOLDER/render.wav)
+  plaindaw measure FOLDER    numbers about the sound: length, level, pitch, brightness
+  plaindaw compare A B       where two versions differ (each a project folder or a WAV file)
+  plaindaw play FOLDER       the song through the sound card (Ctrl+C stops)
+  plaindaw devices           the sound card outputs there are
+  plaindaw tool NAME FILE    an edit done once: normalize, reverse, cut, remove, silence, fade, gain or
+                             mix sounds;
+                             quantize a pattern
+  plaindaw sounds            the favourite folders and files (the window's browser): list, find,
+                             hear (measure), copy one into a song (a sound, or a .node, .pat, .lib)
+  plaindaw reference [FOLDER] how the files are written, and where this program and the song are
 
 render and measure also take:
   --pattern NAME   a pattern instead of the song
@@ -57,15 +57,15 @@ render and measure also take:
   --samples FROM TO  measure: the samples from FROM to TO seconds, as numbers
 
 tools:
-  opendaw tool normalize SOUND.wav [--peak DB] [-o OUT.wav]    the loudest sample to DB (-1 if not said)
-  opendaw tool reverse SOUND.wav [-o OUT.wav]                  backwards
-  opendaw tool cut SOUND.wav --from SECONDS [--to SECONDS] [-o OUT.wav]      keep that part
-  opendaw tool remove SOUND.wav --from SECONDS --to SECONDS [-o OUT.wav]    take that part out
-  opendaw tool fade SOUND.wav [--in SECONDS] [--out SECONDS] [-o OUT.wav]    from silence, to silence
-  opendaw tool gain SOUND.wav --db DB [-o OUT.wav]                           louder, or quieter
-  opendaw tool silence SOUND.wav --from SECONDS --to SECONDS [-o OUT.wav]   that part silent, the rest in place
-  opendaw tool mix A.wav B.wav … [--at SECONDS…] -o OUT.wav                 added together, each from its start
-  opendaw tool quantize PATTERN.pat --grid BEATS [--strength 0..1]   times to the grid, in place
+  plaindaw tool normalize SOUND.wav [--peak DB] [-o OUT.wav]    the loudest sample to DB (-1 if not said)
+  plaindaw tool reverse SOUND.wav [-o OUT.wav]                  backwards
+  plaindaw tool cut SOUND.wav --from SECONDS [--to SECONDS] [-o OUT.wav]      keep that part
+  plaindaw tool remove SOUND.wav --from SECONDS --to SECONDS [-o OUT.wav]    take that part out
+  plaindaw tool fade SOUND.wav [--in SECONDS] [--out SECONDS] [-o OUT.wav]    from silence, to silence
+  plaindaw tool gain SOUND.wav --db DB [-o OUT.wav]                           louder, or quieter
+  plaindaw tool silence SOUND.wav --from SECONDS --to SECONDS [-o OUT.wav]   that part silent, the rest in place
+  plaindaw tool mix A.wav B.wav … [--at SECONDS…] -o OUT.wav                 added together, each from its start
+  plaindaw tool quantize PATTERN.pat --grid BEATS [--strength 0..1]   times to the grid, in place
   (a new sound goes next to the old one, as NAME-normalized.wav and so on, as 32-bit float)
 
 play also takes:
@@ -73,7 +73,7 @@ play also takes:
   --to BEAT        stop there (the end of the music if not said)
   --loop           from --from to --to, again and again
   --watch          play again when a file changes, from the beat it was at
-  --device NAME    an output by name (see `opendaw devices`)
+  --device NAME    an output by name (see `plaindaw devices`)
   --null           play nowhere, at the speed of a sound card
 ";
 
@@ -200,7 +200,7 @@ fn options(args: &[String]) -> Result<Options, String> {
                 let to = number(value()?, "--samples TO")?;
                 o.samples = Some((from, to));
             }
-            _ if a.starts_with('-') => return Err(format!("`{a}` is not an option (see `opendaw help`)")),
+            _ if a.starts_with('-') => return Err(format!("`{a}` is not an option (see `plaindaw help`)")),
             _ if folder.is_none() => folder = Some(PathBuf::from(a)),
             _ if o.other.is_none() => o.other = Some(PathBuf::from(a)),
             _ => return Err(format!("`{a}`: one folder at a time")),
@@ -236,7 +236,7 @@ fn load(folder: &Path) -> Result<project::Project, ExitCode> {
 fn request(o: &Options) -> Request {
     let start = match (o.note, &o.node, &o.pattern) {
         (Some(pitch), Some(node), _) => Start::Note { node: node.clone(), pitch, vel: o.vel, len: o.len },
-        (_, _, p) => Start::Pattern { name: p.clone().unwrap_or_else(|| opendaw::project::SONG.to_string()), tempo: o.tempo },
+        (_, _, p) => Start::Pattern { name: p.clone().unwrap_or_else(|| plaindaw::project::SONG.to_string()), tempo: o.tempo },
     };
     let tap = if o.note.is_none() { o.node.clone() } else { None };
     Request { start, tap, rate: o.rate, interpret: o.interpret, ..Request::default() }
@@ -247,12 +247,12 @@ fn main() -> ExitCode {
     let Some(command) = args.first() else {
         // Started with nothing to do (a double-click): the window, on its start page. Without a
         // desktop to show it on, what the program can do.
-        if !opendaw::platform::has_display() {
+        if !plaindaw::platform::has_display() {
             print!("{USAGE}");
             return ExitCode::from(2);
         }
-        opendaw::platform::let_go_of_own_console();
-        return match opendaw::window::open(opendaw::window::Options::default()) {
+        plaindaw::platform::let_go_of_own_console();
+        return match plaindaw::window::open(plaindaw::window::Options::default()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("the window could not open: {e}");
@@ -280,11 +280,11 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "new" => {
-            let Some(folder) = rest.first() else { return usage("opendaw new FOLDER: where should the project go?".into()) };
+            let Some(folder) = rest.first() else { return usage("plaindaw new FOLDER: where should the project go?".into()) };
             let folder = Path::new(folder);
             match starter::write(folder) {
                 Ok(()) => {
-                    println!("a new project in {}: try `opendaw render {}`", folder.display(), folder.display());
+                    println!("a new project in {}: try `plaindaw render {}`", folder.display(), folder.display());
                     ExitCode::SUCCESS
                 }
                 Err(e) => usage(e),
@@ -299,7 +299,7 @@ fn main() -> ExitCode {
                 Ok(p) => p,
                 Err(code) => return code,
             };
-            match opendaw::timeline::build(&p, &Start::default(), o.rate as f64) {
+            match plaindaw::timeline::build(&p, &Start::default(), o.rate as f64) {
                 Ok(t) => println!(
                     "no mistakes: {} node{}, {} pattern{}; the song is {} beats ({:.2} s before its tail)",
                     p.nodes.len(),
@@ -356,7 +356,7 @@ fn main() -> ExitCode {
                 eprintln!("warning: {w}");
             }
             if command == "measure" && (o.partials || o.decay || o.bands || o.samples.is_some()) {
-                use opendaw::analyse;
+                use plaindaw::analyse;
                 if o.partials {
                     println!("{}", if o.json { analyse::partials_json(&rendered) } else { analyse::partials_text(&rendered) });
                 }
@@ -451,7 +451,7 @@ fn main() -> ExitCode {
                 Err(e) => return usage(e),
             };
             let Some(other) = o.other.clone() else {
-                return usage("opendaw compare A B: two versions, each a project folder or a WAV file".into());
+                return usage("plaindaw compare A B: two versions, each a project folder or a WAV file".into());
             };
             let (a, b) = match (sound_of(&o.folder, &o), sound_of(&other, &o)) {
                 (Ok(a), Ok(b)) => (a, b),
@@ -471,7 +471,7 @@ fn main() -> ExitCode {
         "tool" => tool(rest),
         "sounds" => sounds(rest),
         "open" => {
-            let mut w = opendaw::window::Options::default();
+            let mut w = plaindaw::window::Options::default();
             let mut i = 0;
             while i < rest.len() {
                 let a = rest[i].as_str();
@@ -490,13 +490,13 @@ fn main() -> ExitCode {
                         None => return usage("--link FILE: which file?".into()),
                     },
                     "--page" => match value().as_deref() {
-                        Some("song") => w.page = opendaw::window::Page::Song,
-                        Some("files") => w.page = opendaw::window::Page::Files,
+                        Some("song") => w.page = plaindaw::window::Page::Song,
+                        Some("files") => w.page = plaindaw::window::Page::Files,
                         _ => return usage("--page is song or files".into()),
                     },
-                    "--code" => w.mode = Some(opendaw::window::Mode::Code),
-                    "--view" => w.mode = Some(opendaw::window::Mode::View),
-                    "--theme" => match value().as_deref().and_then(opendaw::window::theme::Choice::parse) {
+                    "--code" => w.mode = Some(plaindaw::window::Mode::Code),
+                    "--view" => w.mode = Some(plaindaw::window::Mode::View),
+                    "--theme" => match value().as_deref().and_then(plaindaw::window::theme::Choice::parse) {
                         Some(c) => w.theme = Some(c),
                         None => return usage(
                             "--theme is soft, soft-dark, soft-light, sharp, sharp-dark or sharp-light (without it, the one picked in the window)"
@@ -521,7 +521,7 @@ fn main() -> ExitCode {
             if !w.folder.as_os_str().is_empty() && !w.folder.is_dir() {
                 return usage(format!("{} is not a project folder", w.folder.display()));
             }
-            match opendaw::window::open(w) {
+            match plaindaw::window::open(w) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("the window could not open: {e}");
@@ -532,7 +532,7 @@ fn main() -> ExitCode {
         "devices" => {
             let names = player::device_names();
             if names.is_empty() {
-                println!("no sound card outputs (`opendaw play --null` plays nowhere)");
+                println!("no sound card outputs (`plaindaw play --null` plays nowhere)");
             }
             for n in names {
                 println!("{n}");
@@ -679,19 +679,19 @@ fn play(o: &Options) -> ExitCode {
 fn sound_of(path: &Path, o: &Options) -> Result<Rendered, ExitCode> {
     if path.is_dir() {
         let p = load(path)?;
-        return opendaw::engine::render(&p, &request(o)).map_err(|e| {
+        return plaindaw::engine::render(&p, &request(o)).map_err(|e| {
             eprintln!("{e}");
             ExitCode::from(1)
         });
     }
-    let (l, r, rate) = opendaw::sounds::decode(path).map_err(|e| {
+    let (l, r, rate) = plaindaw::sounds::decode(path).map_err(|e| {
         eprintln!("{} {e}", path.display());
         ExitCode::from(1)
     })?;
     Ok(Rendered::sound(l, r, rate))
 }
 
-/// `opendaw tool mix A.wav B.wav … [--at SECONDS…] -o OUT.wav`: sounds added together, each from its
+/// `plaindaw tool mix A.wav B.wav … [--at SECONDS…] -o OUT.wav`: sounds added together, each from its
 /// own start (the first's rate; the others brought to it).
 fn tool_mix(args: &[String]) -> ExitCode {
     let run = || -> Result<String, String> {
@@ -719,7 +719,7 @@ fn tool_mix(args: &[String]) -> ExitCode {
         }
         let out = out.ok_or("tool mix needs -o OUT.wav: where the mix goes")?;
         if files.len() < 2 {
-            return Err("tool mix adds two sounds or more: opendaw tool mix A.wav B.wav [--at 0 1.5] -o OUT.wav".into());
+            return Err("tool mix adds two sounds or more: plaindaw tool mix A.wav B.wav [--at 0 1.5] -o OUT.wav".into());
         }
         if !at.is_empty() && at.len() != files.len() {
             return Err(format!("--at gives each sound its start: {} sounds, {} starts", files.len(), at.len()));
@@ -727,18 +727,18 @@ fn tool_mix(args: &[String]) -> ExitCode {
         let mut sounds = Vec::new();
         let mut rate = 0;
         for f in &files {
-            let (l, r, from) = opendaw::sounds::decode(f).map_err(|e| format!("{} {e}", f.display()))?;
+            let (l, r, from) = plaindaw::sounds::decode(f).map_err(|e| format!("{} {e}", f.display()))?;
             if rate == 0 {
                 rate = from;
             }
-            sounds.push(opendaw::tools::resample(&l, &r, from, rate));
+            sounds.push(plaindaw::tools::resample(&l, &r, from, rate));
         }
         let parts: Vec<(&[f32], &[f32], usize)> = sounds
             .iter()
             .enumerate()
             .map(|(k, (l, r))| (l.as_slice(), r.as_slice(), (at.get(k).copied().unwrap_or(0.0).max(0.0) * rate as f64).round() as usize))
             .collect();
-        let (l, r) = opendaw::tools::mix(&parts);
+        let (l, r) = plaindaw::tools::mix(&parts);
         let sound = Rendered::sound(l, r, rate);
         wav::write(&out, &sound, 32).map_err(|e| e.to_string())?;
         Ok(format!("wrote {} ({:.3} s, {} sounds)", out.display(), sound.seconds(), files.len()))
@@ -755,10 +755,10 @@ fn tool_mix(args: &[String]) -> ExitCode {
     }
 }
 
-/// `opendaw sounds …`: the favourite folders and files, what they hold (sounds and openDAW files),
+/// `plaindaw sounds …`: the favourite folders and files, what they hold (sounds and PlainDAW files),
 /// and one copied into a song.
 fn sounds(args: &[String]) -> ExitCode {
-    use opendaw::sounds::{self as s, Favourites};
+    use plaindaw::sounds::{self as s, Favourites};
     let favourites = Favourites::here();
     let seconds = |p: &std::path::Path| s::seconds(p).map(|x| format!("  ({x:.2} s)")).unwrap_or_default();
     let run = || -> Result<String, String> {
@@ -784,7 +784,7 @@ fn sounds(args: &[String]) -> ExitCode {
                 Ok(out)
             }
             Some("list") => {
-                let dir = args.get(1).ok_or("opendaw sounds list FOLDER: which folder?")?;
+                let dir = args.get(1).ok_or("plaindaw sounds list FOLDER: which folder?")?;
                 let mut out = String::new();
                 for e in s::list(std::path::Path::new(dir))? {
                     if e.folder && !s::holds_files(&e.path, &mut 500) {
@@ -796,12 +796,12 @@ fn sounds(args: &[String]) -> ExitCode {
                         out.push_str(&format!("{}{}\n", e.path.display(), seconds(&e.path)));
                     }
                 }
-                Ok(if out.is_empty() { "(no sounds, openDAW files or folders in it)".into() } else { out })
+                Ok(if out.is_empty() { "(no sounds, PlainDAW files or folders in it)".into() } else { out })
             }
             Some("find") => {
                 let words: Vec<String> = args[1..].to_vec();
                 if words.is_empty() {
-                    return Err("opendaw sounds find WORD…: the words a file's name holds, as `kick 808`".into());
+                    return Err("plaindaw sounds find WORD…: the words a file's name holds, as `kick 808`".into());
                 }
                 let found = s::find(&favourites.paths, &words, 200);
                 if found.is_empty() {
@@ -812,14 +812,14 @@ fn sounds(args: &[String]) -> ExitCode {
             Some("add") => {
                 let (Some(song), Some(file)) = (args.get(1), args.get(2)) else {
                     return Err(
-                        "opendaw sounds add SONG FILE [--as NAME]: the song's folder, then the file (a sound, or a .node, .pat or .lib)"
+                        "plaindaw sounds add SONG FILE [--as NAME]: the song's folder, then the file (a sound, or a .node, .pat or .lib)"
                             .into(),
                     );
                 };
                 let name = match &args[3..] {
                     [] => None,
                     [k, v] if k == "--as" => Some(v.as_str()),
-                    _ => return Err("opendaw sounds add SONG FILE [--as NAME]".into()),
+                    _ => return Err("plaindaw sounds add SONG FILE [--as NAME]".into()),
                 };
                 let song = PathBuf::from(song);
                 if !song.join("graph").is_file() && !song.join("score").is_dir() {
@@ -832,7 +832,7 @@ fn sounds(args: &[String]) -> ExitCode {
                 Ok(format!("copied into {to}{} (a node plays it: sound NAME \"{to}\")", seconds(&song.join(&to))))
             }
             Some(other) => {
-                Err(format!("`opendaw sounds {other}`: the commands are `opendaw sounds`, `list FOLDER`, `find WORD…`, `add SONG FILE`"))
+                Err(format!("`plaindaw sounds {other}`: the commands are `plaindaw sounds`, `list FOLDER`, `find WORD…`, `add SONG FILE`"))
             }
         }
     };
@@ -858,7 +858,7 @@ fn tool(args: &[String]) -> ExitCode {
     }
     let (Some(name), Some(file)) = (args.first(), args.get(1)) else {
         return fail(
-            "opendaw tool NAME FILE: normalize, reverse, cut, remove, silence, fade, gain, mix or quantize (see `opendaw help`)".into(),
+            "plaindaw tool NAME FILE: normalize, reverse, cut, remove, silence, fade, gain, mix or quantize (see `plaindaw help`)".into(),
         );
     };
     let file = PathBuf::from(file);
@@ -895,10 +895,10 @@ fn tool(args: &[String]) -> ExitCode {
                 return Err("--grid is more than 0 beats, --strength from 0 to 1".into());
             }
             let text = std::fs::read_to_string(&file).map_err(|e| format!("{} could not be read: {e}", file.display()))?;
-            if let Err(d) = opendaw::score::parse_pattern("p", &file.display().to_string(), &text) {
+            if let Err(d) = plaindaw::score::parse_pattern("p", &file.display().to_string(), &text) {
                 return Err(format!("{d} (put it right before quantizing)"));
             }
-            let (new, moved) = opendaw::tools::quantize(&text, grid, strength);
+            let (new, moved) = plaindaw::tools::quantize(&text, grid, strength);
             std::fs::write(&file, new).map_err(|e| format!("{} could not be written: {e}", file.display()))?;
             return Ok(format!("{moved} command{} moved to the {grid}-beat grid in {}", if moved == 1 { "" } else { "s" }, file.display()));
         }
@@ -906,17 +906,17 @@ fn tool(args: &[String]) -> ExitCode {
         let suffix = match name.as_str() {
             "normalize" => {
                 let peak = num("peak")?.unwrap_or(-1.0);
-                opendaw::tools::normalize(&mut l, &mut r, peak);
+                plaindaw::tools::normalize(&mut l, &mut r, peak);
                 "normalized"
             }
             "reverse" => {
-                opendaw::tools::reverse(&mut l, &mut r);
+                plaindaw::tools::reverse(&mut l, &mut r);
                 "reversed"
             }
             "remove" => {
                 let from = num("from")?.ok_or("remove needs --from SECONDS and --to SECONDS")?;
                 let to = num("to")?.ok_or("remove needs --from SECONDS and --to SECONDS")?;
-                (l, r) = opendaw::tools::remove(&l, &r, rate, from, to)?;
+                (l, r) = plaindaw::tools::remove(&l, &r, rate, from, to)?;
                 "removed"
             }
             "silence" => {
@@ -924,7 +924,7 @@ fn tool(args: &[String]) -> ExitCode {
                 let to = num("to")?.ok_or("silence needs --from SECONDS and --to SECONDS")?;
                 let at = |s: f64| ((s.max(0.0) * rate as f64).round() as usize).min(l.len());
                 let (a, b) = (at(from), at(to));
-                opendaw::tools::silence(&mut l, &mut r, a, b);
+                plaindaw::tools::silence(&mut l, &mut r, a, b);
                 "silenced"
             }
             "fade" => {
@@ -934,20 +934,20 @@ fn tool(args: &[String]) -> ExitCode {
                 }
                 let n = l.len();
                 let samples = |s: f64| ((s.max(0.0) * rate as f64).round() as usize).min(n);
-                opendaw::tools::fade(&mut l, &mut r, 0, samples(fin), true);
+                plaindaw::tools::fade(&mut l, &mut r, 0, samples(fin), true);
                 let out = samples(fout);
-                opendaw::tools::fade(&mut l, &mut r, n - out, n, false);
+                plaindaw::tools::fade(&mut l, &mut r, n - out, n, false);
                 "faded"
             }
             "gain" => {
                 let db = num("db")?.ok_or("gain needs --db DB, as in --db -6")?;
                 let n = l.len();
-                opendaw::tools::gain(&mut l, &mut r, 0, n, db);
+                plaindaw::tools::gain(&mut l, &mut r, 0, n, db);
                 "gain"
             }
             _ => {
                 let from = num("from")?.ok_or("cut needs --from SECONDS")?;
-                (l, r) = opendaw::tools::cut(&l, &r, rate, from, num("to")?)?;
+                (l, r) = plaindaw::tools::cut(&l, &r, rate, from, num("to")?)?;
                 "cut"
             }
         };

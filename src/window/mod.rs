@@ -37,7 +37,7 @@ pub enum Ask {
     Stop,
     /// Play a sound file on its own (`Stop` stops it).
     Preview(PathBuf),
-    /// Copy a file from the computer into the song: a sound into `sounds/`, an openDAW file into
+    /// Copy a file from the computer into the song: a sound into `sounds/`, a PlainDAW file into
     /// its own folder.
     CopyIn(PathBuf),
     /// Edit a sound file (in the sound editor, on the Files page).
@@ -291,12 +291,12 @@ pub struct Options {
 pub fn open(options: Options) -> Result<(), String> {
     let (w, h) = options.size.unwrap_or((1400.0, 860.0));
     let title = match options.folder.file_name() {
-        Some(n) => format!("openDAW: {}", n.to_string_lossy()),
-        None => "openDAW".to_string(),
+        Some(n) => format!("PlainDAW: {}", n.to_string_lossy()),
+        None => "PlainDAW".to_string(),
     };
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([w, h]).with_title(title),
         ..Default::default()
     };
-    eframe::run_native("openDAW", native, Box::new(move |cc| Ok(Box::new(app::App::new(cc, options))))).map_err(|e| e.to_string())
+    eframe::run_native("PlainDAW", native, Box::new(move |cc| Ok(Box::new(app::App::new(cc, options))))).map_err(|e| e.to_string())
 }

@@ -1,4 +1,4 @@
-//! Sound files on the computer, and openDAW's own files (`.node`, `.pat`, `.lib`, as from another
+//! Sound files on the computer, and PlainDAW's own files (`.node`, `.pat`, `.lib`, as from another
 //! song): what a folder holds, a search, a file copied into a song (a sound into `sounds/`, the
 //! others into their own folders), and the favourite folders and files the person keeps (in a file
 //! next to the program, one path a line). An AI that has only the linked file sees the favourites
@@ -16,16 +16,16 @@ pub fn is_sound(path: &Path) -> bool {
     path.extension().and_then(|x| x.to_str()).is_some_and(|x| KINDS.iter().any(|k| x.eq_ignore_ascii_case(k)))
 }
 
-/// openDAW's own files, and the song's folder each kind goes in.
+/// PlainDAW's own files, and the song's folder each kind goes in.
 pub const OWN: [(&str, &str); 3] = [("node", "nodes"), ("pat", "score"), ("lib", "lib")];
 
-/// The song's folder an openDAW file goes in, when it is one.
+/// The song's folder a PlainDAW file goes in, when it is one.
 pub fn own_folder(path: &Path) -> Option<&'static str> {
     let x = path.extension()?.to_str()?;
     OWN.iter().find(|(k, _)| x.eq_ignore_ascii_case(k)).map(|(_, f)| *f)
 }
 
-/// What is shown and copied from the computer: sounds, and openDAW's own files.
+/// What is shown and copied from the computer: sounds, and PlainDAW's own files.
 pub fn is_wanted(path: &Path) -> bool {
     is_sound(path) || own_folder(path).is_some()
 }
@@ -124,7 +124,7 @@ pub struct Entry {
     pub folder: bool,
 }
 
-/// What a folder holds of interest: its folders, then its sound files and openDAW files, each by
+/// What a folder holds of interest: its folders, then its sound files and PlainDAW files, each by
 /// name (hidden ones left out).
 pub fn list(dir: &Path) -> Result<Vec<Entry>, String> {
     let entries = std::fs::read_dir(dir).map_err(|e| format!("{} could not be read: {e}", dir.display()))?;
@@ -144,7 +144,7 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>, String> {
     Ok(out)
 }
 
-/// Whether a sound file or an openDAW file lies somewhere below `dir`, looking at `budget`
+/// Whether a sound file or a PlainDAW file lies somewhere below `dir`, looking at `budget`
 /// folders' contents at most (when it runs out, it says yes: a folder is hidden only when it is
 /// known to hold none).
 pub fn holds_files(dir: &Path, budget: &mut usize) -> bool {
@@ -170,7 +170,7 @@ pub fn holds_files(dir: &Path, budget: &mut usize) -> bool {
     false
 }
 
-/// The sound files and openDAW files below `roots` whose names hold every one of `words` (any case), the nearest
+/// The sound files and PlainDAW files below `roots` whose names hold every one of `words` (any case), the nearest
 /// first, `most` at most (and no more than 20000 folders looked into).
 pub fn find(roots: &[PathBuf], words: &[String], most: usize) -> Vec<PathBuf> {
     let words: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
@@ -231,14 +231,14 @@ pub fn free_sound(song: &Path, name: &str) -> PathBuf {
 
 /// A file copied into the song, under its own name or `name`, one not taken: where it went, from
 /// the song's folder. A sound goes into `sounds/` (a WAV file as it is, any other kind decoded and
-/// written as 32-bit float WAV); an openDAW file into its own folder, as it is (only the file:
+/// written as 32-bit float WAV); a PlainDAW file into its own folder, as it is (only the file:
 /// what it uses, the person copies too).
 pub fn add(song: &Path, from: &Path, name: Option<&str>) -> Result<String, String> {
     if let Some(folder) = own_folder(from) {
         return add_own(song, from, name, folder);
     }
     if !is_sound(from) {
-        return Err(format!("{} is not a sound file ({}) or an openDAW file (.node, .pat, .lib)", from.display(), KINDS.join(", ")));
+        return Err(format!("{} is not a sound file ({}) or a PlainDAW file (.node, .pat, .lib)", from.display(), KINDS.join(", ")));
     }
     let name = match name {
         Some(n) => {
@@ -261,7 +261,7 @@ pub fn add(song: &Path, from: &Path, name: Option<&str>) -> Result<String, Strin
     Ok(to.strip_prefix(song).unwrap_or(&to).to_string_lossy().replace('\\', "/"))
 }
 
-/// An openDAW file copied into `folder` of the song, under a name the song can say (letters,
+/// A PlainDAW file copied into `folder` of the song, under a name the song can say (letters,
 /// digits, `_` and `-`, from a letter or `_`).
 fn add_own(song: &Path, from: &Path, name: Option<&str>, folder: &str) -> Result<String, String> {
     let x = from.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -330,8 +330,8 @@ impl Favourites {
             self.paths.retain(|p| p != path);
         }
         let mut text = String::from(
-            "# openDAW's favourite sound folders and files, one a line. The window shows them (beside the sound editor), and an AI\n\
-             # (`opendaw sounds`, or the linked file) sees them and nothing else of the computer.\n",
+            "# PlainDAW's favourite sound folders and files, one a line. The window shows them (beside the sound editor), and an AI\n\
+             # (`plaindaw sounds`, or the linked file) sees them and nothing else of the computer.\n",
         );
         for p in &self.paths {
             text.push_str(&p.to_string_lossy());
@@ -353,7 +353,7 @@ mod tests {
     use super::*;
 
     fn folder(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("opendaw-sounds-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("plaindaw-sounds-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -389,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn opendaw_files_are_listed_and_copied_as_they_are() {
+    fn plaindaw_files_are_listed_and_copied_as_they_are() {
         let d = folder("own");
         let (old, song) = (d.join("old-song"), d.join("song"));
         std::fs::create_dir_all(old.join("nodes")).unwrap();

@@ -2,10 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use opendaw::project::load;
-use opendaw::starter;
-use opendaw::window::layout::song_blocks;
-use opendaw::window::{draw_all, Ask, Cx};
+use plaindaw::project::load;
+use plaindaw::starter;
+use plaindaw::window::layout::song_blocks;
+use plaindaw::window::{draw_all, Ask, Cx};
 
 fn folder(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("window-{name}"));
@@ -89,7 +89,7 @@ fn odd_projects() {
 fn the_start_page() {
     // (it only reads: nothing is clicked, so nothing is made)
     let ctx = egui::Context::default();
-    let mut page = opendaw::window::start::StartPage::new();
+    let mut page = plaindaw::window::start::StartPage::new();
     for _ in 0..3 {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 800.0))),

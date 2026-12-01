@@ -2,11 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use opendaw::engine::{render, Rendered, Request, Song};
-use opendaw::measure::measure;
-use opendaw::project::{load, Project};
-use opendaw::starter;
-use opendaw::timeline::{build, Action, Start};
+use plaindaw::engine::{render, Rendered, Request, Song};
+use plaindaw::measure::measure;
+use plaindaw::project::{load, Project};
+use plaindaw::starter;
+use plaindaw::timeline::{build, Action, Start};
 
 fn folder(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
@@ -376,7 +376,7 @@ fn a_knob_can_be_given_beats() {
         ],
     );
     let a = song(&p);
-    let tempo = opendaw::timeline::TempoMap::new(&[(4.0, 60.0), (12.0, 90.0), (16.0, 240.0)]);
+    let tempo = plaindaw::timeline::TempoMap::new(&[(4.0, 60.0), (12.0, 90.0), (16.0, 240.0)]);
     let at = |beat: f64| a.left[(tempo.seconds(beat) * 48000.0) as usize + 10] as f64;
     let near = |x: f64, y: f64| (x - y).abs() < 1e-6;
     assert!(near(at(0.5), 0.3)); // its starting value
@@ -591,7 +591,7 @@ fn several_sounds_are_picked_as_they_play() {
 fn the_bassline_is_heard_note_for_note() {
     let p = project("hear-bass", &starter::FILES);
     let r = render(&p, &Request { tap: Some("bass".into()), ..Request::default() }).unwrap();
-    let heard = opendaw::listen::notes(&r);
+    let heard = plaindaw::listen::notes(&r);
     // bassline.pat: A1, A1, C2, A1 (straight after C2: heard by its pitch), F1, F1, G1, E1.
     let want = [(0.0, 33.0), (0.75, 33.0), (1.5, 36.0), (2.0, 33.0), (4.0, 29.0), (4.75, 29.0), (5.5, 31.0), (6.0, 28.0)];
     for (h, (beat, key)) in heard.iter().zip(want) {
@@ -610,10 +610,10 @@ fn a_comparison_finds_where_an_edit_took_effect() {
         .collect();
     let files: Vec<(&str, &str)> = moved.iter().map(|(p, t)| (*p, t.as_str())).collect();
     let after = song(&project("compare-b", &files));
-    let c = opendaw::listen::compare(&before, &after).unwrap();
+    let c = plaindaw::listen::compare(&before, &after).unwrap();
     assert!(!c.same);
     assert!((c.differences[0].from_beat - 16.0).abs() < 0.05, "{:?}", c.differences[0]);
-    assert!(opendaw::listen::compare(&before, &before).unwrap().same);
+    assert!(plaindaw::listen::compare(&before, &before).unwrap().same);
 }
 
 #[test]
@@ -979,7 +979,7 @@ fn a_song_is_read_as_an_edit_would_leave_it_with_nothing_written() {
     write(&dir, &files);
     let with = |changed: &[(&str, Option<&str>)]| {
         let changed: Vec<(String, Option<String>)> = changed.iter().map(|(r, t)| (r.to_string(), t.map(String::from))).collect();
-        opendaw::project::load_with(&dir, &changed)
+        plaindaw::project::load_with(&dir, &changed)
     };
     // The named note taken out: its bend names no note any more, a mistake.
     let e = with(&[("score/riff.pat", Some("length 4\n1 a bend 2\n"))]).unwrap_err();

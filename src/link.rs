@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 const ANSWER: &str = "~~~answer";
 const END: &str = "~~~";
 /// The commands the file takes.
-const COMMANDS: [&str; 8] = ["opendaw", "ls", "cat", "rm", "mv", "cp", "mkdir", "pwd"];
+const COMMANDS: [&str; 8] = ["plaindaw", "ls", "cat", "rm", "mv", "cp", "mkdir", "pwd"];
 /// The program's commands that run through the file (not those that play, or open a window).
 const PROGRAM: [&str; 8] = ["check", "render", "measure", "compare", "tool", "sounds", "reference", "help"];
 const LONGEST: Duration = Duration::from_secs(300);
@@ -29,29 +29,29 @@ const MOST: usize = 200_000;
 /// What the file says at its top, so that an AI needs nothing else.
 pub fn header() -> String {
     format!(
-        r#"# openDAW: a terminal in a song's folder
+        r#"# PlainDAW: a terminal in a song's folder
 
-This file is linked to the openDAW window that has a song open. Add a command at the end of this file, on a line of its own, as you would type it in a terminal in the song's folder, and save: the window runs it there and puts what it printed right under it, in a block that starts with `{ANSWER}`. Several commands added together run one after another. Wait for the answers before you add more: when you do, the commands answered before are cleared away, so the file stays short. No answer after a few seconds (a render takes longer): the window is closed or the file is not linked; ask the person.
+This file is linked to the PlainDAW window that has a song open. Add a command at the end of this file, on a line of its own, as you would type it in a terminal in the song's folder, and save: the window runs it there and puts what it printed right under it, in a block that starts with `{ANSWER}`. Several commands added together run one after another. Wait for the answers before you add more: when you do, the commands answered before are cleared away, so the file stays short. No answer after a few seconds (a render takes longer): the window is closed or the file is not linked; ask the person.
 
 The commands:
 
-    opendaw reference                  how a song's files are written: start here
-    ls  /  ls -R  /  ls FOLDER         the song's files
-    cat FILE                           a file
-    cat > FILE <<'EOF'                 write a file, whole: its lines follow, then a line EOF
+    plaindaw reference                  how a song's files are written: start here
+    ls  /  ls -R  /  ls FOLDER          the song's files
+    cat FILE                            a file
+    cat > FILE <<'EOF'                  write a file, whole: its lines follow, then a line EOF
     rm FILE  /  mv A B  /  cp A B  /  mkdir FOLDER
-    opendaw check .                    what is wrong in the song, if anything (`.` is the song)
-    opendaw render .                   the song, as render.wav
-    opendaw measure . --notes          the notes heard; `--node bass --note A1`: one instrument alone
-    opendaw compare render.wav old.wav where two versions differ
-    opendaw sounds                     the person's favourite folders and files
-    opendaw sounds find kick 808       sound files (and .node, .pat, .lib) there whose names hold the words
-    opendaw sounds list FOLDER         what a favourite folder holds
-    opendaw measure FILE               hear a sound file: its length, level, pitch, brightness
-    opendaw sounds add . FILE          a sound copied into the song's sounds/, as WAV (a .node, .pat or .lib into its folder)
-    opendaw help                       every command of the program
+    plaindaw check .                    what is wrong in the song, if anything (`.` is the song)
+    plaindaw render .                   the song, as render.wav
+    plaindaw measure . --notes          the notes heard; `--node bass --note A1`: one instrument alone
+    plaindaw compare render.wav old.wav where two versions differ
+    plaindaw sounds                     the person's favourite folders and files
+    plaindaw sounds find kick 808       sound files (and .node, .pat, .lib) there whose names hold the words
+    plaindaw sounds list FOLDER         what a favourite folder holds
+    plaindaw measure FILE               hear a sound file: its length, level, pitch, brightness
+    plaindaw sounds add . FILE          a sound copied into the song's sounds/, as WAV (a .node, .pat or .lib into its folder)
+    plaindaw help                       every command of the program
 
-Paths are inside the song's folder; `opendaw sounds`, `measure` and `compare` also read the favourite folders and files. The window plays every change to the song's files as soon as it is made. The person changes a few things in the window too (notes, knobs, blocks): an answer ends by saying what they changed since the one before. Read a file again before you write it whole.
+Paths are inside the song's folder; `plaindaw sounds`, `measure` and `compare` also read the favourite folders and files. The window plays every change to the song's files as soon as it is made. The person changes a few things in the window too (notes, knobs, blocks): an answer ends by saying what they changed since the one before. Read a file again before you write it whole.
 
 "#
     )
@@ -221,7 +221,7 @@ fn act(program: &Path, song: &Path, asked: &Asked, w: &[String]) -> Result<Strin
         |w: &[String]| -> Result<Vec<PathBuf>, String> { w.iter().filter(|a| !a.starts_with('-')).map(|a| inside(song, a)).collect() };
     let Some(command) = w.first() else { return Err("which command?".into()) };
     match command.as_str() {
-        "opendaw" => program_says(program, song, &w[1..]),
+        "plaindaw" => program_says(program, song, &w[1..]),
         "pwd" => Ok("(the song's folder)".into()),
         "ls" => {
             let deep = w.iter().any(|a| a.starts_with('-') && a.contains('R'));
@@ -326,10 +326,10 @@ fn paths_allowed(song: &Path, args: &[String], favourites: &crate::sounds::Favou
         if let Err(e) = inside(song, a) {
             // (a path from elsewhere that is not there: said as such, not as one outside the song)
             if reads && !the_song && !Path::new(a).exists() {
-                return Err(format!("there is no `{a}` (`opendaw sounds` lists the favourites)"));
+                return Err(format!("there is no `{a}` (`plaindaw sounds` lists the favourites)"));
             }
             if !reads || the_song || !favourites.allows(Path::new(a)) {
-                return Err(if reads && !the_song { format!("{e}, or in a favourite folder (`opendaw sounds` lists them)") } else { e });
+                return Err(if reads && !the_song { format!("{e}, or in a favourite folder (`plaindaw sounds` lists them)") } else { e });
             }
         }
     }
@@ -337,9 +337,9 @@ fn paths_allowed(song: &Path, args: &[String], favourites: &crate::sounds::Favou
 }
 
 fn program_says(program: &Path, song: &Path, args: &[String]) -> Result<String, String> {
-    let Some(command) = args.first() else { return Err("`opendaw` and then what? (`opendaw help` lists every command)".into()) };
+    let Some(command) = args.first() else { return Err("`plaindaw` and then what? (`plaindaw help` lists every command)".into()) };
     if !PROGRAM.contains(&command.as_str()) {
-        return Err(format!("`opendaw {command}` is not run here: {} are", PROGRAM.join(", ")));
+        return Err(format!("`plaindaw {command}` is not run here: {} are", PROGRAM.join(", ")));
     }
     if matches!(command.as_str(), "sounds" | "measure" | "compare") {
         paths_allowed(song, args, &crate::sounds::Favourites::here())?;
@@ -529,7 +529,7 @@ mod tests {
 
     #[test]
     fn favourite_sounds_are_read_and_nothing_else_outside() {
-        let d = std::env::temp_dir().join(format!("opendaw-link-fav-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("plaindaw-link-fav-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         for f in ["song", "lib", "private"] {
             std::fs::create_dir_all(d.join(f)).unwrap();
@@ -554,10 +554,10 @@ mod tests {
         assert!(ok(&["render", ".", "-o", &kick]).is_err());
         // A favourite folder whose name has spaces, quoted as a terminal takes it; one not there.
         std::fs::create_dir_all(d.join("lib/Cinematic Sounds/SFX")).unwrap();
-        let spaced = format!("opendaw sounds list \"{}\"", d.join("lib/Cinematic Sounds/SFX").display());
+        let spaced = format!("plaindaw sounds list \"{}\"", d.join("lib/Cinematic Sounds/SFX").display());
         let w = words(&spaced).unwrap();
         assert!(paths_allowed(&song, &w[1..], &fav).is_ok(), "{w:?}");
-        let gone = format!("opendaw sounds list \"{}\"", d.join("lib/Cinematic Sounds/NOPE").display());
+        let gone = format!("plaindaw sounds list \"{}\"", d.join("lib/Cinematic Sounds/NOPE").display());
         let e = paths_allowed(&song, &words(&gone).unwrap()[1..], &fav).unwrap_err();
         assert!(e.starts_with("there is no"), "{e}");
     }
@@ -570,15 +570,15 @@ mod tests {
 
     #[test]
     fn an_answer_goes_under_its_command() {
-        let text = format!("{}ls\ncat graph\nopendaw check .\n", header());
-        assert_eq!(pending(&text), [asked("ls"), asked("cat graph"), asked("opendaw check .")]);
+        let text = format!("{}ls\ncat graph\nplaindaw check .\n", header());
+        assert_eq!(pending(&text), [asked("ls"), asked("cat graph"), asked("plaindaw check .")]);
         assert!(pending(&header()).is_empty()); // (its examples are indented)
         let one = with_answer(&text, &asked("ls"), "graph\nnodes/\n").unwrap();
-        assert!(one.ends_with(&format!("ls\n{ANSWER}\ngraph\nnodes/\n{END}\ncat graph\nopendaw check .\n")), "{one}");
-        assert_eq!(pending(&one), [asked("cat graph"), asked("opendaw check .")]);
+        assert!(one.ends_with(&format!("ls\n{ANSWER}\ngraph\nnodes/\n{END}\ncat graph\nplaindaw check .\n")), "{one}");
+        assert_eq!(pending(&one), [asked("cat graph"), asked("plaindaw check .")]);
         // An answer holding the reference, fences, commands and all, is one answer.
         let two = with_answer(&one, &asked("cat graph"), &format!("```\nls\n```\n{}", crate::reference::reference())).unwrap();
-        assert_eq!(pending(&two), [asked("opendaw check .")]);
+        assert_eq!(pending(&two), [asked("plaindaw check .")]);
         assert_eq!(with_answer(&two, &asked("rm x"), ""), None);
     }
 
@@ -605,7 +605,7 @@ mod tests {
 
     #[test]
     fn words_as_a_terminal_splits_them() {
-        assert_eq!(words(r#"opendaw  render . -o "sounds/a b.wav""#).unwrap(), ["opendaw", "render", ".", "-o", "sounds/a b.wav"]);
+        assert_eq!(words(r#"plaindaw  render . -o "sounds/a b.wav""#).unwrap(), ["plaindaw", "render", ".", "-o", "sounds/a b.wav"]);
         assert_eq!(words("cat 'a b'").unwrap(), ["cat", "a b"]);
         assert!(words(r#"cat "x"#).is_err());
     }
@@ -618,7 +618,7 @@ mod tests {
         }
         assert_eq!(inside(song, "nodes/a.node").unwrap(), song.join("nodes/a.node"));
         let program = Path::new("/nowhere");
-        for line in ["cat /etc/passwd", "rm ../x", "opendaw render . -o /tmp/x.wav", "opendaw play .", "sh -c ls", "cat > /tmp/x <<EOF"] {
+        for line in ["cat /etc/passwd", "rm ../x", "plaindaw render . -o /tmp/x.wav", "plaindaw play .", "sh -c ls", "cat > /tmp/x <<EOF"] {
             let a = Asked { line: line.into(), text: Some(String::new()) };
             assert!(run(program, song, &a).starts_with("not run"), "{line}");
         }

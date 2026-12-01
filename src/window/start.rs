@@ -155,7 +155,7 @@ impl StartPage {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(32.0);
-                    ui.heading(egui::RichText::new("openDAW").size(30.0)).on_hover_text(
+                    ui.heading(egui::RichText::new("PlainDAW").size(30.0)).on_hover_text(
                         "A song is a folder of plain files: instruments that make sound (nodes) and commands that say what \
                          happens when (patterns). You write them, or your AI does, and the window plays every change.",
                     );
@@ -217,7 +217,7 @@ mod tests {
 
     #[test]
     fn new_songs_get_free_names_and_are_songs() {
-        let dir = std::env::temp_dir().join(format!("opendaw-start-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("plaindaw-start-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("song-1")).unwrap();
         assert_eq!(new_song_name(&dir), dir.join("song-2"));

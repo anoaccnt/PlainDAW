@@ -210,7 +210,7 @@ impl App {
         self.link = None;
         self.reload();
         let name = self.options.folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("openDAW: {name}")));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("PlainDAW: {name}")));
     }
 
     fn close_song(&mut self, ctx: &egui::Context) {
@@ -224,7 +224,7 @@ impl App {
         self.mistakes.clear();
         self.status.clear();
         self.link = None;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title("openDAW".into()));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title("PlainDAW".into()));
     }
 
     /// Links a file to the song (made if it is not there), or ends the link.
@@ -261,7 +261,7 @@ impl App {
             let r = ui.add(
                 egui::TextEdit::singleline(&mut typed)
                     .desired_width(560.0)
-                    .hint_text(theme::hint("the file's whole path, as /home/me/shared/opendaw.md")),
+                    .hint_text(theme::hint("the file's whole path, as /home/me/shared/plaindaw.md")),
             );
             link |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.horizontal(|ui| {
@@ -711,7 +711,7 @@ impl App {
         }
     }
 
-    /// A file from the computer copied into the song: a sound into its sounds, an openDAW file
+    /// A file from the computer copied into the song: a sound into its sounds, a PlainDAW file
     /// into its folder (only the file).
     fn copy_in(&mut self, path: &std::path::Path) {
         self.status = match crate::sounds::add(&self.options.folder, path, None) {

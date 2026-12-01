@@ -1,8 +1,8 @@
-//! `opendaw reference`: everything a person or an AI needs to write a project. The tables of
+//! `plaindaw reference`: everything a person or an AI needs to write a project. The tables of
 //! built-in values and functions come from the language itself, and every example in it is
 //! checked by the tests, so it says what the program does.
 //!
-//! Handed to an AI (`opendaw reference`, the window's "Copy the reference"), it starts with where
+//! Handed to an AI (`plaindaw reference`, the window's "Copy the reference"), it starts with where
 //! things are: the program is installed nowhere, so an AI must call it by its path, and must know
 //! which folder is the song.
 
@@ -35,9 +35,9 @@ fn whereabouts(program: &Path, song: Option<&Path>, songs: &Path) -> String {
     };
     format!(
         // (one line a paragraph: the paths make lines of any length)
-        r#"# Working on a song with openDAW
+        r#"# Working on a song with PlainDAW
 
-`opendaw`, wherever this reference says it, is this program: `{program}`. It is installed nowhere, so run it by that path: `{run} help`{powershell}.
+`plaindaw`, wherever this reference says it, is this program: `{program}`. It is installed nowhere, so run it by that path: `{run} help`{powershell}.
 
 {the_song} If these paths do not exist where you are (a container, another machine), the song is the folder you were given.
 
@@ -126,7 +126,7 @@ pub fn reference() -> String {
     let graph = format!("```\n{}```\n", starter::file("graph"));
     let functions: String = FUNCTIONS.iter().map(|(name, args, what)| format!("- `{name}({args})`: {what}\n")).collect();
     format!(
-        r#"# openDAW reference
+        r#"# PlainDAW reference
 
 A project is two kinds of things. **Instruments** (nodes) make and shape sound. **Commands**
 (patterns) say what happens, and when. Everything is a plain file in one folder:
@@ -140,10 +140,10 @@ my-song/
   lib/*.lib        code shared by nodes: functions and objects (any folder will do)
 ```
 
-Write the files, then: `opendaw check my-song`, `opendaw render my-song`, `opendaw measure my-song`.
+Write the files, then: `plaindaw check my-song`, `plaindaw render my-song`, `plaindaw measure my-song`.
 Mistakes come back as `file:line:column: what is wrong`. To check that a part is what it should
-be, listen to it: `opendaw measure my-song --node bass --notes` gives the notes heard;
-`opendaw compare` gives where an edit changed the sound.
+be, listen to it: `plaindaw measure my-song --node bass --notes` gives the notes heard;
+`plaindaw compare` gives where an edit changed the sound.
 
 ## The graph
 
@@ -341,7 +341,7 @@ A side input:
 {duck}
 ### Cost
 
-What a node costs is the time its code takes, every time it runs: `opendaw measure` gives it for
+What a node costs is the time its code takes, every time it runs: `plaindaw measure` gives it for
 each node, as a share of the time the sound lasts (100% is all of it: live, keep the whole song
 well below). Code runs this often each second, at 48000 samples a second:
 
@@ -434,19 +434,19 @@ Examples:
 
 ## The program
 
-- `opendaw new FOLDER`: a starter project (the examples above).
-- `opendaw check FOLDER`: reads every file and says what is wrong, every file's first mistake.
-- `opendaw render FOLDER [-o FILE.wav] [--pattern NAME] [--tempo BPM] [--node NAME] [--note PITCH [--len BEATS] [--vel V]] [--bits 16|24|32] [--rate HZ]`:
+- `plaindaw new FOLDER`: a starter project (the examples above).
+- `plaindaw check FOLDER`: reads every file and says what is wrong, every file's first mistake.
+- `plaindaw render FOLDER [-o FILE.wav] [--pattern NAME] [--tempo BPM] [--node NAME] [--note PITCH [--len BEATS] [--vel V]] [--bits 16|24|32] [--rate HZ]`:
   writes a WAV file (FOLDER/render.wav if not said; 32-bit float if not said). `--pattern` plays
   one pattern instead of the song, with its own commands only (the song's tempo and settings are
   in the song's commands: `--tempo` gives the tempo until a tempo command, 120 if not said);
   `--node` gives only that node's sound (in the song, or with `--note`, alone, playing one note).
 - Instruments run compiled to native code. `--interpret` (for render, measure, compare, play)
   runs them interpreted instead: the same sound to the bit, slower (a check, and the reference).
-- `opendaw measure FOLDER [the same choices] [--json]`: renders and gives numbers: length, peak,
+- `plaindaw measure FOLDER [the same choices] [--json]`: renders and gives numbers: length, peak,
   level, pitch, brightness, and the cost: how much of the time the sound lasts it took to render,
   in all and for each node (below 100% it can play live; keep it well below). A WAV file can be
-  measured too: `opendaw measure sounds/voice.wav`.
+  measured too: `plaindaw measure sounds/voice.wav`.
   - `--over BEATS`: a row for each stretch of that many beats (peak, level, brightness, pitch).
   - `--notes`: the notes heard, one after another, with their beat, pitch, level and length. A
     note is heard where the sound rises sharply or its pitch moves and stays moved; one at a time
@@ -462,10 +462,10 @@ Examples:
     at most at once): any analysis of your own, on a render or a sound, as text.
   `--over` takes any stretch (`--over 0.01`: 5 ms at 120 BPM). Each of these with `--json` too;
   through the linked file as well, on the song or on a favourite's sound file.
-- `opendaw compare A B`: where two versions differ, each a project folder (rendered now, with the
+- `plaindaw compare A B`: where two versions differ, each a project folder (rendered now, with the
   same choices as render) or a WAV file: by beat, with the level and brightness on each side. To
-  check an edit: `opendaw render song -o before.wav`, edit, `opendaw compare before.wav song`.
-- `opendaw tool normalize|reverse|cut|remove|silence|fade|gain SOUND.wav …`, `opendaw tool mix`, and `opendaw tool quantize
+  check an edit: `plaindaw render song -o before.wav`, edit, `plaindaw compare before.wav song`.
+- `plaindaw tool normalize|reverse|cut|remove|silence|fade|gain SOUND.wav …`, `plaindaw tool mix`, and `plaindaw tool quantize
   PATTERN.pat --grid BEATS [--strength 0..1]`: edits done once, offline. A sound is written next
   to the old one (`NAME-normalized.wav` and so on) unless `-o` says where; quantize rewrites the
   pattern's times in place and leaves the rest of each line as it was. `cut` keeps the part from
@@ -474,28 +474,28 @@ Examples:
   together, each from its start (to comp: the good parts of several sounds, as one); `fade` takes `--in SECONDS` (from
   silence at the start) and `--out SECONDS` (to silence at the end); `gain` takes `--db DB`;
   `normalize` takes `--peak DB` (-1 if not said).
-- `opendaw sounds`: the person's favourite folders and files (made favourites in the window, on
+- `plaindaw sounds`: the person's favourite folders and files (made favourites in the window, on
   its Files page, where the person also records and edits): the sounds you may pick from, and
-  openDAW files (`.node`, `.pat`, `.lib`, as from another song), outside the song. When there are
-  none, ask the person to make their sample folders favourites. `opendaw sounds find WORD…` gives
-  the files there whose names hold every word (`find kick 808`); `opendaw sounds list FOLDER` what
-  a folder holds (folders, sound files with their lengths, openDAW files); `opendaw measure FILE`
-  hears a sound (WAV, AIFF, FLAC, MP3, OGG); `opendaw sounds add SONG FILE [--as NAME]` copies one
+  PlainDAW files (`.node`, `.pat`, `.lib`, as from another song), outside the song. When there are
+  none, ask the person to make their sample folders favourites. `plaindaw sounds find WORD…` gives
+  the files there whose names hold every word (`find kick 808`); `plaindaw sounds list FOLDER` what
+  a folder holds (folders, sound files with their lengths, PlainDAW files); `plaindaw measure FILE`
+  hears a sound (WAV, AIFF, FLAC, MP3, OGG); `plaindaw sounds add SONG FILE [--as NAME]` copies one
   into the song, under a name not taken (the answer says which): a sound into `sounds/` (as WAV),
   for a node's `sound`; a `.node` into `nodes/`, a `.pat` into `score/`, a `.lib` into `lib/`, as
   it is. Only that file: what it uses (libraries, sounds, nodes) is copied the same way, if
   wanted.
-- `opendaw play FOLDER [--pattern NAME] [--tempo BPM] [--node NAME] [--from BEAT] [--to BEAT] [--loop] [--watch] [--device NAME] [--null]`:
+- `plaindaw play FOLDER [--pattern NAME] [--tempo BPM] [--node NAME] [--from BEAT] [--to BEAT] [--loop] [--watch] [--device NAME] [--null]`:
   plays through the sound card. `--watch` plays the new version whenever a file changes, from the
   beat it was at; while the files have a mistake, it says so and the last good version goes on.
-  `--null` plays nowhere (for a machine without a sound card). `opendaw devices` lists the outputs.
-- `opendaw` alone (or a double-click on the program): the window, on its start page: the songs in
+  `--null` plays nowhere (for a machine without a sound card). `plaindaw devices` lists the outputs.
+- `plaindaw` alone (or a double-click on the program): the window, on its start page: the songs in
   the `songs` folder next to the program, a new one, any other folder.
-- `opendaw open FOLDER [--play] [--from BEAT] [--pattern NAME] [--node NAME] [--code|--view] [--theme soft|sharp|soft-dark|soft-light|sharp-dark|sharp-light] [--link FILE]`:
+- `plaindaw open FOLDER [--play] [--from BEAT] [--pattern NAME] [--node NAME] [--code|--view] [--theme soft|sharp|soft-dark|soft-light|sharp-dark|sharp-light] [--link FILE]`:
   the window, the files drawn and played, again whenever one changes. `--screenshot FILE.png` draws
   the window to a file and closes: a way to look at the views without a screen. `--link FILE`
   links a file to the song: a terminal in its folder for an AI that has only that file.
-- `opendaw reference [FOLDER]`: this text (with where the program and the song are).
+- `plaindaw reference [FOLDER]`: this text (with where the program and the song are).
 "#,
         graph = graph,
         voice = table(Kind::Voice),
@@ -549,12 +549,12 @@ mod tests {
     /// An AI is told the program and the song by their whole paths, quoted, spaces and all.
     #[test]
     fn says_where_things_are() {
-        let program = Path::new("/home/a b/opendaw/opendaw");
-        let text = whereabouts(program, Some(Path::new("/home/a b/opendaw/songs/song-1")), Path::new("/x"));
-        assert!(text.contains(r#"`"/home/a b/opendaw/opendaw" check "/home/a b/opendaw/songs/song-1"`"#), "{text}");
-        assert!(text.contains("The song is the folder `/home/a b/opendaw/songs/song-1`"));
-        let text = whereabouts(program, None, Path::new("/home/a b/opendaw/songs"));
-        assert!(text.contains(r#"new "/home/a b/opendaw/songs/NAME""#), "{text}");
+        let program = Path::new("/home/a b/plaindaw/plaindaw");
+        let text = whereabouts(program, Some(Path::new("/home/a b/plaindaw/songs/song-1")), Path::new("/x"));
+        assert!(text.contains(r#"`"/home/a b/plaindaw/plaindaw" check "/home/a b/plaindaw/songs/song-1"`"#), "{text}");
+        assert!(text.contains("The song is the folder `/home/a b/plaindaw/songs/song-1`"));
+        let text = whereabouts(program, None, Path::new("/home/a b/plaindaw/songs"));
+        assert!(text.contains(r#"new "/home/a b/plaindaw/songs/NAME""#), "{text}");
     }
 
     #[test]

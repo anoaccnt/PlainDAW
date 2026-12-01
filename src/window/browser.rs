@@ -1,9 +1,9 @@
-//! The browser of the computer's sound files and openDAW files (`.node`, `.pat`, `.lib`: from
+//! The browser of the computer's sound files and PlainDAW files (`.node`, `.pat`, `.lib`: from
 //! other songs), at the side of the Files page, as svGUI's. Folders that hold none are hidden
 //! (found out in the background); a path can be typed; folders and
 //! files can be made favourites (kept next to the program: an AI sees them, and nothing else of the
 //! computer). A click plays a sound (again, stops it); a double-click, the button, or dragging it onto the song's
-//! files copies it into the song (a sound into `sounds/`, an openDAW file into its own folder, only
+//! files copies it into the song (a sound into `sounds/`, a PlainDAW file into its own folder, only
 //! the file); a sound dragged onto the sound editor is a row. It only reads: the one thing it
 //! writes is the copy, in the song.
 
@@ -16,7 +16,7 @@ use crate::sounds::{self, Entry, Favourites};
 
 /// What the background finds out about a folder's entries.
 enum Found {
-    /// Whether a folder holds a sound or an openDAW file somewhere below it.
+    /// Whether a folder holds a sound or a PlainDAW file somewhere below it.
     Holds(PathBuf, bool),
     /// How long a sound file lasts.
     Lasts(PathBuf, f64),

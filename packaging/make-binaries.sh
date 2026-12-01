@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the program for Linux x86_64 and Windows x86_64, checks each, and packs them in binaries/:
-#   binaries/opendaw-linux-x86_64.tar.gz    the program, for glibc 2.31 and newer
-#   binaries/opendaw-windows-x86_64.zip     the program, for 64-bit Windows 10 and 11
+#   binaries/plaindaw-linux-x86_64.tar.gz    the program, for glibc 2.31 and newer
+#   binaries/plaindaw-windows-x86_64.zip     the program, for 64-bit Windows 10 and 11
 # Each with a read-me and the licences of the libraries built into it.
 #
 # Fetches what it needs into build-dist/ the first time: Zig (to link against an old glibc, so the
@@ -35,7 +35,7 @@ fi
 # (the system's libasound was built against a newer glibc: linking may not hold that against it;
 # on the machine that runs the program, its own libasound goes with its own glibc)
 RUSTFLAGS="-C link-arg=-Wl,--allow-shlib-undefined" nice -n 10 cargo zigbuild -q -j "$jobs" --profile dist --target "x86_64-unknown-linux-gnu.$glibc"
-linux="$root/target/x86_64-unknown-linux-gnu/dist/opendaw"
+linux="$root/target/x86_64-unknown-linux-gnu/dist/plaindaw"
 needs="$(objdump -T "$linux" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)"
 if [[ "$(printf '%s\n%s\n' "$needs" "$glibc" | sort -V | tail -1)" != "$glibc" ]]; then
     echo "error: the Linux program needs glibc $needs, more than $glibc" >&2
@@ -47,7 +47,7 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER="$llvm/bin/x86_64-w64-mingw32-clan
 CC_x86_64_pc_windows_gnullvm="$llvm/bin/x86_64-w64-mingw32-clang" \
 AR_x86_64_pc_windows_gnullvm="$llvm/bin/llvm-ar" \
     nice -n 10 cargo build -q -j "$jobs" --profile dist --target x86_64-pc-windows-gnullvm
-windows="$root/target/x86_64-pc-windows-gnullvm/dist/opendaw.exe"
+windows="$root/target/x86_64-pc-windows-gnullvm/dist/plaindaw.exe"
 # Only what comes with Windows: no DLL of the toolchain's to ship beside it.
 odd="$("$llvm/bin/llvm-objdump" -p "$windows" | awk '/DLL Name/ {print tolower($3)}' |
        grep -vE '^(kernel32|ntdll|user32|gdi32|shell32|ole32|oleaut32|combase|dwmapi|imm32|uxtheme|opengl32|bcryptprimitives|advapi32|ws2_32|userenv|winmm|setupapi|api-ms-win-[a-z0-9-]+)\.dll$' || true)"
@@ -64,7 +64,7 @@ echo "Linux: makes, checks and renders a song (needs glibc $needs or newer)"
 wine="$(command -v wine64 || command -v wine || true)"
 if [[ -n "$wine" ]]; then
     cp "$windows" "$check/"
-    (cd "$check" && WINEPREFIX="${WINEPREFIX:-$dist/wine}" WINEDEBUG=-all timeout 300 "$wine" opendaw.exe render song -o windows.wav >/dev/null 2>&1)
+    (cd "$check" && WINEPREFIX="${WINEPREFIX:-$dist/wine}" WINEDEBUG=-all timeout 300 "$wine" plaindaw.exe render song -o windows.wav >/dev/null 2>&1)
     same="$("$linux" compare "$check/linux.wav" "$check/windows.wav")"
     if [[ "$same" != "the same, sample for sample" ]]; then
         echo "error: the Windows program's render is not the Linux program's:" >&2
@@ -91,7 +91,7 @@ while stack:
         if any(k["kind"] in (None, "build") for k in d["dep_kinds"]) and d["pkg"] not in ids:
             ids.add(d["pkg"]); stack.append(d["pkg"])
 packages = sorted((p for p in m["packages"] if p["id"] in ids), key=lambda p: (p["name"], p["version"]))
-print("The libraries built into openDAW, each with its licence. openDAW is made with Rust and these.\n")
+print("The libraries built into PlainDAW, each with its licence. PlainDAW is made with Rust and these.\n")
 for p in packages:
     print("=" * 78)
     print(f"{p['"'"'name'"'"']} {p['"'"'version'"'"']}: {p.get('"'"'license'"'"') or p.get('"'"'license_file'"'"') or '"'"'(see below)'"'"'}")
@@ -107,10 +107,10 @@ for p in packages:
 
 readme() { # $1: how to run it on that system
 cat <<EOF
-openDAW (a working title): a minimal, AI-friendly DAW
+PlainDAW: a minimal, AI-friendly DAW
 
 A song is a folder of plain files: instruments that make sound (nodes/*.node, written as code)
-and commands that say what happens when (score/*.pat). You write them, or an AI does; openDAW
+and commands that say what happens when (score/*.pat). You write them, or an AI does; PlainDAW
 checks, plays, renders and measures them.
 
 Start: double-click the program (on Linux, if your file manager does not run it, run $1 in a
@@ -136,28 +136,28 @@ With an AI:
   folder the AI shares. The file tells it how it works. The window plays every change and says what is wrong, if anything is.
   ("$1 reference FOLDER" prints the same, for a song.)
 
-THIRD-PARTY-LICENSES.txt: the libraries built into it, with their licences. openDAW's own licence
+THIRD-PARTY-LICENSES.txt: the libraries built into it, with their licences. PlainDAW's own licence
 is not decided yet.
 EOF
 }
 
-rm -rf "$out/opendaw-linux-x86_64" "$out/opendaw-windows-x86_64"
-mkdir -p "$out/opendaw-linux-x86_64" "$out/opendaw-windows-x86_64"
-cp "$linux" "$out/opendaw-linux-x86_64/opendaw"
-readme ./opendaw > "$out/opendaw-linux-x86_64/README.txt"
-cat >> "$out/opendaw-linux-x86_64/README.txt" <<'EOF'
+rm -rf "$out/plaindaw-linux-x86_64" "$out/plaindaw-windows-x86_64"
+mkdir -p "$out/plaindaw-linux-x86_64" "$out/plaindaw-windows-x86_64"
+cp "$linux" "$out/plaindaw-linux-x86_64/plaindaw"
+readme ./plaindaw > "$out/plaindaw-linux-x86_64/README.txt"
+cat >> "$out/plaindaw-linux-x86_64/README.txt" <<'EOF'
 
 Needs: Linux x86_64 with glibc 2.31 or newer (Ubuntu 20.04+, Debian 11+, Fedora 32+), ALSA
 for sound (PulseAudio and PipeWire work through it), and OpenGL for the window.
 EOF
-licences x86_64-unknown-linux-gnu > "$out/opendaw-linux-x86_64/THIRD-PARTY-LICENSES.txt"
-cp "$windows" "$out/opendaw-windows-x86_64/opendaw.exe"
-readme opendaw.exe | sed 's/$/\r/' > "$out/opendaw-windows-x86_64/README.txt"
-printf '\r\nNeeds: 64-bit Windows 10 or 11. Run it from a terminal (cmd or PowerShell) in its folder.\r\n' >> "$out/opendaw-windows-x86_64/README.txt"
-licences x86_64-pc-windows-gnullvm | sed 's/$/\r/' > "$out/opendaw-windows-x86_64/THIRD-PARTY-LICENSES.txt"
+licences x86_64-unknown-linux-gnu > "$out/plaindaw-linux-x86_64/THIRD-PARTY-LICENSES.txt"
+cp "$windows" "$out/plaindaw-windows-x86_64/plaindaw.exe"
+readme plaindaw.exe | sed 's/$/\r/' > "$out/plaindaw-windows-x86_64/README.txt"
+printf '\r\nNeeds: 64-bit Windows 10 or 11. Run it from a terminal (cmd or PowerShell) in its folder.\r\n' >> "$out/plaindaw-windows-x86_64/README.txt"
+licences x86_64-pc-windows-gnullvm | sed 's/$/\r/' > "$out/plaindaw-windows-x86_64/THIRD-PARTY-LICENSES.txt"
 
-rm -f "$out/opendaw-linux-x86_64.tar.gz" "$out/opendaw-windows-x86_64.zip"
-tar -czf "$out/opendaw-linux-x86_64.tar.gz" -C "$out" opendaw-linux-x86_64
-(cd "$out" && zip -qr opendaw-windows-x86_64.zip opendaw-windows-x86_64)
-echo "Archive: $out/opendaw-linux-x86_64.tar.gz ($(du -h "$out/opendaw-linux-x86_64.tar.gz" | cut -f1))"
-echo "Archive: $out/opendaw-windows-x86_64.zip ($(du -h "$out/opendaw-windows-x86_64.zip" | cut -f1))"
+rm -f "$out/plaindaw-linux-x86_64.tar.gz" "$out/plaindaw-windows-x86_64.zip"
+tar -czf "$out/plaindaw-linux-x86_64.tar.gz" -C "$out" plaindaw-linux-x86_64
+(cd "$out" && zip -qr plaindaw-windows-x86_64.zip plaindaw-windows-x86_64)
+echo "Archive: $out/plaindaw-linux-x86_64.tar.gz ($(du -h "$out/plaindaw-linux-x86_64.tar.gz" | cut -f1))"
+echo "Archive: $out/plaindaw-windows-x86_64.zip ($(du -h "$out/plaindaw-windows-x86_64.zip" | cut -f1))"

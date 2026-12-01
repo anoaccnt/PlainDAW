@@ -290,7 +290,7 @@ impl Log {
         let r = ui.add(egui::TextEdit::singleline(&mut self.typed).desired_width(f32::INFINITY).hint_text(theme::hint(if busy {
             "running…"
         } else {
-            "ls, cat FILE, opendaw check ."
+            "ls, cat FILE, plaindaw check ."
         })));
         if !busy && r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.typed.trim().is_empty() {
             let line = std::mem::take(&mut self.typed).trim().to_string();

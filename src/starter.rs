@@ -1,4 +1,4 @@
-//! The project `opendaw new` makes: a short song that uses every kind of file. The reference
+//! The project `plaindaw new` makes: a short song that uses every kind of file. The reference
 //! shows these files as its examples, and the tests render them.
 
 pub const FILES: [(&str, &str); 10] = [

@@ -267,7 +267,7 @@ pub fn setting(name: &str) -> Option<String> {
 /// Keeps a setting in `settings.txt` next to the program (its other lines left as they are).
 pub fn set_setting(name: &str, value: &str) -> Result<(), String> {
     let file = crate::platform::program_folder().join("settings.txt");
-    let text = std::fs::read_to_string(&file).unwrap_or_else(|_| "# openDAW's settings, one a line: name = value.\n".into());
+    let text = std::fs::read_to_string(&file).unwrap_or_else(|_| "# PlainDAW's settings, one a line: name = value.\n".into());
     let mut lines: Vec<String> =
         text.lines().filter(|l| l.split_once('=').is_none_or(|(k, _)| k.trim() != name)).map(String::from).collect();
     lines.push(format!("{name} = {value}"));

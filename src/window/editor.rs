@@ -7,7 +7,7 @@
 //! hear it, or taken away. Play plays the rows added (a second press stops them), a line across
 //! them where the sound is; Save writes them added (the rows not muted)
 //! as one sound, a new one or over the one opened (a sound of the song only), and then it is one row.
-//! The same edits are `opendaw tool …`, and the adding is `opendaw tool mix`.
+//! The same edits are `plaindaw tool …`, and the adding is `plaindaw tool mix`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -750,7 +750,7 @@ impl Editor {
         }
         // A sound dropped here: a row, from where it is dropped.
         let zone = ui.interact(area, ui.scope_id().with("edit-drop"), egui::Sense::hover());
-        // (only a sound: an openDAW file is copied onto the song's files)
+        // (only a sound: a PlainDAW file is copied onto the song's files)
         if zone.dnd_hover_payload::<Dragged>().is_some_and(|d| crate::sounds::is_sound(&d.0)) {
             ui.painter().rect_stroke(area.shrink(2.0), t.round, egui::Stroke::new(2.0, t.pick), egui::StrokeKind::Inside);
         }

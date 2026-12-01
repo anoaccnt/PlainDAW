@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use opendaw::engine::Song;
-use opendaw::player::{open, signature, Event, OutputKind, Player, Range, CEILING};
-use opendaw::project::{load, Project};
-use opendaw::starter;
-use opendaw::timeline::Start;
+use plaindaw::engine::Song;
+use plaindaw::player::{open, signature, Event, OutputKind, Player, Range, CEILING};
+use plaindaw::project::{load, Project};
+use plaindaw::starter;
+use plaindaw::timeline::Start;
 
 fn folder(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("player-{name}"));
@@ -153,7 +153,7 @@ fn a_sound_says_where_it_is_until_its_end_is_heard() {
     // A quarter of a second, through an output paced as a sound card would be.
     let out = open(OutputKind::Null { paced: true, record: None }, 48000).unwrap();
     let n = 12_000;
-    let sound = opendaw::player::SoundPlayer::start(vec![0.1; n], vec![0.1; n], 48000, &out);
+    let sound = plaindaw::player::SoundPlayer::start(vec![0.1; n], vec![0.1; n], 48000, &out);
     let start = Instant::now();
     let mut last = 0.0;
     while sound.is_playing() && start.elapsed() < Duration::from_secs(5) {
