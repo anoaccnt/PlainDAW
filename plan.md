@@ -28,7 +28,7 @@ Ctrl+Z, and said to the AI.
 
 ## Later, as the music asks for it
 
-- Tempo that ramps; sound that stretches with the tempo.
+- Tempo that ramps. A tempo never changes a recording: no sound stretches with it.
 - Recording live through the instruments (to be thought about: the input is only heard now, and
   recordings are plain).
 - No outside plugins.
