@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::project::{Project, CLOCK, OUT, SONG};
 use crate::score::{Shape, Verb};
-use crate::timeline::TempoMap;
+use crate::timeline::{TempoMap, DEFAULT_TEMPO};
 
 /// Where a node sits: its column (sound goes left to right) and its row in that column.
 #[derive(Debug, Clone, PartialEq)]
@@ -211,9 +211,16 @@ pub fn pattern(p: &Project, name: &str) -> Drawn {
                 lanes.entry((ev.target.clone(), knob.clone())).or_default().push((ev.time, 0.0, Some(*value), *value, Shape::Linear))
             }
             Verb::Ramp { knob, from, to, over, shape, .. } => {
+                // (the clock's: where it ends, said in the tempo's lane)
+                if ev.target == CLOCK {
+                    d.tempos.push((ev.time + over, *to));
+                }
                 lanes.entry((ev.target.clone(), knob.clone())).or_default().push((ev.time, *over, *from, *to, *shape))
             }
-            Verb::Tempo { bpm } => d.tempos.push((ev.time, *bpm)),
+            Verb::Tempo { bpm } => {
+                d.tempos.push((ev.time, *bpm));
+                lanes.entry((CLOCK.to_string(), "tempo".to_string())).or_default().push((ev.time, 0.0, Some(*bpm), *bpm, Shape::Linear))
+            }
             Verb::Bend { .. } => {} // (a named note's: shown in the code)
             Verb::Feed { path, .. } => d.plays.push(Play {
                 beat: ev.time,
@@ -226,11 +233,21 @@ pub fn pattern(p: &Project, name: &str) -> Drawn {
         }
     }
     for ((node, knob), changes) in lanes {
-        let Some(n) = p.nodes.get(&node) else { continue };
-        let Some(k) = n.knob(&knob) else { continue };
-        let k = &n.knobs[k];
+        // (a knob: its range, from where its code starts it; the tempo: the range of its values,
+        // from the first, with room around them)
+        let (min, max, start) = if node == CLOCK {
+            let values: Vec<f64> = changes.iter().flat_map(|c| c.2.into_iter().chain([c.3])).collect();
+            let (lo, hi) = values.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+            let room = ((hi - lo) * 0.1).max(10.0);
+            (lo - room, hi + room, changes.first().map_or(DEFAULT_TEMPO, |c| c.2.unwrap_or(c.3)))
+        } else {
+            let Some(n) = p.nodes.get(&node) else { continue };
+            let Some(k) = n.knob(&knob) else { continue };
+            let k = &n.knobs[k];
+            (k.min, k.max, k.default)
+        };
         // The value from the pattern's start, as the commands move it.
-        let mut value = k.default;
+        let mut value = start;
         let mut points = vec![(0.0, value)];
         for (beat, over, from, to, shape) in changes {
             points.push((beat, value));
@@ -254,7 +271,7 @@ pub fn pattern(p: &Project, name: &str) -> Drawn {
             value = to;
         }
         points.push((d.length.max(points.last().map(|p| p.0).unwrap_or(0.0)), value));
-        d.lanes.push(Lane { node, knob, min: k.min, max: k.max, points });
+        d.lanes.push(Lane { node, knob, min, max, points });
     }
     let (lo, hi) = d.notes.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), n| (lo.min(n.pitch), hi.max(n.pitch)));
     // At least an octave in view, with a little room above and below.

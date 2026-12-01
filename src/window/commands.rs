@@ -343,8 +343,7 @@ impl View for Commands {
         let place = move |b: f64| if snapping { (b / step + 1e-9).floor() * step } else { (b * 100.0).floor() / 100.0 };
         let roll_h = if roll { pitches as f32 * row } else { 0.0 };
         let lanes_top = roll_top + roll_h + 6.0;
-        let tempo_h = if d.tempos.is_empty() { 0.0 } else { 24.0 };
-        let height = lanes_top + d.lanes.len() as f32 * lane_h + tempo_h + 20.0;
+        let height = lanes_top + d.lanes.len() as f32 * lane_h + 20.0;
         let width = KEYS + (d.length.max(1.0) as f32) * beat_width + 40.0;
         let playhead = cx.playhead.and_then(|b| local_beat(cx.blocks, cx.pattern, b));
         let mut pick = None;
@@ -525,16 +524,16 @@ impl View for Commands {
                 let top = o.y + lanes_top + i as f32 * lane_h;
                 let r = Rect::from_min_max(pos2(x(0.0), top), pos2(x(d.length), top + lane_h - 8.0));
                 painter.rect_stroke(r, t.round, Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
-                labels.push((4.0, top + 2.0, Align2::LEFT_TOP, format!("{}\n{}", lane.node, lane.knob)));
+                let name = if lane.node == crate::project::CLOCK { "tempo".to_string() } else { format!("{}\n{}", lane.node, lane.knob) };
+                labels.push((4.0, top + 2.0, Align2::LEFT_TOP, name));
                 let y = |v: f64| r.bottom() - 2.0 - ((v - lane.min) / (lane.max - lane.min)) as f32 * (r.height() - 4.0);
                 let points: Vec<egui::Pos2> = lane.points.iter().map(|(b, v)| pos2(x(*b), y(*v))).collect();
                 painter.add(egui::Shape::line(points, Stroke::new(1.5, t.content)));
-            }
-            if !d.tempos.is_empty() {
-                let top = o.y + lanes_top + d.lanes.len() as f32 * lane_h;
-                labels.push((4.0, top + 4.0, Align2::LEFT_TOP, "tempo".into()));
-                for (beat, bpm) in &d.tempos {
-                    painter.text(pos2(x(*beat) + 3.0, top + 4.0), Align2::LEFT_TOP, format!("{bpm} bpm"), small.clone(), t.fg);
+                // (the tempo's lane: what it is at each change, and where each ramp ends)
+                if lane.node == crate::project::CLOCK {
+                    for (beat, bpm) in &d.tempos {
+                        painter.text(pos2(x(*beat) + 3.0, r.top() + 2.0), Align2::LEFT_TOP, format!("{bpm} bpm"), small.clone(), t.fg);
+                    }
                 }
             }
             // What is under a point: a note or block (their ends first), else an empty spot of the

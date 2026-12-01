@@ -64,7 +64,8 @@ The window, as the vision draws it:
   have it.
 - **Commands**: the pattern picked in the song below (the first it plays, at first). Drawn: what
   it plays (patterns, sounds) at the top, its notes as a piano roll, a lane for each knob it moves
-  (ramps drawn in their shape), its tempo. The playhead follows the song into the pattern. A click
+  (ramps drawn in their shape), and its tempo as a lane too (`tempo` and `ramp tempo`, each change's
+  BPM written at it). The playhead follows the song into the pattern. A click
   on an empty spot of the roll adds a note for the instrument picked (when it plays notes: the roll
   is there for it even in an empty pattern), a grid step long; a note dragged moves in time and
   pitch, its right end lengthens it. A block of what it plays is a `play` line, edited as a note
@@ -111,8 +112,8 @@ The window, as the vision draws it:
   song plays, a block for every time it plays it. Click a block or a name to see that pattern in
   the commands, the ruler to play from there. The other patterns (played inside another, or by
   none) have no row, which would stay empty: they are in its Patterns menu (each saying which
-  pattern plays it), and a pattern's own play boxes open them too. Its tempo and knob ramps are
-  in its code. Its blocks are edited as a pattern's are (a click on a row's empty spot, a drag
+  pattern plays it), and a pattern's own play boxes open them too. Its knob ramps are in its code;
+  its tempo is drawn under its rows, as a pattern's tempo lane. Its blocks are edited as a pattern's are (a click on a row's empty spot, a drag
   along, the one clicked chosen, in the pick's colour, the others plain: the pattern shown above
   is said by its row's name), snapping to bars (to beats when a beat is drawn wide
   enough), or the grid picked in its right-click menu's Grid, as the roll's (4 and 2 beats too),

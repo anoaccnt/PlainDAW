@@ -18,6 +18,9 @@ use super::{header_with, show_code, theme, Ask, Cx, FileText, Mode, TimeZoom, Vi
 use crate::project::SONG;
 use crate::score::Verb;
 
+/// The height of the song's tempo lane.
+const TEMPO: f32 = 48.0;
+
 const NAMES: f32 = 84.0;
 const RULER: f32 = 16.0;
 
@@ -98,7 +101,11 @@ impl View for Song {
         let row = self.zoom.row;
         let beat_width = self.zoom.beat_width;
         let width = NAMES + length.max(1.0) as f32 * beat_width + 40.0;
-        let height = RULER + rows.len().max(1) as f32 * row + 6.0;
+        // The song's tempo, under its rows, as a pattern's lane (if it says one).
+        let drawn = super::layout::pattern(project, SONG);
+        let tempo = drawn.lanes.iter().find(|l| l.node == crate::project::CLOCK);
+        let tempo_h = if tempo.is_some() { TEMPO } else { 0.0 };
+        let height = RULER + rows.len().max(1) as f32 * row + 6.0 + tempo_h;
         let shown = area.show(ui, |ui| {
             let (response, painter) =
                 ui.allocate_painter(vec2(width.max(ui.available_width()), height.max(ui.available_height())), Sense::click_and_drag());
@@ -135,6 +142,7 @@ impl View for Song {
             let left = o.x.max(ui.clip_rect().left());
             let row_rect = |k: usize| Rect::from_min_size(pos2(left, o.y + RULER + k as f32 * row + 2.0), vec2(NAMES - 6.0, row - 4.0));
             let mut clicked = None;
+            let mut tempo_row: Option<Rect> = None;
             // (edits snap to bars, or to beats when a beat is drawn wide enough to aim at one, or to
             // the grid picked; not snapping, to a hundredth of a beat)
             let by_zoom = if beat_width >= 24.0 { 1.0 } else { 4.0 };
@@ -273,6 +281,18 @@ impl View for Song {
                 ui.separator();
                 grid_menu(ui, &mut self.grid, &mut self.snap, by_zoom);
             });
+            if let Some(lane) = tempo {
+                let top = o.y + RULER + rows.len().max(1) as f32 * row + 6.0;
+                let r = Rect::from_min_max(pos2(x(0.0), top), pos2(x(length), top + TEMPO - 6.0));
+                painter.rect_stroke(r, t.round, Stroke::new(1.0, t.line), StrokeKind::Inside);
+                let y = |v: f64| r.bottom() - 2.0 - ((v - lane.min) / (lane.max - lane.min)) as f32 * (r.height() - 4.0);
+                let points: Vec<egui::Pos2> = lane.points.iter().map(|(b, v)| pos2(x(*b), y(*v))).collect();
+                painter.add(egui::Shape::line(points, Stroke::new(1.5, t.content)));
+                for (beat, bpm) in &drawn.tempos {
+                    painter.text(pos2(x(*beat) + 3.0, r.top() + 2.0), Align2::LEFT_TOP, format!("{bpm} bpm"), small.clone(), t.fg);
+                }
+                tempo_row = Some(Rect::from_min_size(pos2(left, top + 2.0), vec2(NAMES - 6.0, TEMPO - 10.0)));
+            }
             if let Some(b) = cx.playhead {
                 painter.line_segment([pos2(x(b), o.y), pos2(x(b), o.y + height)], Stroke::new(2.0, t.accent));
             }
@@ -283,6 +303,9 @@ impl View for Song {
             }
             for (row, name) in rows.iter().enumerate() {
                 name_at(row_rect(row), name, name == cx.pattern.as_str());
+            }
+            if let Some(r) = tempo_row {
+                name_at(r, "tempo", false);
             }
             if response.clicked() {
                 if let Some(q) = response.interact_pointer_pos() {
