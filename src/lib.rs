@@ -12,6 +12,7 @@ pub mod lang;
 pub mod link;
 pub mod listen;
 pub mod measure;
+pub mod midi;
 pub mod node;
 pub mod platform;
 pub mod player;

@@ -249,6 +249,13 @@ a file with a mistake is reported while the last good version goes on playing.
   its commands (`Song::live_only`), only what the keys play going through the effects, and goes
   when the keys have been quiet ten seconds. Each note is told to the player at once and starts
   at its next sample (the ring's tenth of a second after).
+- **A MIDI keyboard plays the same way** (`midi.rs`, with midir: ALSA on Linux, WinMM on
+  Windows): every MIDI input there is, listened to while a song is open, on any channel; a key
+  plays the instrument picked at its own note number and how hard it was pressed (velocity / 127),
+  and ends when let go, or at "all notes off". Inputs are looked for again every two seconds (one
+  plugged in plays, one unplugged is let go); the window wakes at each note, on any page, even
+  without the keys. Menu → Sound lists them; `plaindaw devices` too. Only notes so far: the
+  sustain pedal, pitch bend and the rest are ignored.
 - **Each node is a file of its own.** Several alike are copies of the file, what they share in a
   library. (Copies in the graph, `send2 is send`, were tried and taken out: one node, one file,
   keeps every node a file to open, and its knobs its own to turn.)
@@ -453,6 +460,7 @@ transposed), `set` and `ramp` (linear, exponential or smooth; values in beats or
 | `src/measure.rs` | peak, level, sound length, pitch (YIN, by FFT), brightness (spectral centroid) |
 | `src/listen.rs` | over time: stretches of beats, the notes heard, where two versions differ |
 | `src/tools.rs` | normalize, reverse, cut; quantize a pattern's text |
+| `src/midi.rs` | MIDI keyboards: the inputs there are, listened to; their notes |
 | `src/window/` | the window: `app.rs` (reading the files again, playing, previews, the screenshot), `start.rs` (the start page), `layout.rs` (what the views draw), `editing.rs` (the views' edits, as changes to the files' text), and a file per view: `sounds.rs`, `graph.rs`, `commands.rs`, `song.rs`; the Files page: `files.rs` (the tree, the code editor), `editor.rs` (the sound editor), `recorder.rs`, `browser.rs`, `log.rs`, `drafts.rs` (what is not saved yet); `keys.rs` (the keys, as bound), `settings.rs` (the Menu); `theme.rs` (the look) |
 | `src/platform.rs` | what differs between systems: the program's folder, showing a folder, a display, the console a double-click brings on Windows, a touchpad's pinch on X11 |
 | `src/reference.rs`, `src/starter.rs` | the reference text; the starter project |

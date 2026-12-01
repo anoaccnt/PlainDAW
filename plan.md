@@ -28,12 +28,9 @@ Ctrl+Z, and said to the AI.
 
 ## Next
 
-1. Live audio, only while recording: what comes in is heard through the song's instruments as it
-   is recorded; what is kept is a sound file (the same project still always makes the same sound).
-2. Basic MIDI: a MIDI keyboard plays the picked instrument, as the computer's keys do.
-3. Less delay between a key pressed and its sound (the computer's keys, MIDI).
+- Less delay between a key pressed and its sound (the computer's keys, MIDI).
 
 ## Later, as the music asks for it
 
 - Tempo that ramps; sound that stretches with the tempo.
-- No outside plugins.
+- No outside plugins, no live audio (sound is recorded, then played).

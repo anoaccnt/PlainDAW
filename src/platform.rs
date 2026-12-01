@@ -26,6 +26,12 @@ pub fn has_display() -> bool {
     std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some()
 }
 
+/// Whether the system has MIDI at all (on Linux, ALSA's sequencer: without it, asking only prints
+/// ALSA's complaint).
+pub fn has_midi() -> bool {
+    !cfg!(target_os = "linux") || Path::new("/dev/snd/seq").exists()
+}
+
 /// A command that runs without a window of its own: on Windows, a program started from the window
 /// would otherwise flash a console window up.
 pub fn quiet(command: std::process::Command) -> std::process::Command {

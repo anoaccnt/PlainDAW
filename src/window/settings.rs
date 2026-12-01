@@ -43,6 +43,8 @@ pub struct Facts<'a> {
     /// Whether the song is being rendered, and what the last render said.
     pub rendering: bool,
     pub rendered: Option<&'a str>,
+    /// The MIDI keyboards listened to.
+    pub midi: Vec<String>,
 }
 
 #[derive(Default)]
@@ -248,6 +250,15 @@ impl Menu {
         }
         if ui.small_button("Look again").on_hover_text("the devices there are now").clicked() {
             self.devices = None;
+        }
+        ui.add_space(10.0);
+        ui.label(egui::RichText::new("MIDI keyboards").strong().size(theme::BODY + 2.0))
+            .on_hover_text("each one plugged in plays the instrument picked, as the note keys do (found within seconds)");
+        if facts.midi.is_empty() {
+            ui.label(theme::quiet("none"));
+        }
+        for name in &facts.midi {
+            ui.label(name.as_str());
         }
     }
 

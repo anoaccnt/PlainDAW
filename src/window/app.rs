@@ -87,15 +87,27 @@ pub struct App {
     settings: Menu,
     /// While the song does not play: a player of only what the keys play (through the graph).
     live: Option<Player>,
-    /// The note keys held (which, their note's id, the node it went to), the octave they play in,
-    /// when one was last pressed, and the next note's id.
-    held: Vec<(u8, u64, String)>,
+    /// The notes held (the key or MIDI note, their note's id, the node it went to), the octave the
+    /// note keys play in, when one was last pressed, and the next note's id.
+    held: Vec<(Held, u64, String)>,
     octave: u8,
     last_key: Instant,
     next_live: u64,
     /// The song being rendered to `render.wav` (Menu, Song), and what the last render said.
     rendering: Option<Receiver<Result<String, String>>>,
     rendered: Option<String>,
+    /// The MIDI keyboards listened to while a song is open, what they say, and when they were
+    /// last looked for.
+    midi: Option<(crate::midi::Keyboards, Receiver<crate::midi::Said>)>,
+    midi_look: Instant,
+}
+
+/// What holds a note: a note key (by its place in the layout), or a MIDI keyboard's key (by its
+/// note number).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Held {
+    Key(u8),
+    Midi(u8),
 }
 
 impl App {
@@ -172,6 +184,8 @@ impl App {
             next_live: 0,
             rendering: None,
             rendered: None,
+            midi: None,
+            midi_look: Instant::now(),
             options,
         };
         if app.has_song() {
@@ -225,6 +239,8 @@ impl App {
         self.player = None;
         self.preview = None;
         self.hearing = None;
+        self.release(|h| matches!(h, Held::Midi(_)));
+        self.midi = None;
         self.options.folder = PathBuf::new();
         self.project = None;
         self.mistakes.clear();
@@ -498,6 +514,7 @@ impl App {
             folder: self.options.folder.display().to_string(),
             rendering: self.rendering.is_some(),
             rendered: self.rendered.as_deref(),
+            midi: self.midi.as_ref().map(|(k, _)| k.names()).unwrap_or_default(),
         };
         for said in self.settings.show(ctx, &facts) {
             match said {
@@ -563,7 +580,7 @@ impl App {
         let map = keys::map();
         let (pressed, released) = ui.input(|i| map.read_events(&i.events));
         for n in released {
-            self.note_off(n);
+            self.note_off(Held::Key(n));
         }
         if ui.ctx().egui_wants_keyboard_input() || self.settings.takes_keys() {
             return;
@@ -576,7 +593,10 @@ impl App {
                 Act::OctaveDown => self.set_octave(self.octave.saturating_sub(1)),
                 Act::OctaveUp => self.set_octave((self.octave + 1).min(8)),
                 Act::Octave(o) => self.set_octave(o),
-                Act::Note(n) => self.note_on(n),
+                Act::Note(n) => {
+                    let pitch = (self.octave as f64 + 1.0) * 12.0 + n as f64;
+                    self.note_on(Held::Key(n), pitch, crate::score::NOTE_VEL);
+                }
             }
         }
         // (the keys' own player goes when they have been quiet a while)
@@ -591,19 +611,39 @@ impl App {
         self.status = format!("the note keys: octave {octave} (from {low})");
     }
 
-    /// A note key pressed: the instrument picked plays its note, while the song plays into it,
-    /// else through the keys' own player (the song's graph, none of its commands).
-    fn note_on(&mut self, n: u8) {
-        if self.held.iter().any(|h| h.0 == n) {
+    /// The MIDI keyboards' notes, played as the note keys' are (from any page, whatever has the
+    /// keys); the keyboards looked for again every few seconds (one plugged in, one gone).
+    fn midi(&mut self, ctx: &egui::Context) {
+        let (keyboards, heard) = self.midi.get_or_insert_with(|| {
+            let ctx = ctx.clone();
+            crate::midi::Keyboards::new(move || ctx.request_repaint())
+        });
+        if self.midi_look.elapsed() >= Duration::from_secs(2) {
+            self.midi_look = Instant::now();
+            keyboards.look();
+        }
+        let said: Vec<crate::midi::Said> = heard.try_iter().collect();
+        for s in said {
+            match s {
+                crate::midi::Said::On { note, vel } => self.note_on(Held::Midi(note), note as f64, vel),
+                crate::midi::Said::Off { note } => self.note_off(Held::Midi(note)),
+                crate::midi::Said::AllOff => self.release(|h| matches!(h, Held::Midi(_))),
+            }
+        }
+    }
+
+    /// A note key or a MIDI key pressed: the instrument picked plays its note, while the song plays
+    /// into it, else through the keys' own player (the song's graph, none of its commands).
+    fn note_on(&mut self, by: Held, pitch: f64, vel: f64) {
+        if self.held.iter().any(|h| h.0 == by) {
             return;
         }
         let Some(project) = &self.project else { return };
         let Some(node) = self.node.clone().filter(|name| project.nodes.get(name).is_some_and(|d| d.plays_notes())) else {
-            self.status = "the note keys play the instrument picked in the graph: pick one that plays notes".into();
+            self.status = "notes play the instrument picked in the graph: pick one that plays notes".into();
             return;
         };
-        let pitch = (self.octave as f64 + 1.0) * 12.0 + n as f64;
-        if pitch > 127.0 {
+        if !(0.0..=127.0).contains(&pitch) {
             return;
         }
         if self.player.is_none() && self.live.is_none() {
@@ -622,14 +662,19 @@ impl App {
         self.next_live += 1;
         let id = (1u64 << 62) + self.next_live;
         if let Some(p) = self.player.as_ref().or(self.live.as_ref()) {
-            p.live(&node, id, Some((pitch, crate::score::NOTE_VEL)));
+            p.live(&node, id, Some((pitch, vel)));
         }
-        self.held.push((n, id, node));
+        self.held.push((by, id, node));
         self.last_key = Instant::now();
     }
 
-    fn note_off(&mut self, n: u8) {
-        let (off, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held).into_iter().partition(|h| h.0 == n);
+    fn note_off(&mut self, by: Held) {
+        self.release(|h| h == by);
+    }
+
+    /// The notes held by what `which` says let go.
+    fn release(&mut self, which: impl Fn(Held) -> bool) {
+        let (off, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held).into_iter().partition(|h| which(h.0));
         self.held = kept;
         for (_, id, node) in off {
             for p in self.player.iter().chain(&self.live) {
@@ -639,12 +684,10 @@ impl App {
         self.last_key = Instant::now();
     }
 
-    /// Every note key let go (the window lost the keys: their releases would not come).
+    /// Every note key let go (the window lost the keys: their releases would not come; a MIDI
+    /// keyboard's still do).
     fn release_all(&mut self) {
-        let notes: Vec<u8> = self.held.iter().map(|h| h.0).collect();
-        for n in notes {
-            self.note_off(n);
-        }
+        self.release(|h| matches!(h, Held::Key(_)));
     }
 
     /// Another theme, shown and kept.
@@ -886,6 +929,7 @@ impl eframe::App for App {
         let heard = self.heard_file();
         self.editor.heard = self.heard_rows();
         let mut asks = Vec::new();
+        self.midi(&ui.ctx().clone());
         self.keys(ui, &mut asks);
         let playhead = self.player.as_ref().map(|p| p.beat());
         let knobs = match (&self.player, &self.node) {

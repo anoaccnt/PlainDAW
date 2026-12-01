@@ -31,7 +31,7 @@ const USAGE: &str = "plaindaw: a minimal, AI-friendly DAW
   plaindaw measure FOLDER    numbers about the sound: length, level, pitch, brightness
   plaindaw compare A B       where two versions differ (each a project folder or a WAV file)
   plaindaw play FOLDER       the song through the sound card (Ctrl+C stops)
-  plaindaw devices           the sound card outputs there are
+  plaindaw devices           the sound card outputs there are, and the MIDI inputs
   plaindaw tool NAME FILE    an edit done once: normalize, reverse, cut, remove, silence, fade, gain or
                              mix sounds;
                              quantize a pattern
@@ -535,6 +535,14 @@ fn main() -> ExitCode {
                 println!("no sound card outputs (`plaindaw play --null` plays nowhere)");
             }
             for n in names {
+                println!("{n}");
+            }
+            let midi = plaindaw::midi::input_names();
+            println!("\nMIDI inputs (each plays the instrument picked in the window):");
+            if midi.is_empty() {
+                println!("none");
+            }
+            for n in midi {
                 println!("{n}");
             }
             ExitCode::SUCCESS
