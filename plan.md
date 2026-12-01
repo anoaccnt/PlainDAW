@@ -29,4 +29,4 @@ Ctrl+Z, and said to the AI.
 ## Later, as the music asks for it
 
 - Tempo that ramps; sound that stretches with the tempo.
-- Recording, live input (MIDI, audio; the computer's keys play already), outside plugins.
+- Recording, live input (MIDI, audio; the computer's keys play already). No outside plugins.
