@@ -101,6 +101,9 @@ pub enum Act {
     Octave(u8),
     /// A note key: semitones above the octave's C, 0 to [`NOTES`].
     Note(u8),
+    /// The sound card's input heard through the instrument picked: while held, or (as Menu →
+    /// Sound says) on and off at each press.
+    Input,
 }
 
 /// The highest note key: four octaves above the octave's C (as svGUI's).
@@ -176,6 +179,7 @@ impl Act {
     pub fn all() -> Vec<Act> {
         let mut all = vec![Act::Play, Act::Undo, Act::Redo, Act::Delete, Act::OctaveDown, Act::OctaveUp];
         all.extend((0..=8).map(Act::Octave));
+        all.push(Act::Input);
         all.extend((0..=NOTES).map(Act::Note));
         all
     }
@@ -191,6 +195,7 @@ impl Act {
             Act::OctaveUp => "octave-up".into(),
             Act::Octave(o) => format!("octave-{o}"),
             Act::Note(n) => format!("note-{n}"),
+            Act::Input => "input".into(),
         }
     }
 
@@ -209,6 +214,7 @@ impl Act {
                 0 => NAMES[*n as usize % 12].to_string(),
                 up => format!("{} +{up}", NAMES[*n as usize % 12]),
             },
+            Act::Input => "The input through the instrument picked".into(),
         }
     }
 
@@ -218,12 +224,14 @@ impl Act {
             Act::Play | Act::Undo | Act::Redo | Act::Delete => "Song and edits",
             Act::OctaveDown | Act::OctaveUp | Act::Octave(_) => "Octave",
             Act::Note(_) => "Note keys: the instrument picked plays",
+            Act::Input => "Input played live",
         }
     }
 
-    /// Whether it is matched by where its key is (a note key), not by what the key says.
-    fn by_place(&self) -> bool {
-        matches!(self, Act::Note(_))
+    /// Whether it is matched by where its key is (a note key, the input's key beside them), not by
+    /// what the key says.
+    pub fn by_place(&self) -> bool {
+        matches!(self, Act::Note(_) | Act::Input)
     }
 
     pub fn defaults(&self) -> Vec<Bind> {
@@ -237,6 +245,8 @@ impl Act {
             Act::OctaveUp => vec![Bind::shift(Num0)],
             Act::Octave(o) => vec![Bind::plain([F1, F2, F3, F4, F5, F6, F7, F8, F9][*o as usize])],
             Act::Note(n) => Layout::Chromatic.keys().into_iter().filter(|(m, _)| m == n).map(|(_, k)| Bind::plain(k)).collect(),
+            // (left of 1: beside the note keys, in none of their layouts)
+            Act::Input => vec![Bind::plain(Backtick)],
         }
     }
 }
@@ -283,18 +293,16 @@ impl KeyMap {
     }
 
     /// The acts whose keys are pressed this frame (not repeats), and the note keys let go.
-    pub fn read_events(&self, events: &[egui::Event]) -> (Vec<Act>, Vec<u8>) {
+    pub fn read_events(&self, events: &[egui::Event]) -> (Vec<Act>, Vec<Act>) {
         let (mut pressed, mut released) = (Vec::new(), Vec::new());
         for e in events {
             let egui::Event::Key { key, physical_key, pressed: down, repeat, modifiers } = e else { continue };
             for (act, binds) in &self.binds {
                 if !*down {
-                    // (a note key let go, whatever is held with it now)
+                    // (a key held let go, whatever is held with it now: a note's, the input's)
                     let k = physical_key.unwrap_or(*key);
-                    if let Act::Note(n) = act {
-                        if binds.iter().any(|b| b.key == k) {
-                            released.push(*n);
-                        }
+                    if act.by_place() && binds.iter().any(|b| b.key == k) {
+                        released.push(*act);
                     }
                 } else if !repeat && binds.iter().any(|b| b.is(*key, *physical_key, modifiers, act.by_place())) {
                     pressed.push(*act);
@@ -419,7 +427,12 @@ mod tests {
         assert!(map.read_events(&[repeat]).0.is_empty());
         let up =
             egui::Event::Key { key: Key::Z, physical_key: Some(Key::Z), pressed: false, repeat: false, modifiers: egui::Modifiers::SHIFT };
-        assert_eq!(map.read_events(&[up]).1, vec![35]);
+        assert_eq!(map.read_events(&[up]).1, vec![Act::Note(35)]);
+        // (the input's key, beside the note keys: by place too, held and let go)
+        let (acts, _) = map.read_events(&[press(Key::Backtick, Key::Backtick, none)]);
+        assert_eq!(acts, vec![Act::Input]);
+        let up = egui::Event::Key { key: Key::Backtick, physical_key: Some(Key::Backtick), pressed: false, repeat: false, modifiers: none };
+        assert_eq!(map.read_events(&[up]).1, vec![Act::Input]);
     }
 
     #[test]

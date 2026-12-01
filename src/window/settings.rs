@@ -30,8 +30,8 @@ pub enum Said {
     Output(Option<String>),
     /// Another delay between a key pressed and its sound (ms, about).
     Delay(u32),
-    /// The sound card's input heard live through the instrument picked, or not.
-    Input(bool),
+    /// The input's key turns it on and off at each press (else: heard while held).
+    InputToggles(bool),
     /// Another input to hear live: a device by name, or the system's.
     InputDevice(Option<String>),
     /// What happened, for the bar.
@@ -53,8 +53,9 @@ pub struct Facts<'a> {
     pub midi: Vec<String>,
     /// The delay chosen between a key pressed and its sound (ms, about).
     pub delay: u32,
-    /// Whether the input is heard live, the one chosen (none: the system's), and the one heard.
-    pub input_on: bool,
+    /// Whether the input's key turns it on and off (else: heard while held), the input chosen
+    /// (none: the system's), and the one listened to.
+    pub input_toggles: bool,
     pub input: Option<String>,
     pub input_heard: Option<String>,
 }
@@ -99,7 +100,7 @@ impl Menu {
                     egui::Key::Backspace => Some(Vec::new()),
                     _ => {
                         // (a note key by where it is on the keyboard)
-                        let key = if matches!(act, Act::Note(_)) { physical.unwrap_or(key) } else { key };
+                        let key = if act.by_place() { physical.unwrap_or(key) } else { key };
                         Some(vec![Bind { key, ctrl: m.command, shift: m.shift, alt: m.alt }])
                     }
                 };
@@ -282,10 +283,16 @@ impl Menu {
              play one that plays notes: only heard, nothing kept (Recording keeps it plain). Headphones: else the speakers \
              come back in",
         );
-        let mut on = facts.input_on;
-        if ui.checkbox(&mut on, "Heard through the instrument picked").changed() {
-            said.push(Said::Input(on));
-        }
+        let key = keys::map().of(Act::Input).iter().map(Bind::shown).collect::<Vec<_>>().join(", ");
+        ui.horizontal(|ui| {
+            let key = if key.is_empty() { theme::quiet("no key (Keys)") } else { egui::RichText::new(format!("key: {key}")) };
+            ui.label(key).on_hover_text("its key, bound again in Keys");
+            for (toggles, name) in [(false, "while held"), (true, "on and off at each press")] {
+                if ui.selectable_label(facts.input_toggles == toggles, name).clicked() && facts.input_toggles != toggles {
+                    said.push(Said::InputToggles(toggles));
+                }
+            }
+        });
         let inputs = self.inputs.get_or_insert_with(crate::record::input_names).clone();
         ui.horizontal_wrapped(|ui| {
             if ui.selectable_label(facts.input.is_none(), "The system's").clicked() && facts.input.is_some() {

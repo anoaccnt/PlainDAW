@@ -101,9 +101,11 @@ pub struct App {
     midi: Option<(crate::midi::Keyboards, Receiver<crate::midi::Said>)>,
     midi_look: Instant,
     /// Whether the sound card's input is heard live through the instrument picked (one that takes
-    /// sound; off at each start), the input listened to, and which player it was given to, for
-    /// which node.
+    /// sound): while its key is held, or on and off at each press. The input listened to (opened at
+    /// the first press, let go after a minute unused), when it was last heard, and which player it
+    /// was given to, for which node.
     input_on: bool,
+    input_last: Instant,
     listening: Option<crate::record::Listening>,
     input_given: Option<(u64, String)>,
 }
@@ -193,6 +195,7 @@ impl App {
             midi: None,
             midi_look: Instant::now(),
             input_on: false,
+            input_last: Instant::now(),
             listening: None,
             input_given: None,
             options,
@@ -526,7 +529,7 @@ impl App {
             rendered: self.rendered.as_deref(),
             midi: self.midi.as_ref().map(|(k, _)| k.names()).unwrap_or_default(),
             delay: delay(),
-            input_on: self.input_on,
+            input_toggles: input_toggles(),
             input: theme::setting("input").filter(|n| !n.is_empty()),
             input_heard: self.listening.as_ref().map(|l| l.name.clone()),
         };
@@ -555,7 +558,12 @@ impl App {
                 Said::EndLink => self.set_link(None),
                 Said::Theme(c) => self.set_theme(ctx, c),
                 Said::Output(name) => self.set_output(name),
-                Said::Input(on) => self.input_on = on,
+                Said::InputToggles(t) => {
+                    if let Err(e) = theme::set_setting("input-key", if t { "toggle" } else { "hold" }) {
+                        self.status = e;
+                    }
+                    self.input_on = false;
+                }
                 Said::InputDevice(name) => {
                     if let Err(e) = theme::set_setting("input", name.as_deref().unwrap_or("")) {
                         self.status = e;
@@ -614,8 +622,12 @@ impl App {
         }
         let map = keys::map();
         let (pressed, released) = ui.input(|i| map.read_events(&i.events));
-        for n in released {
-            self.note_off(Held::Key(n));
+        for act in released {
+            match act {
+                Act::Note(n) => self.note_off(Held::Key(n)),
+                Act::Input if !input_toggles() => self.input_on = false,
+                _ => {}
+            }
         }
         if ui.ctx().egui_wants_keyboard_input() || self.settings.takes_keys() {
             return;
@@ -631,6 +643,12 @@ impl App {
                 Act::Note(n) => {
                     let pitch = (self.octave as f64 + 1.0) * 12.0 + n as f64;
                     self.note_on(Held::Key(n), pitch, crate::score::NOTE_VEL);
+                }
+                Act::Input => {
+                    self.input_on = !input_toggles() || !self.input_on;
+                    if self.input_on && self.picked_takes_sound().is_none() {
+                        self.status = "the input goes into the instrument picked in the graph: pick one that takes sound".into();
+                    }
                 }
             }
         }
@@ -739,10 +757,16 @@ impl App {
                     p.input(None);
                 }
             }
-            self.listening = None;
+            // (kept open a while, so that the next press is heard at once)
+            if self.listening.is_some() && self.input_last.elapsed() > Duration::from_secs(60) {
+                self.listening = None;
+            }
             return;
         }
-        if self.listening.is_none() {
+        self.input_last = Instant::now();
+        let target = self.picked_takes_sound();
+        // (opened only for an instrument that takes sound)
+        if target.is_some() && self.listening.is_none() {
             let Some(rate) = self.output.as_ref().map(|o| o.rate) else { return };
             let name = theme::setting("input").filter(|n| !n.is_empty());
             match crate::record::Listening::start(name.as_deref(), rate, delay()) {
@@ -755,7 +779,6 @@ impl App {
             }
             self.input_given = None;
         }
-        let target = self.picked_takes_sound();
         if target.is_some() && self.preview.is_none() && self.hearing.is_none() {
             self.start_live();
         }
@@ -793,6 +816,9 @@ impl App {
     /// keyboard's still do).
     fn release_all(&mut self) {
         self.release(|h| matches!(h, Held::Key(_)));
+        if !input_toggles() {
+            self.input_on = false;
+        }
     }
 
     /// Another theme, shown and kept.
@@ -928,17 +954,13 @@ impl App {
             if ui.button("Menu").on_hover_text("the song rendered, its folder; the AI; the look, the sound, the keys").clicked() {
                 self.settings.open = !self.settings.open;
             }
-            if self.input_on {
-                let (said, tip) = match &self.input_given {
-                    Some((_, node)) => {
-                        (format!("input → {node}"), "the sound card's input, heard live through it (nothing kept): a click turns it off")
-                    }
-                    None => (
-                        "input".to_string(),
-                        "the sound card's input goes into the instrument picked: pick one that takes sound (a click turns it off)",
-                    ),
-                };
-                if ui.add(egui::Label::new(theme::quiet(said)).sense(egui::Sense::click())).on_hover_text(tip).clicked() {
+            if let (true, Some((_, node))) = (self.input_on, &self.input_given) {
+                let tip = "the sound card's input, heard live through it (nothing kept): a click turns it off";
+                if ui
+                    .add(egui::Label::new(theme::quiet(format!("input → {node}"))).sense(egui::Sense::click()))
+                    .on_hover_text(tip)
+                    .clicked()
+                {
                     self.input_on = false;
                 }
             }
@@ -1051,10 +1073,11 @@ impl eframe::App for App {
         let heard = self.heard_file();
         self.editor.heard = self.heard_rows();
         let mut asks = Vec::new();
-        self.input();
-        self.set_lead();
         self.midi(&ui.ctx().clone());
         self.keys(ui, &mut asks);
+        // (after the keys: a press or a release is heard at once, not at the next frame)
+        self.input();
+        self.set_lead();
         let playhead = self.player.as_ref().map(|p| p.beat());
         let knobs = match (&self.player, &self.node) {
             (Some(p), Some(n)) => p.knobs(n),
@@ -1200,6 +1223,11 @@ impl eframe::App for App {
         }
         self.after_frame(ui);
     }
+}
+
+/// Whether the input's key turns it on and off at each press (else: heard while held).
+fn input_toggles() -> bool {
+    theme::setting("input-key").as_deref() == Some("toggle")
 }
 
 /// The delay chosen between a key pressed and its sound (ms, about), kept next to the program.

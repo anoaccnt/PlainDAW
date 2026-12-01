@@ -256,18 +256,22 @@ a file with a mistake is reported while the last good version goes on playing.
   plugged in plays, one unplugged is let go); the window wakes at each note, on any page, even
   without the keys. Menu → Sound lists them; `plaindaw devices` too. Only notes so far: the
   sustain pedal, pitch bend and the rest are ignored.
-- **The input is played like the keys:** Menu → Sound, "Input played live", "Heard through the
-  instrument picked" (off at each start), and which input (the system's, or one by name, kept
-  as `input` in `settings.txt`). The sound card's input (a voice, a guitar) then goes into the
-  instrument picked, if it takes sound, added to what the graph brings it (`Song::feed`, a block
-  at a time; renders are never fed): through the song as it plays, else through the keys' own
-  player, started for it and kept while the input is given. Only heard: nothing is kept or
-  written (Recording keeps a recording plain). The bar says `input → echo` (a click turns it
-  off). The input is opened at the output's rate if it can be, else its frames are converted
-  (the line between two, read where each falls); its buffer is as short as the delay chosen,
-  and the player keeps half of it in hand against the jitter between two sound cards' clocks,
-  dropping what piles up past four times that (one clock a little faster). Headphones: else the
-  speakers come back in.
+- **The input is played like the keys:** its key (Menu → Keys, "Input played live"; at first the
+  key left of 1, by its place, as the note keys: in none of their layouts) lets the sound card's
+  input (a voice, a guitar) into the instrument picked, if it takes sound, while it is held, or
+  on and off at each press (Menu → Sound: "while held" or "on and off at each press", kept as
+  `input-key`; which input, the system's or one by name, kept as `input`). Held, it stops when
+  let go, or when the window loses the keys. The input is opened at the first press with such an
+  instrument picked, and let go after a minute unused (the next press heard at once, the
+  system's microphone not held for ever). It is added to what the graph brings the instrument
+  (`Song::feed`, a block at a time; renders are never fed): through the song as it plays, else
+  through the keys' own player, started for it. Only heard: nothing is kept or written
+  (Recording keeps a recording plain). While it passes the bar says `input → echo` (a click
+  turns it off). The input is opened at the output's rate if it can be, else its frames are
+  converted (the line between two, read where each falls); its buffer is as short as the delay
+  chosen, and the player keeps half of it in hand against the jitter between two sound cards'
+  clocks, dropping what piles up past four times that (one clock a little faster). Headphones:
+  else the speakers come back in.
 - **Each node is a file of its own.** Several alike are copies of the file, what they share in a
   library. (Copies in the graph, `send2 is send`, were tried and taken out: one node, one file,
   keeps every node a file to open, and its knobs its own to turn.)
