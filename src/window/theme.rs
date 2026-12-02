@@ -295,6 +295,59 @@ pub fn hint(text: impl Into<String>) -> egui::RichText {
     egui::RichText::new(text).italics()
 }
 
+/// A menu's look, called first in each (egui's own takes the frames off what is typed in and off
+/// a checkbox's box, and leaves items a hair's room around their text): their frames back, and
+/// items as roomy across as a button.
+pub fn menu(ui: &mut egui::Ui) {
+    let all = ui.ctx().global_style();
+    // (soft: the lines between panels are too quiet on a menu's ground; the faint text's colour)
+    let frame = match look() {
+        Look::Soft => Stroke::new(1.0, palette(ui).faint),
+        Look::Sharp => all.visuals.widgets.inactive.bg_stroke,
+    };
+    let s = ui.style_mut();
+    s.spacing.button_padding.x = all.spacing.button_padding.x;
+    s.visuals.widgets.inactive.bg_stroke = frame;
+}
+
+/// A star to click (a favourite, or not): drawn, not a letter of a font (the fonts have none):
+/// filled in the pick's colour when on, an outline when off; brighter under the pointer.
+pub fn star(ui: &mut egui::Ui, on: bool) -> egui::Response {
+    let size = ui.text_style_height(&TextStyle::Body);
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
+    let p = palette(ui);
+    let (c, outer) = (rect.center(), size * 0.5);
+    let points: Vec<Pos2> = (0..10)
+        .map(|k| {
+            let a = std::f32::consts::PI * (k as f32 / 5.0 - 0.5);
+            let radius = if k % 2 == 0 { outer } else { outer * 0.42 };
+            c + egui::vec2(a.cos(), a.sin()) * radius
+        })
+        .collect();
+    let ink = if r.hovered() {
+        p.fg
+    } else if on {
+        p.pick
+    } else {
+        p.faint
+    };
+    if on {
+        // (filled from its middle, a triangle to each pair of points: the star is not convex)
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(c, ink);
+        for q in &points {
+            mesh.colored_vertex(*q, ink);
+        }
+        for k in 0..10u32 {
+            mesh.add_triangle(0, k + 1, (k + 1) % 10 + 1);
+        }
+        ui.painter().add(mesh);
+    } else {
+        ui.painter().add(egui::Shape::closed_line(points, Stroke::new(1.0, ink)));
+    }
+    r
+}
+
 /// An item of a menu: its text alone, framed only under the pointer.
 pub fn item(text: impl Into<egui::WidgetText>) -> Button<'static> {
     Button::new(text).frame_when_inactive(false)

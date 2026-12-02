@@ -29,7 +29,8 @@ The window opens on a start page when no song is given: the name, a line, and th
 `songs` folder next to the program with "New song" (a starter song, opened at once) and a Menu:
 Open from elsewhere… (the other folders, shown only then), Show the songs' folder, Copy the
 reference (for an AI), Theme ▸. The program writes nothing anywhere else on the system: its
-folder carries the songs with it. Inside a song, the bar is kept short: "Songs" goes back, the
+folder carries the songs with it. Inside a song, the bar is kept short: "Songs" goes back (the
+song stays open behind, quiet: picked again there, it comes back as it was left), the
 pages, playing, the song's name, and a Menu button that opens a window of what is set now and
 then, its parts at the left: Song (Render to WAV: the song as its files are saved, written as
 `render.wav` in its folder in the background, as `plaindaw render .`, sample for sample; Show the
@@ -60,7 +61,7 @@ The window, as the vision draws it:
   its file. A knob is a ring drawn up to its starting value; dragged up or down (Shift: finely,
   the wheel never turning it; by ratios over a range of a hundredfold or more) it is heard as it
   turns, and its starting value is written into the node's file when the drag ends (only that
-  number: `= 900 hz` becomes `= 3968 hz`); while the song plays, a dot shows where its commands
+  number: `= 900 hz` becomes `= 3968 hz`; said as from what to what, which reads as well undone); while the song plays, a dot shows where its commands
   have it.
 - **Commands**: the pattern picked in the song below (the first it plays, at first). Drawn: what
   it plays (patterns, sounds) at the top, its notes as a piano roll, a lane for each knob it moves
@@ -70,7 +71,10 @@ The window, as the vision draws it:
   is there for it even in an empty pattern), a grid step long; a note dragged moves in time and
   pitch, its right end lengthens it. The pattern's end (its solid line, grabbed anywhere along it
   under what is drawn there) is dragged to its new length, on the grid: its `length` line, put in
-  at the top if it has none (refused if a command would be past it). A block of what it plays is a `play` line, edited as a note
+  at the top if it has none (refused if a command would be past it); what sounds past a `length`
+  is drawn cut there, as it is heard. A line a view adds is written in the file's columns (its
+  time padded as the file's own lines pad theirs, when they all start their second word at one
+  column). A block of what it plays is a `play` line, edited as a note
   is, with no end to drag: a click on an empty spot of a row plays that row's pattern there (among
   that pattern's plays, in time, as a note goes among its instrument's); dragged, it moves in time
   only (another pattern there: delete it, and click that pattern's row). A recording fed
@@ -109,7 +113,9 @@ The window, as the vision draws it:
   instead (the roll's semitones, with a pattern's blocks and knob lanes alike, and the song's
   patterns), the row under the pointer staying where it
   is (by the modifiers the wheel turned with, through the frames egui smooths it over); the names
-  at the left stay there when the view is scrolled along. The graph zooms too (Ctrl+wheel or a
+  at the left stay there when the view is scrolled along (cut short with … where they are longer
+  than their column). A pattern newly shown, and the song, fit the view's width, and fit it again
+  when the view is resized (a panel, the window) until zoomed by hand. The graph zooms too (Ctrl+wheel or a
   pinch: its boxes, gaps and words, the point under the pointer staying where it is).
 - **The song** along the bottom: `song.pat`, and only there. Drawn: a row for each pattern the
   song plays, a block for every time it plays it. Click a block or a name to see that pattern in
@@ -311,7 +317,7 @@ a file with a mistake is reported while the last good version goes on playing.
   of the Song page, the song's sounds: click to play one (again, to stop it); right-click one to
   play or stop, edit (in the
   sound editor) or delete it, or Delete with the pointer over them (deleting asks first, says
-  which nodes play it, and is for good). More… there shows the sound editor.
+  which nodes play it, and is for good). "Sound editor" there shows the sound editor.
 - **A sound opens in the sound editor** (on the Files page): rows of sound, added together. New
   → Sound (on Files) empties it for a new one. The sound opened is the first row, or the first
   recorded or dropped in (one from elsewhere is a new sound, saved under its own name); another
@@ -335,7 +341,7 @@ a file with a mistake is reported while the last good version goes on playing.
     (`sounds/recording.wav`, then `recording-2.wav` …);
   - a browser of the computer's sound files and PlainDAW files (`.node`, `.pat`, `.lib`: from
     another song), as svGUI's: folders that hold none hidden (found out in the background), a
-    path to type, Up, favourite folders and files (`[*]`, kept in `favourites.txt` next to the
+    path to type, Up, favourite folders and files (a star, drawn: filled when one; kept in `favourites.txt` next to the
     program; shown by name, and names alike by as much of their path as tells them apart); a click plays a sound (read in the
     background; again, stops it); a
     double-click, the button, or dragging it onto the song's files copies it in, under a name
@@ -574,5 +580,13 @@ the same sound, across systems). The window opens under Wine too.
 
 - Rust from rustup (`~/.cargo/bin`); `cargo test`, `cargo clippy --all-targets` (clean),
   `cargo fmt` (`rustfmt.toml`: 140 columns).
+- `tests/walkthrough.sh [OUT]`: the window walked through as a person would, on a virtual screen
+  (Xvfb, xdotool; Linux), from the start page through every page, view, menu, Menu part and
+  theme, a small window, and back from the songs: a new song made, a note added, a sound dropped,
+  a knob turned and taken back, a render. A screenshot at each step (`OUT/shots`, with
+  `index.txt` saying what each shows, to look at for anything out of place; the screen grabbed by
+  `examples/grab.rs`), and what the steps write to the files checked. The program runs from
+  `OUT/app`, its songs and settings there. The clicks are at places of a 1600x900 window: a step
+  that misses after a layout change shows in its screenshot.
 - Development builds are optimized (`opt-level = 1`): tests render sound, and unoptimized code
   is far too slow for that.

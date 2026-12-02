@@ -390,6 +390,7 @@ impl Editor {
 
     /// The edits, on the part chosen (or the whole row): in the Edit menu, and on a right-click.
     fn edit_menu(&mut self, ui: &mut egui::Ui) {
+        super::theme::menu(ui);
         let part = self.part.is_some_and(|(a, b)| b > a);
         let done = |ui: &mut egui::Ui, r: egui::Response| {
             let clicked = r.clicked();
@@ -479,6 +480,7 @@ impl Editor {
 
     /// Saving: the rows added, as a new sound or over the one opened.
     fn save_menu(&mut self, ui: &mut egui::Ui, song: &Path) {
+        super::theme::menu(ui);
         if ui.add(theme::item("As a new sound")).on_hover_text("the rows not muted, added").clicked() {
             self.save(song, false);
             ui.close();
@@ -612,11 +614,13 @@ impl Editor {
                     self.close();
                     return;
                 }
-                ui.label(theme::quiet(match self.part {
+                // (cut short where the room ends: a row too wide would widen the lanes below past it)
+                let said = theme::quiet(match self.part {
                     Some((a, b)) if b > a => format!("{:.3} - {:.3} s ({:.3} s)", seconds(a), seconds(b), seconds(b - a)),
                     _ => format!("{:.3} s · {} row{}", seconds(total), self.rows.len(), if self.rows.len() == 1 { "" } else { "s" }),
-                }))
-                .on_hover_text("drag across a row to choose a part; drag the bar along its top to move it; drop a sound to add a row");
+                });
+                ui.add(egui::Label::new(said).truncate())
+                    .on_hover_text("drag across a row to choose a part; drag the bar along its top to move it; drop a sound to add a row");
             });
         }
         if let Some(changed) = self.outside {
@@ -653,8 +657,9 @@ impl Editor {
             // (the rows and the gaps between them fill the room, and no more: nothing to scroll)
             let n = self.rows.len() as f32;
             let height = ((lanes.height() - ui.spacing().item_spacing.y * (n - 1.0)) / n).clamp(56.0, 240.0);
-            // (clear of the scroll bar's room, so that each lane's right side shows)
-            let width = (lanes.width() - names - ui.spacing().scroll.allocated_width()).max(40.0);
+            // (clear of the scroll bar's room, so that each lane's right side shows; within the
+            // panel, whatever a row above took)
+            let width = (lanes.width().min(area.right() - lanes.left()) - names - ui.spacing().scroll.allocated_width()).max(40.0);
             let sample_at = |x: f32| (((x - lanes.left() - names) / width).clamp(0.0, 1.0) as f64 * total as f64) as usize;
             if let Some(p) = ui.ctx().pointer_latest_pos() {
                 drop_at = sample_at(p.x);

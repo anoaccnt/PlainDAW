@@ -129,7 +129,7 @@ impl Browser {
 
     fn star(&mut self, ui: &mut egui::Ui, path: &Path) {
         let on = self.favourites.contains(path);
-        let r = ui.add(egui::Button::new(if on { "[*]" } else { "[ ]" }).frame(false)).on_hover_text(if on {
+        let r = theme::star(ui, on).on_hover_text(if on {
             "a favourite: click to take it out"
         } else {
             "make it a favourite (an AI sees the favourites)"
@@ -232,7 +232,7 @@ impl Browser {
             if self.only_favourites {
                 if self.favourites.paths.is_empty() {
                     ui.label(theme::quiet("no favourites yet"))
-                        .on_hover_text("[ ] next to a folder or a sound makes it one; Up, or a path, to browse");
+                        .on_hover_text("the star next to a folder or a sound makes it one; Up, or a path, to browse");
                 }
                 // (each by its name; names alike, by as much of the path as tells them apart)
                 let names = short_names(&self.favourites.paths);

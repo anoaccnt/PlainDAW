@@ -229,6 +229,7 @@ impl FilesPage {
         ui.horizontal(|ui| {
             ui.heading("Files");
             ui.menu_button("New", |ui| {
+                super::theme::menu(ui);
                 if ui.add(theme::item("Sound")).on_hover_text("in the sound editor: record, or drop sounds in").clicked() {
                     asks.push(Ask::SoundEditor { empty: true });
                     ui.close();
@@ -309,6 +310,7 @@ impl FilesPage {
                         }
                     }
                     r.context_menu(|ui| {
+                        super::theme::menu(ui);
                         if draft && ui.add(theme::item("Drop changes…")).clicked() {
                             asks.push(Ask::DropDraft(path.clone()));
                             ui.close();

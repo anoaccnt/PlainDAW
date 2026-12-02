@@ -42,6 +42,8 @@ pub enum Said {
 pub struct Facts<'a> {
     pub theme: theme::Choice,
     pub output: &'a str,
+    /// Why it plays nowhere (none: it plays where it says).
+    pub output_why: &'a str,
     /// The linked file, if there is one.
     pub linked: Option<String>,
     /// The song's folder.
@@ -125,8 +127,9 @@ impl Menu {
         egui::Window::new("Menu")
             .open(&mut open)
             .collapsible(false)
-            .resizable(true)
-            .default_size([room.width().min(760.0), room.height().min(520.0)])
+            // (one size for every part: it does not jump from one to the next)
+            .resizable(false)
+            .fixed_size([(room.width() - 32.0).min(860.0), (room.height() - 32.0).min(540.0)])
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(room.center())
             .show(ctx, |ui| {
@@ -251,7 +254,10 @@ impl Menu {
     }
 
     fn sound(&mut self, ui: &mut egui::Ui, facts: &Facts, said: &mut Vec<Said>) {
-        ui.label(format!("Now: {}", facts.output));
+        let now = ui.label(format!("Now: {}", facts.output));
+        if !facts.output_why.is_empty() {
+            now.on_hover_text(facts.output_why);
+        }
         ui.add_space(4.0);
         let devices = self.devices.get_or_insert_with(crate::player::device_names).clone();
         if ui.selectable_label(false, "The system's default").clicked() {
@@ -285,8 +291,13 @@ impl Menu {
         );
         let key = keys::map().of(Act::Input).iter().map(Bind::shown).collect::<Vec<_>>().join(", ");
         ui.horizontal(|ui| {
-            let key = if key.is_empty() { theme::quiet("no key (Keys)") } else { egui::RichText::new(format!("key: {key}")) };
-            ui.label(key).on_hover_text("its key, bound again in Keys");
+            // (the key as a key cap: one sign alone, a backtick, is easily missed)
+            if key.is_empty() {
+                ui.label(theme::quiet("no key (Keys)")).on_hover_text("its key, bound again in Keys");
+            } else {
+                ui.label("key:");
+                ui.label(egui::RichText::new(key).code()).on_hover_text("its key, bound again in Keys");
+            }
             for (toggles, name) in [(false, "while held"), (true, "on and off at each press")] {
                 if ui.selectable_label(facts.input_toggles == toggles, name).clicked() && facts.input_toggles != toggles {
                     said.push(Said::InputToggles(toggles));
@@ -295,7 +306,7 @@ impl Menu {
         });
         let inputs = self.inputs.get_or_insert_with(crate::record::input_names).clone();
         ui.horizontal_wrapped(|ui| {
-            if ui.selectable_label(facts.input.is_none(), "The system's").clicked() && facts.input.is_some() {
+            if ui.selectable_label(facts.input.is_none(), "The system's default").clicked() && facts.input.is_some() {
                 said.push(Said::InputDevice(None));
             }
             for d in inputs {
@@ -322,7 +333,7 @@ impl Menu {
 
     fn keys(&mut self, ui: &mut egui::Ui, said: &mut Vec<Said>) {
         let map = keys::map();
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new("keys").num_columns(3).spacing([16.0, 4.0]).show(ui, |ui| {
                 let mut group = "";
                 for act in Act::all() {
@@ -338,7 +349,6 @@ impl Menu {
                         if matches!(act, Act::Note(_)) {
                             let now = keys::layout();
                             for l in keys::Layout::ALL {
-                                ui.label("");
                                 if ui.selectable_label(now == Some(l), l.said()).clicked() {
                                     if let Err(e) = keys::lay_out(l) {
                                         said.push(Said::Status(e));

@@ -83,7 +83,9 @@ impl RecordPanel {
                 }
                 let input = self.input.clone().unwrap_or_else(|| "the system's input".into());
                 ui.menu_button("Options", |ui| {
+                    super::theme::menu(ui);
                     ui.menu_button(format!("Input: {input}"), |ui| {
+                        super::theme::menu(ui);
                         if ui.selectable_label(self.input.is_none(), "the system's input").clicked() {
                             self.input = None;
                             ui.close();

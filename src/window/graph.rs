@@ -146,6 +146,13 @@ impl Graph {
     }
 
     /// The graph, drawn: a box for each node, wires between them; click a node to pick it.
+    /// How large the graph is drawn (at its scale).
+    fn size(&self, placed: &[Placed]) -> egui::Vec2 {
+        let columns = placed.iter().map(|p| p.column + 1).max().unwrap_or(1);
+        let rows = placed.iter().map(|p| p.row + 1).max().unwrap_or(1);
+        vec2(columns as f32 * (BOX.x + GAP_X), rows as f32 * (BOX.y + GAP_Y)) * self.scale + vec2(16.0, 28.0)
+    }
+
     fn drawn(&mut self, ui: &mut egui::Ui, cx: &mut Cx, project: &crate::project::Project, placed: &[Placed], height: f32) {
         // Ctrl+wheel or a pinch over it: larger or smaller, the point under the pointer kept there.
         let mut area = egui::ScrollArea::both().id_salt("graph").max_height(height).auto_shrink([false, true]);
@@ -159,9 +166,7 @@ impl Graph {
             }
         }
         let s = self.scale;
-        let columns = placed.iter().map(|p| p.column + 1).max().unwrap_or(1);
-        let rows = placed.iter().map(|p| p.row + 1).max().unwrap_or(1);
-        let size = vec2(columns as f32 * (BOX.x + GAP_X) * s + 16.0, rows as f32 * (BOX.y + GAP_Y) * s + 28.0);
+        let size = self.size(placed);
         let menu = &mut self.menu;
         let shown = area.show(ui, |ui| {
             let (response, painter) = ui.allocate_painter(size.max(vec2(ui.available_width(), 120.0)), Sense::click_and_drag());
@@ -236,8 +241,10 @@ impl Graph {
                 if response.clicked() && response.interact_pointer_pos().is_some_and(|q| r.contains(q)) && p.name != OUT {
                     clicked = Some(p.name.clone());
                 }
+                // (right-clicked: its menu, and it picked, as a click picks it)
                 if response.secondary_clicked() && response.interact_pointer_pos().is_some_and(|q| r.contains(q)) && p.name != OUT {
                     *menu = Some(p.name.clone());
+                    clicked = Some(p.name.clone());
                 }
             }
             // (over the first of those not in the graph, in the gap above it)
@@ -252,6 +259,7 @@ impl Graph {
             }
             // A node's menu: a copy of it (its file), where it is (for the AI).
             response.context_menu(|ui| {
+                super::theme::menu(ui);
                 let Some(name) = menu.clone() else {
                     ui.close();
                     return;
@@ -297,13 +305,15 @@ impl View for Graph {
         let placed = graph(project);
         let height = (ui.available_height() * 0.5).max(160.0);
         if self.mode == Mode::Code {
-            show_code(ui, "graph code", self.graph.read(ui, project.root.join("graph")), height, "graph");
+            // (as tall as the graph was drawn: what is below stays where it was)
+            let drawn = self.size(&placed).y.max(120.0).min(height);
+            show_code(ui, "graph code", self.graph.read(ui, project.root.join("graph")), drawn, "graph");
         } else {
             self.drawn(ui, cx, project, &placed, height);
         }
         ui.separator();
         let Some(name) = cx.node.clone() else {
-            ui.label("click an instrument to see it");
+            ui.label(theme::quiet("click an instrument to see it"));
             return;
         };
         let Some(node) = project.nodes.get(&name) else {

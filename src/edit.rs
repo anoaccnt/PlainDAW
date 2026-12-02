@@ -177,6 +177,30 @@ pub fn set_number_at(text: &str, n: usize, col: usize, new: &str) -> Option<Stri
     })
 }
 
+/// A command line written as the file writes its own: its time, then the rest at the column where
+/// every timed line of the file starts its second word (when they all start it at one, and the
+/// time fits before it), else after one space.
+pub fn command_line(text: &str, time: &str, rest: &str) -> String {
+    let mut column = None;
+    for line in lines(text) {
+        let w = spans(line);
+        let (Some(&(a, b)), Some(&(c, _))) = (w.first(), w.get(1)) else { continue };
+        if line[a..b].parse::<f64>().is_err() {
+            continue;
+        }
+        let at = line[..c].chars().count();
+        match column {
+            None => column = Some(at),
+            Some(k) if k == at => {}
+            Some(_) => return format!("{time} {rest}"),
+        }
+    }
+    match column {
+        Some(k) if time.chars().count() < k => format!("{time:<k$}{rest}"),
+        _ => format!("{time} {rest}"),
+    }
+}
+
 /// Where a new command to `target` at `beat` goes, among its own, in time: after the last line
 /// (from 1) of theirs at that beat or before, else just before the first of theirs, else after the
 /// last line of all.
@@ -203,6 +227,16 @@ pub fn place_for(text: &str, target: &str, beat: f64) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_is_written_in_the_files_columns() {
+        let lined = "length 4\n0   kick note C2\n0.5 hat note C5\n";
+        assert_eq!(command_line(lined, "1", "bass note B2"), "1   bass note B2");
+        // (a time too long for the column, or a file not in columns: one space)
+        assert_eq!(command_line(lined, "2.75", "echo feed"), "2.75 echo feed");
+        assert_eq!(command_line("0 kick note C2\n0.5   hat note C5\n", "1", "bass"), "1 bass");
+        assert_eq!(command_line("", "1", "bass"), "1 bass");
+    }
 
     #[test]
     fn numbers_are_as_short_as_they_read() {

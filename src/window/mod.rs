@@ -172,11 +172,28 @@ pub(crate) struct TimeZoom {
     /// Until when a zoom stretches the rows: egui smooths a wheel's turn over the next frames,
     /// which go by the modifiers the wheel turned with.
     stretching: f64,
+    /// What the zoom was last fitted to: (what is shown, the room it was fitted in, the zoom it
+    /// was given then).
+    fitted: Option<(String, f32, f32)>,
 }
 
 impl TimeZoom {
     pub fn new(beat_width: f32, range: (f32, f32), row: f32, rows: (f32, f32)) -> Self {
-        TimeZoom { beat_width, range, row, rows, last: None, stretching: 0.0 }
+        TimeZoom { beat_width, range, row, rows, last: None, stretching: 0.0, fitted: None }
+    }
+
+    /// `beats` fitted to the `room` across: when `what` is newly shown, and again when the room
+    /// changes (a panel or the window resized) while the zoom is still the one fitted (not zoomed
+    /// since by hand).
+    pub fn fit(&mut self, what: &str, room: f32, beats: f64) {
+        let again = match &self.fitted {
+            Some((shown, was, given)) => shown != what || ((was - room).abs() > 0.5 && self.beat_width == *given),
+            None => true,
+        };
+        if again {
+            self.beat_width = (room / beats.max(1.0) as f32).clamp(self.range.0, self.range.1.min(120.0));
+            self.fitted = Some((what.to_string(), room, self.beat_width));
+        }
     }
 
     /// Zooms when asked; the scroll area to show this frame (scrolled to keep the beat, or the
@@ -253,7 +270,8 @@ impl FileText {
 /// lines numbered (a mistake says where by line), never wrapped. At most `max_height` tall
 /// (shrunk to the text), or all the room there is when that is infinite.
 pub(crate) fn show_code(ui: &mut egui::Ui, id: &str, text: &str, max_height: f32, file: &str) {
-    let area = egui::ScrollArea::both().id_salt(id).max_height(max_height).auto_shrink([false, max_height.is_finite()]);
+    // (as tall as given, however few its lines: what is below it stays where it was drawn)
+    let area = egui::ScrollArea::both().id_salt(id).max_height(max_height).auto_shrink([false, false]);
     let t = theme::palette(ui);
     area.show(ui, |ui| {
         ui.horizontal_top(|ui| {

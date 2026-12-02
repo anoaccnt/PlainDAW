@@ -57,7 +57,7 @@ impl View for Sounds {
         let area = ui.max_rect();
         ui.horizontal(|ui| {
             ui.heading("Sounds");
-            if ui.small_button("More…").on_hover_text("find, record and edit sounds: in the sound editor, on the Files page").clicked() {
+            if ui.small_button("Sound editor").on_hover_text("find, record and edit sounds: on the Files page").clicked() {
                 cx.asks.push(Ask::SoundEditor { empty: false });
             }
         });
@@ -87,6 +87,7 @@ impl View for Sounds {
                     cx.asks.push(play.clone());
                 }
                 r.context_menu(|ui| {
+                    super::theme::menu(ui);
                     if ui.add(theme::item(if playing { "Stop" } else { "Play" })).clicked() {
                         cx.asks.push(play.clone());
                     }

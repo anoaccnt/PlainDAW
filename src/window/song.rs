@@ -66,6 +66,7 @@ impl View for Song {
         let picked = &mut *cx.pattern;
         header_with(ui, "Song", &file, &mut self.mode, |ui| {
             ui.menu_button("Patterns", |ui| {
+                super::theme::menu(ui);
                 for name in project.patterns.keys().filter(|n| n.as_str() != SONG) {
                     let by: Vec<&str> = project
                         .patterns
@@ -97,6 +98,8 @@ impl View for Song {
             rows[b.row] = b.pattern.clone();
         }
         let length = project.patterns.get(SONG).map(|_| project.pattern_length(SONG, &mut Vec::new()).unwrap_or(0.0)).unwrap_or(0.0);
+        // (the whole song across the view, until zoomed)
+        self.zoom.fit(SONG, ui.available_width() - NAMES - 40.0, length);
         let area = self.zoom.area(ui, NAMES, RULER, egui::ScrollArea::both().id_salt("song").auto_shrink([false, false]));
         let row = self.zoom.row;
         let beat_width = self.zoom.beat_width;
@@ -203,6 +206,11 @@ impl View for Song {
                 let beat = place(((q.x - x(0.0)) / beat_width) as f64).max(0.0);
                 let k = ((q.y - o.y - RULER) / row).floor();
                 let on_row = (k >= 0.0).then(|| rows.get(k as usize).cloned()).flatten();
+                // (the tempo's lane: nothing there to make)
+                let tempo_top = rows_bottom + 6.0;
+                if tempo.is_some() && q.y >= tempo_top && q.y < tempo_top + TEMPO - 6.0 {
+                    return None;
+                }
                 (q.y > o.y + RULER && q.x >= x(0.0)).then_some(Hit::Empty { beat, pitch: None, row: on_row })
             };
             let hover = response.hover_pos().and_then(hit_at);
@@ -270,6 +278,7 @@ impl View for Song {
             // (open until a click outside: a new pattern's name is typed in it)
             let stays = egui::Popup::context_menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
             stays.show(|ui| {
+                super::theme::menu(ui);
                 let Some(hit) = self.menu.clone() else {
                     ui.close();
                     return;

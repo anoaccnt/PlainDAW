@@ -53,6 +53,15 @@ fn pattern_text<'a>(p: &'a Project, pattern: &str) -> Option<(&'a str, &'a Arc<s
     Some((file, p.texts.get(file)?))
 }
 
+/// A command line as said in the bar and to the AI: one space after its time, whatever the
+/// file's columns put there.
+fn said(line: &str) -> String {
+    match line.split_once(' ') {
+        Some((time, rest)) => format!("{time} {}", rest.trim_start()),
+        None => line.to_string(),
+    }
+}
+
 /// The command on a line of a pattern.
 fn command<'a>(p: &'a Project, pattern: &str, line: usize) -> Option<&'a crate::score::PatEvent> {
     p.patterns.get(pattern)?.events.iter().find(|e| e.line == line)
@@ -109,13 +118,13 @@ pub fn note_length(p: &Project, pattern: &str, line: usize, len: f64) -> Option<
 pub fn add_note(p: &Project, pattern: &str, node: &str, beat: f64, pitch: f64, len: f64) -> Option<Change> {
     let (file, text) = pattern_text(p, pattern)?;
     let after = edit::place_for(text, node, beat);
-    let mut line =
-        format!("{} {node} note {}", edit::number(beat), if pitch.fract() == 0.0 { note_name(pitch) } else { edit::number(pitch) });
+    let pitch = if pitch.fract() == 0.0 { note_name(pitch) } else { edit::number(pitch) };
+    let mut line = edit::command_line(text, &edit::number(beat), &format!("{node} note {pitch}"));
     if len != crate::score::NOTE_LEN {
         line.push_str(&format!(" len {}", edit::number(len)));
     }
     let to = edit::insert_line(text, after, &line);
-    Change::one(file, text, to, format!("{file}:{}: a note added: `{line}`", after + 1))
+    Change::one(file, text, to, format!("{file}:{}: a note added: `{}`", after + 1, said(&line)))
 }
 
 /// A command taken out: its line.
@@ -140,10 +149,10 @@ pub fn move_play(p: &Project, pattern: &str, line: usize, beat: f64) -> Option<C
 /// `target` played at `beat` in a pattern (after the commands at that beat or before).
 pub fn add_play(p: &Project, pattern: &str, target: &str, beat: f64) -> Option<Change> {
     let (file, text) = pattern_text(p, pattern)?;
-    let line = format!("{} {target} play", edit::number(beat));
+    let line = edit::command_line(text, &edit::number(beat), &format!("{target} play"));
     let after = play_line(text, target, beat) - 1;
     let to = edit::insert_line(text, after, &line);
-    Change::one(file, text, to, format!("{file}:{}: `{line}` added", after + 1))
+    Change::one(file, text, to, format!("{file}:{}: `{}` added", after + 1, said(&line)))
 }
 
 /// A pattern's length: its `length` line given `beats`, or one put in at its top.
@@ -163,10 +172,10 @@ pub fn set_length(p: &Project, pattern: &str, beats: f64) -> Option<Change> {
 /// that node's lines, in time).
 pub fn add_feed(p: &Project, pattern: &str, node: &str, path: &str, beat: f64) -> Option<Change> {
     let (file, text) = pattern_text(p, pattern)?;
-    let line = format!("{} {node} feed \"{path}\"", edit::number(beat));
+    let line = edit::command_line(text, &edit::number(beat), &format!("{node} feed \"{path}\""));
     let after = play_line(text, node, beat) - 1;
     let to = edit::insert_line(text, after, &line);
-    Change::one(file, text, to, format!("{file}:{}: `{line}` added", after + 1))
+    Change::one(file, text, to, format!("{file}:{}: `{}` added", after + 1, said(&line)))
 }
 
 /// A sound of the song dropped on a pattern (not the song) at `beat`: fed into the instrument
@@ -255,8 +264,10 @@ pub fn knob_start(p: &Project, node: &str, knob: &str, value: f64) -> Option<Cha
     let word = edit::number(value);
     let to = edit::set_number_at(text, k.start.line, k.start.col, &word)?;
     let unit = k.unit.as_ref().map(|u| format!(" {u}")).unwrap_or_default();
-    let mut change =
-        Change::one(&def.file, text, to, format!("{}:{}: {node}'s knob {knob} starts at {word}{unit}", def.file, k.start.line))?;
+    // (from what to what: read as well when it is undone)
+    let was = edit::number(k.default);
+    let said = format!("{}:{}: {node}'s knob {knob} from {was}{unit} to {word}{unit}", def.file, k.start.line);
+    let mut change = Change::one(&def.file, text, to, said)?;
     change.knob = Some((node.to_string(), knob.to_string(), k.default, value));
     Some(change)
 }
@@ -303,7 +314,7 @@ mod tests {
         let p = starter_project();
         let vox = p.root.join("sounds").join("vox.wav");
         let c = dropped(&p, "beat", &vox, 2.0, Some("echo")).unwrap();
-        assert!(after(&c, 0).lines().any(|l| l == "2 echo feed \"sounds/vox.wav\""), "{}", after(&c, 0));
+        assert!(after(&c, 0).lines().any(|l| l == "2   echo feed \"sounds/vox.wav\""), "{}", after(&c, 0));
         assert!(dropped(&p, "beat", &vox, 0.0, Some("bass")).unwrap_err().contains("takes sound"));
         assert!(dropped(&p, "beat", std::path::Path::new("/elsewhere/a.wav"), 0.0, Some("echo")).is_err());
     }
@@ -321,7 +332,8 @@ mod tests {
         let c = note_length(&p, "bassline", 3, 1.5).unwrap();
         assert_eq!(line(&c, 3), "0    bass note A1 len 1.5");
         let c = add_note(&p, "bassline", "bass", 1.0, 36.0, 0.25).unwrap();
-        assert_eq!(line(&c, 5), "1 bass note C2 len 0.25"); // (after bass's commands at beat 1 or before)
+        // (after bass's commands at beat 1 or before, in the file's columns)
+        assert_eq!(line(&c, 5), "1    bass note C2 len 0.25");
         assert!(c.said.starts_with("score/bassline.pat:5: a note added"));
         let c = delete_command(&p, "bassline", 3).unwrap();
         assert_eq!(after(&c, 0).lines().count(), p.texts["score/bassline.pat"].lines().count() - 1);
@@ -347,7 +359,7 @@ mod tests {
         let c = add_play(&p, "song", "chords", 8.0).unwrap();
         // (among chords' own plays, in time: just before `16 chords play`, line 15)
         assert_eq!(play_line(&p.texts["score/song.pat"], "chords", 8.0), 15);
-        assert_eq!(line(&c, 15), "8 chords play");
+        assert_eq!(line(&c, 15), "8  chords play");
         // (a pattern the song does not play yet: after the commands at that beat or before)
         assert_eq!(play_line(&p.texts["score/song.pat"], "verse", 8.0), 13);
         let c = new_pattern(&p, "song", "verse", 32.0).unwrap();

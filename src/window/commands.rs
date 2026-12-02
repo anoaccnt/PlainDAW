@@ -38,8 +38,6 @@ type Wave = std::sync::Arc<Vec<(f32, f32)>>;
 pub struct Commands {
     mode: Mode,
     zoom: TimeZoom,
-    /// The pattern the zoom was fitted to: a pattern newly shown is fitted to the view's width.
-    fitted: Option<String>,
     text: FileText,
     /// What a drag is doing, and where it began.
     drag: Option<(Hit, egui::Pos2)>,
@@ -119,6 +117,7 @@ pub(crate) fn grid_menu(ui: &mut egui::Ui, grid: &mut Option<f64>, snap: &mut bo
     };
     let said = if *snap { said } else { format!("{said}, no snap") };
     ui.menu_button(said, |ui| {
+        super::theme::menu(ui);
         if ui.selectable_label(grid.is_none(), "By the zoom").clicked() {
             *grid = None;
             ui.close();
@@ -200,9 +199,9 @@ pub(crate) fn dragged(
     let snap = |v: f64| (v / step).round() * step;
     let moved = dx.abs() >= step / 2.0;
     match hit {
-        Hit::Note { line, beat, beats, end: true, .. } => {
-            let len = if moved { (snap(beat + beats + dx) - beat).max(step) } else { *beats };
-            editing::note_length(p, pattern, *line, len)
+        // (from its end as drawn, which a pattern's length may cut: not moved, nothing changed)
+        Hit::Note { line, beat, beats, end: true, .. } if moved => {
+            editing::note_length(p, pattern, *line, (snap(beat + beats + dx) - beat).max(step))
         }
         Hit::Note { line, beat, pitch, end: false, .. } => {
             let at = if moved { snap(beat + dx).max(0.0) } else { *beat };
@@ -243,6 +242,7 @@ pub(crate) fn menu(ui: &mut egui::Ui, p: &Project, pattern: &str, hit: &Hit, nam
         Hit::Empty { beat, .. } => {
             let beat = *beat;
             ui.menu_button(format!("Play here (beat {})", crate::edit::number(beat)), |ui| {
+                super::theme::menu(ui);
                 // (not the pattern itself, nor the song: a pattern cannot play itself)
                 for name in p.patterns.keys().filter(|n| n.as_str() != SONG && n.as_str() != pattern) {
                     if ui.add(theme::item(name.as_str())).clicked() {
@@ -276,7 +276,6 @@ impl Commands {
         Commands {
             mode: Mode::Code,
             zoom: TimeZoom::new(48.0, (6.0, 400.0), 11.0, (4.0, 40.0)),
-            fitted: None,
             text: FileText::default(),
             drag: None,
             menu: None,
@@ -307,7 +306,7 @@ impl View for Commands {
         let file = project.patterns.get(cx.pattern.as_str()).filter(|_| cx.pattern.as_str() != SONG).map(|p| p.file.clone());
         header(ui, "Commands", file.as_deref().unwrap_or(""), &mut self.mode);
         let Some(file) = file else {
-            ui.label("click a pattern in the song below to see it here");
+            ui.label(theme::quiet("click a pattern in the song below to see it here"));
             return;
         };
         if self.mode == Mode::Code {
@@ -315,18 +314,18 @@ impl View for Commands {
             return;
         }
         let d: Drawn = pattern(project, cx.pattern);
-        ui.label(format!(
-            "{} beats · {} notes · {} knob lane{}",
-            crate::tools::beats(d.length),
-            d.notes.len(),
-            d.lanes.len(),
-            if d.lanes.len() == 1 { "" } else { "s" }
-        ));
-        if self.fitted.as_deref() != Some(cx.pattern.as_str()) {
-            self.fitted = Some(cx.pattern.clone());
-            let room = ui.available_width() - KEYS - 40.0;
-            self.zoom.beat_width = (room / d.length.max(1.0) as f32).clamp(6.0, 120.0);
-        }
+        // (what it has: none of a kind, not said)
+        let count = |n: usize, one: &str| match n {
+            0 => None,
+            1 => Some(format!("1 {one}")),
+            n => Some(format!("{n} {one}s")),
+        };
+        let said: Vec<String> = std::iter::once(Some(format!("{} beats", crate::tools::beats(d.length))))
+            .chain([count(d.notes.len(), "note"), count(d.lanes.len(), "knob lane")])
+            .flatten()
+            .collect();
+        ui.label(said.join(" · "));
+        self.zoom.fit(cx.pattern, ui.available_width() - KEYS - 40.0, d.length);
         // (a row for each thing played, and for each recording fed: (what it is, a recording?))
         let play_rows: Vec<(String, bool)> = {
             let mut rows: Vec<(String, bool)> = Vec::new();
@@ -448,6 +447,9 @@ impl View for Commands {
                     painter.line_segment([pos2(at, o.y - 3.0), pos2(at, o.y - 1.0)], Stroke::new(1.0, t.line));
                 }
             }
+            // (a pattern's `length` cuts what sounds past it: drawn cut there too)
+            let cut = project.patterns.get(cx.pattern.as_str()).and_then(|p| p.length);
+            let cut_at = |end: f64| cut.map_or(end, |c| end.min(c));
             // What it plays: a box for each time, with what it is.
             let plays_rect = Rect::from_min_max(pos2(x(0.0), o.y), pos2(x(d.length.max(1.0)), o.y + roll_top));
             for (row, (key, _)) in play_rows.iter().enumerate() {
@@ -457,7 +459,8 @@ impl View for Commands {
                 labels.push((4.0, y + plays / 2.0, Align2::LEFT_CENTER, key.rsplit('/').next().unwrap_or(key).to_string()));
                 let mine: Vec<&super::layout::Play> = d.plays.iter().filter(|p| p.feed.as_ref().unwrap_or(&p.target) == key).collect();
                 for p in &mine {
-                    let end = p.beats.map(|b| p.beat + b).unwrap_or(p.beat + 0.5);
+                    let whole = p.beats.map(|b| p.beat + b).unwrap_or(p.beat + 0.5);
+                    let end = cut_at(whole);
                     let r = Rect::from_min_max(pos2(x(p.beat) + 1.0, y + 3.0), pos2(x(end).max(x(p.beat) + 4.0) - 1.0, y + plays - 3.0));
                     let round = t.round.min(r.height() / 2.0);
                     let lit = chosen == Some(p.line);
@@ -485,7 +488,9 @@ impl View for Commands {
                     };
                     // (a recording's sound, along its block)
                     if let Some(wave) = p.feed.as_ref().and_then(|f| waves.get(f)) {
-                        draw_wave(&painter.with_clip_rect(r.shrink(1.0).intersect(clip)), wave, r.shrink2(vec2(1.0, 2.0)), ink);
+                        // (the whole recording along its time; what is cut off, not shown)
+                        let all = Rect::from_min_max(r.min, pos2(x(whole).max(r.right() + 1.0) - 1.0, r.max.y));
+                        draw_wave(&painter.with_clip_rect(r.shrink(1.0).intersect(clip)), wave, all.shrink2(vec2(1.0, 2.0)), ink);
                     }
                     if r.width() > 24.0 {
                         let inside = painter.with_clip_rect(r.shrink(1.0));
@@ -493,7 +498,8 @@ impl View for Commands {
                         let at = r.left_center() + vec2(5.0, -name.size().y / 2.0);
                         if p.feed.is_some() {
                             // (on the sound, on a patch of the block's own colour)
-                            inside.rect_filled(Rect::from_min_size(at, name.size()).expand2(vec2(3.0, 0.0)), 0.0, fill);
+                            let patch = Rect::from_min_max(pos2(r.left() + 1.0, at.y), at + name.size() + vec2(3.0, 0.0));
+                            inside.rect_filled(patch, 0.0, fill);
                         }
                         inside.galley(at, name, ink);
                     }
@@ -548,10 +554,10 @@ impl View for Commands {
                     }
                 }
                 for n in &d.notes {
+                    let shown = cut_at(n.beat + n.beats);
                     let y = y_of(n.pitch) + row / 2.0;
                     let half = (row / 2.0 - 1.0) * (0.4 + 0.6 * n.vel.clamp(0.0, 1.0) as f32);
-                    let r =
-                        Rect::from_min_max(pos2(x(n.beat) + 1.0, y - half), pos2(x(n.beat + n.beats).max(x(n.beat) + 3.0) - 1.0, y + half));
+                    let r = Rect::from_min_max(pos2(x(n.beat) + 1.0, y - half), pos2(x(shown).max(x(n.beat) + 3.0) - 1.0, y + half));
                     let own = cx.node.as_deref().is_none_or(|picked| picked == n.node || !project.nodes.contains_key(picked));
                     let round = (t.round / 2.0).min(r.height() / 2.0);
                     if chosen == Some(n.line) {
@@ -565,7 +571,8 @@ impl View for Commands {
                     }
                     // (grabbed a row high, whatever its loudness)
                     let grab = Rect::from_min_max(pos2(r.left(), y - row / 2.0), pos2(r.right(), y + row / 2.0));
-                    let hit = |end: bool| Hit::Note { line: n.line, beat: n.beat, beats: n.beats, pitch: n.pitch, end };
+                    // (its end grabbed where it is drawn)
+                    let hit = |end: bool| Hit::Note { line: n.line, beat: n.beat, beats: shown - n.beat, pitch: n.pitch, end };
                     hits.push((
                         Rect::from_min_max(pos2(grab.right() - 4.0, grab.top()), pos2(grab.right() + 3.0, grab.bottom())),
                         hit(true),
@@ -608,6 +615,11 @@ impl View for Commands {
                 if plays_rect.contains(q) {
                     let k = ((q.y - o.y) / plays).floor() as usize;
                     return Some(Hit::Empty { beat, pitch: None, row: play_rows.get(k).map(|r| r.0.clone()) });
+                }
+                // (the knobs' lanes: nothing there to make)
+                let lanes_at = o.y + lanes_top;
+                if q.y >= lanes_at && q.y < lanes_at + d.lanes.len() as f32 * lane_h {
+                    return None;
                 }
                 (q.x >= x(0.0) && q.y >= o.y).then_some(Hit::Empty { beat, pitch: None, row: None })
             };
@@ -659,7 +671,7 @@ impl View for Commands {
                                     let y = y_of(*pitch) + row / 2.0;
                                     Some(Rect::from_min_max(
                                         pos2(x(ev.time), y - row / 2.0 + 1.0),
-                                        pos2(x(ev.time + len), y + row / 2.0 - 1.0),
+                                        pos2(x(cut_at(ev.time + len)), y + row / 2.0 - 1.0),
                                     ))
                                 }
                                 (crate::score::Verb::Play { .. } | crate::score::Verb::Feed { .. }, Hit::Play { one, .. }) => {
@@ -670,7 +682,7 @@ impl View for Commands {
                                     let k = play_rows.iter().position(|r| &r.0 == key).unwrap_or(0) as f32;
                                     let y = o.y + k * plays;
                                     let long = one.unwrap_or(0.5);
-                                    Some(Rect::from_min_max(pos2(x(ev.time), y + 2.0), pos2(x(ev.time + long), y + plays - 2.0)))
+                                    Some(Rect::from_min_max(pos2(x(ev.time), y + 2.0), pos2(x(cut_at(ev.time + long)), y + plays - 2.0)))
                                 }
                                 _ => None,
                             };
@@ -761,6 +773,7 @@ impl View for Commands {
             // (open until a click outside: a new pattern's name is typed in it)
             let stays = egui::Popup::context_menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
             stays.show(|ui| {
+                super::theme::menu(ui);
                 let Some(hit) = self.menu.clone() else {
                     ui.close();
                     return;

@@ -28,6 +28,9 @@ use crate::player::{self, Event, Output, OutputKind, Player, Range, SoundPlayer}
 use crate::project::{self, Project, SONG};
 use crate::timeline::Start;
 
+/// What the Menu says plays the song when no device could.
+const NOWHERE: &str = "nowhere: no device could play";
+
 pub struct App {
     options: Options,
     project: Option<Arc<Project>>,
@@ -39,6 +42,8 @@ pub struct App {
     pattern: String,
     output: Option<Output>,
     output_note: String,
+    /// Why it plays nowhere, when no device could play (said under the pointer in the Menu).
+    output_why: String,
     player: Option<Player>,
     /// A sound playing on its own: a file's (its path), or the sound editor's rows (none).
     preview: Option<(SoundPlayer, Option<PathBuf>)>,
@@ -71,6 +76,9 @@ pub struct App {
     start: StartPage,
     /// The linked file, while there is one: a terminal in the song's folder for an AI.
     link: Option<Follower>,
+    /// On the songs' page with the song still open (Songs pressed): the same song picked there
+    /// comes back as it was left; another one is opened in its place.
+    browsing: bool,
     /// The path being typed for a file to link (while the window asking for it is open), and the
     /// last one linked.
     link_typed: Option<String>,
@@ -130,14 +138,14 @@ impl App {
         } else {
             OutputKind::Device(theme::setting("output").filter(|o| !o.is_empty()))
         };
-        let (output, output_note) = match player::open_with(kind, crate::engine::DEFAULT_RATE, delay()) {
+        let (output, output_note, output_why) = match player::open_with(kind, crate::engine::DEFAULT_RATE, delay()) {
             Ok(o) => {
                 let note = o.name.clone();
-                (Some(o), note)
+                (Some(o), note, String::new())
             }
             Err(e) => match player::open(OutputKind::Null { paced: true, record: None }, crate::engine::DEFAULT_RATE) {
-                Ok(o) => (Some(o), format!("no sound ({e}): playing nowhere")),
-                Err(_) => (None, e),
+                Ok(o) => (Some(o), NOWHERE.to_string(), e),
+                Err(_) => (None, NOWHERE.to_string(), e),
             },
         };
         let mut app = App {
@@ -154,6 +162,7 @@ impl App {
             pattern: options.pattern.clone().unwrap_or_else(|| SONG.to_string()),
             output,
             output_note,
+            output_why,
             player: None,
             preview: None,
             hearing: None,
@@ -175,6 +184,7 @@ impl App {
             shot_asked: false,
             start: StartPage::new(),
             link: None,
+            browsing: false,
             link_typed: None,
             link_last: String::new(),
             undo: Vec::new(),
@@ -245,15 +255,21 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("PlainDAW: {name}")));
     }
 
-    fn close_song(&mut self, ctx: &egui::Context) {
-        self.files.leave();
-        self.editor.leave();
+    /// Everything that sounds stopped: the song, a sound heard, the keyboards, the input.
+    fn hush(&mut self) {
         self.player = None;
         self.preview = None;
         self.hearing = None;
         self.release(|h| matches!(h, Held::Midi(_)));
         self.midi = None;
         (self.input_on, self.listening, self.input_given) = (false, None, None);
+    }
+
+    fn close_song(&mut self, ctx: &egui::Context) {
+        self.files.leave();
+        self.editor.leave();
+        self.hush();
+        self.browsing = false;
         self.options.folder = PathBuf::new();
         self.project = None;
         self.mistakes.clear();
@@ -523,6 +539,7 @@ impl App {
         let facts = Facts {
             theme: self.theme,
             output: &self.output_note,
+            output_why: &self.output_why,
             linked: self.link.as_ref().map(|f| f.file.display().to_string()),
             folder: self.options.folder.display().to_string(),
             rendering: self.rendering.is_some(),
@@ -593,6 +610,7 @@ impl App {
         match player::open_with(OutputKind::Device(name.clone()), crate::engine::DEFAULT_RATE, delay()) {
             Ok(o) => {
                 self.output_note = o.name.clone();
+                self.output_why.clear();
                 self.output = Some(o);
                 if let Err(e) = theme::set_setting("output", name.as_deref().unwrap_or("")) {
                     self.status = e;
@@ -603,9 +621,10 @@ impl App {
                 let fallback = player::open_with(OutputKind::Device(None), crate::engine::DEFAULT_RATE, delay())
                     .or_else(|_| player::open(OutputKind::Null { paced: true, record: None }, crate::engine::DEFAULT_RATE));
                 if let Ok(o) = fallback {
-                    self.output_note = o.name.clone();
+                    self.output_note = if o.name.starts_with("nowhere") { NOWHERE.to_string() } else { o.name.clone() };
                     self.output = Some(o);
                 }
+                self.output_why = e.clone();
                 self.status = e;
             }
         }
@@ -1004,14 +1023,24 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        if !self.has_song() {
+        if !self.has_song() || self.browsing {
             if let Some(c) = self.start.theme_picked.take() {
                 self.set_theme(&ui.ctx().clone(), c);
             }
             self.start.theme = self.theme;
             if let Some(folder) = self.start.show(ui) {
                 let ctx = ui.ctx().clone();
-                self.open_song(&ctx, folder);
+                if self.browsing && folder == self.options.folder {
+                    // (the song left: back as it was)
+                    self.browsing = false;
+                    let name = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("PlainDAW: {name}")));
+                } else {
+                    if self.browsing {
+                        self.close_song(&ctx);
+                    }
+                    self.open_song(&ctx, folder);
+                }
             }
             self.after_frame(ui);
             return;
@@ -1218,9 +1247,11 @@ impl eframe::App for App {
         self.ask_delete(&ui.ctx().clone());
         self.ask_drop(&ui.ctx().clone());
         self.settings(&ui.ctx().clone());
+        // (the song stays open behind the songs' page, quiet)
         if back {
-            let ctx = ui.ctx().clone();
-            self.close_song(&ctx);
+            self.hush();
+            self.browsing = true;
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title("PlainDAW".into()));
         }
         self.after_frame(ui);
     }

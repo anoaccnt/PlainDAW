@@ -66,6 +66,7 @@ impl StartPage {
 
     /// What is used now and then: a song from elsewhere, the songs' folder, the reference, the theme.
     fn menu(&mut self, ui: &mut egui::Ui) {
+        super::theme::menu(ui);
         use super::theme::item;
         if ui
             .add(item(if self.elsewhere { "Hide the other folders" } else { "Open from elsewhere…" }))
@@ -92,6 +93,7 @@ impl StartPage {
         }
         ui.separator();
         ui.menu_button("Theme", |ui| {
+            super::theme::menu(ui);
             for c in super::theme::Choice::ALL {
                 if ui.selectable_label(c == self.theme, c.said()).clicked() {
                     self.theme_picked = Some(c);

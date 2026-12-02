@@ -278,7 +278,13 @@ impl Log {
                 }
                 if e.open && !e.more.is_empty() {
                     let shown: String = e.more.lines().take(80).collect::<Vec<_>>().join("\n");
-                    ui.add(egui::Label::new(egui::RichText::new(shown).monospace().color(t.faint)).wrap_mode(egui::TextWrapMode::Extend));
+                    // (in from the edge as the entry's own text is, inside its frame)
+                    let inset = egui::Margin { left: ui.spacing().button_padding.x as i8, ..Default::default() };
+                    egui::Frame::NONE.inner_margin(inset).show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(shown).monospace().color(t.faint)).wrap_mode(egui::TextWrapMode::Extend),
+                        );
+                    });
                 }
             }
         });
