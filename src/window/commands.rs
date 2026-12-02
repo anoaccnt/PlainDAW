@@ -698,7 +698,8 @@ impl View for Commands {
                 }
             }
             // A sound of the song dropped: fed there, into the instrument picked.
-            if let (Some(q), Some(d)) = (response.hover_pos(), response.dnd_release_payload::<super::Dragged>()) {
+            // (the pointer read as it is: egui says nothing is hovered while something is dragged)
+            if let (Some(d), Some(q)) = (response.dnd_release_payload::<super::Dragged>(), ui.ctx().pointer_latest_pos()) {
                 match editing::dropped(project, cx.pattern, &d.0, place(beat_at(q.x)).max(0.0), cx.node.as_deref()) {
                     Ok(c) => cx.asks.push(Ask::Write(c)),
                     Err(e) => cx.asks.push(Ask::Say(e)),
