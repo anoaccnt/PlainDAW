@@ -29,6 +29,11 @@ const KEYS: f32 = 64.0; // the column of names at the left
                         // zoom stretches them all alike)
 const PLAYS: f32 = 2.0;
 const LANE: f32 = 5.0;
+/// A recording is summed up for drawing by the lowest and highest of every this many frames.
+const WAVE: usize = 256;
+
+/// A recording summed up for drawing: the lowest and highest of every `WAVE` frames (of both sides).
+type Wave = std::sync::Arc<Vec<(f32, f32)>>;
 
 pub struct Commands {
     mode: Mode,
@@ -51,6 +56,8 @@ pub struct Commands {
     /// The grid the edits snap to (none: by the zoom), and whether they snap.
     grid: Option<f64>,
     snap: bool,
+    /// Each recording fed, summed up for drawing: by its path, with the sound it was summed from.
+    waves: std::collections::HashMap<String, (std::sync::Arc<crate::lang::vm::Sound>, Wave)>,
 }
 
 /// The grids a pattern's edits can snap to, in beats.
@@ -279,6 +286,7 @@ impl Commands {
             chosen: None,
             grid: None,
             snap: true,
+            waves: Default::default(),
         }
     }
 
@@ -330,6 +338,25 @@ impl View for Commands {
             }
             rows
         };
+        // (each recording's sound, summed up for drawing once each time it is read)
+        let waves: std::collections::HashMap<String, Wave> = play_rows
+            .iter()
+            .filter(|r| r.1)
+            .filter_map(|(path, _)| {
+                let sound = project.fed.get(path)?;
+                let kept = self.waves.get(path).filter(|(s, _)| std::sync::Arc::ptr_eq(s, sound));
+                let wave = match kept {
+                    Some((_, w)) => w.clone(),
+                    None => {
+                        let w = Wave::new(summed(sound));
+                        self.waves.insert(path.clone(), (sound.clone(), w.clone()));
+                        w
+                    }
+                };
+                Some((path.clone(), wave))
+            })
+            .collect();
+        self.waves.retain(|path, _| waves.contains_key(path));
         // The instrument picked, when it plays notes: a click on the roll adds one of its own (the
         // roll is there for it, even with no notes yet).
         let drawing = cx.node.clone().filter(|n| project.nodes.get(n).is_some_and(|d| d.plays_notes()));
@@ -449,21 +476,26 @@ impl View for Commands {
                             egui::StrokeKind::Inside,
                         );
                     }
+                    let (fill, ink) = if lit {
+                        (t.pick, t.on_pick)
+                    } else if p.feed.is_some() && own {
+                        (t.content, t.bg)
+                    } else {
+                        (t.bg, if p.feed.is_some() { t.content } else { t.fg })
+                    };
+                    // (a recording's sound, along its block)
+                    if let Some(wave) = p.feed.as_ref().and_then(|f| waves.get(f)) {
+                        draw_wave(&painter.with_clip_rect(r.shrink(1.0).intersect(clip)), wave, r.shrink2(vec2(1.0, 2.0)), ink);
+                    }
                     if r.width() > 24.0 {
-                        let ink = if lit {
-                            t.on_pick
-                        } else if p.feed.is_some() && own {
-                            t.bg
-                        } else {
-                            t.fg
-                        };
-                        painter.with_clip_rect(r.shrink(1.0)).text(
-                            r.left_center() + vec2(5.0, 0.0),
-                            Align2::LEFT_CENTER,
-                            &p.target,
-                            small.clone(),
-                            ink,
-                        );
+                        let inside = painter.with_clip_rect(r.shrink(1.0));
+                        let name = inside.layout_no_wrap(p.target.clone(), small.clone(), ink);
+                        let at = r.left_center() + vec2(5.0, -name.size().y / 2.0);
+                        if p.feed.is_some() {
+                            // (on the sound, on a patch of the block's own colour)
+                            inside.rect_filled(Rect::from_min_size(at, name.size()).expand2(vec2(3.0, 0.0)), 0.0, fill);
+                        }
+                        inside.galley(at, name, ink);
                     }
                     if p.is_pattern && response.double_clicked() && response.interact_pointer_pos().is_some_and(|q| r.contains(q)) {
                         pick = Some(p.target.clone());
@@ -771,13 +803,61 @@ impl View for Commands {
                 painter.rect_filled(Rect::from_min_max(pos2(left, top), pos2(left + KEYS, end)), 0.0, t.bg);
                 painter.line_segment([pos2(left + KEYS, top), pos2(left + KEYS, end)], Stroke::new(1.0, t.line));
             }
+            // (each line of a name cut short with … where it would go past the column)
             for (dx, y, align, text) in labels {
-                painter.text(pos2(left + dx, y), align, text, small.clone(), t.fg);
+                let right = align.x() == egui::Align::Max;
+                let room = if right { dx - 2.0 } else { KEYS - dx - 4.0 };
+                let lines: Vec<_> = text
+                    .lines()
+                    .map(|l| {
+                        let mut job = egui::text::LayoutJob::simple_singleline(l.to_string(), small.clone(), t.fg);
+                        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+                        painter.layout_job(job)
+                    })
+                    .collect();
+                let size = vec2(lines.iter().map(|g| g.size().x).fold(0.0, f32::max), lines.iter().map(|g| g.size().y).sum());
+                let mut at = align.anchor_size(pos2(left + dx, y), size).min;
+                for g in lines {
+                    let (w, h) = (g.size().x, g.size().y);
+                    painter.galley(pos2(if right { at.x + size.x - w } else { at.x }, at.y), g, t.fg);
+                    at.y += h;
+                }
             }
         });
         self.zoom.shown(&shown);
         if let Some(name) = pick {
             *cx.pattern = name;
         }
+    }
+}
+
+/// A recording summed up for drawing: the lowest and highest of every `WAVE` frames, of both sides.
+fn summed(sound: &crate::lang::vm::Sound) -> Vec<(f32, f32)> {
+    let ends = |a: usize| {
+        let b = (a + WAVE).min(sound.left.len());
+        sound.left[a..b].iter().chain(&sound.right[a..b.min(sound.right.len())]).fold((0f32, 0f32), |(lo, hi), &v| (lo.min(v), hi.max(v)))
+    };
+    (0..sound.left.len()).step_by(WAVE).map(ends).collect()
+}
+
+/// A recording's sound drawn as the sound editor draws it, across `r`: a line down each column,
+/// from the lowest to the highest the sound goes there.
+fn draw_wave(painter: &egui::Painter, wave: &[(f32, f32)], r: Rect, ink: egui::Color32) {
+    let columns = r.width().max(1.0) as usize;
+    let n = wave.len();
+    if n == 0 {
+        return;
+    }
+    let (mid, half) = (r.center().y, r.height() / 2.0);
+    let shown = painter.clip_rect();
+    for c in 0..columns {
+        let x = r.left() + c as f32 + 0.5;
+        if x < shown.left() || x > shown.right() {
+            continue;
+        }
+        let (a, b) = (c * n / columns, ((c + 1) * n / columns).max(c * n / columns + 1).min(n));
+        let (lo, hi) = wave[a..b].iter().fold((0f32, 0f32), |(lo, hi), &(l, h)| (lo.min(l), hi.max(h)));
+        let y = |v: f32| mid - v.clamp(-1.0, 1.0) * half;
+        painter.line_segment([pos2(x, y(hi)), pos2(x, y(lo) + 0.5)], Stroke::new(1.0, ink));
     }
 }

@@ -74,9 +74,10 @@ The window, as the vision draws it:
   is, with no end to drag: a click on an empty spot of a row plays that row's pattern there (among
   that pattern's plays, in time, as a note goes among its instrument's); dragged, it moves in time
   only (another pattern there: delete it, and click that pattern's row). A recording fed
-  (`feed`) has a row of its own, named by its file; each block says the instrument it goes into,
-  solid when that instrument is picked (all of them when none is), as notes are, and as long as
-  the recording (its seconds, as beats at the pattern's tempo). A song's sound dragged from Sounds
+  (`feed`) has a row of its own, named by its file (cut short with … past the names' column, as
+  every name there is); each block says the instrument it goes into, solid when that instrument is
+  picked (all of them when none is), as notes are, as long as the recording (its seconds, as
+  beats at the pattern's tempo), with its sound drawn along it as the sound editor draws it. A song's sound dragged from Sounds
   onto a pattern (not the song) is fed there, at the beat it falls on, into the instrument picked
   (one that takes sound, else the bar says to pick one); a click on an empty spot of a
   recording's row feeds it again, into the instrument picked. Fed blocks move and are deleted as
