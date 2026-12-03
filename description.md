@@ -429,7 +429,10 @@ a file with a mistake is reported while the last good version goes on playing.
   the sound card's own buffer (asked for when the output opens; the system's default if it will
   not; on Linux cpal's default was another tenth of a second). The lead is that short only while
   something can be played live: an instrument that plays notes picked, or the keys' own player
-  playing; else a tenth of a second, safe from hiccups. A shorter lead is reached as what is
+  playing; else a tenth of a second, safe from hiccups. Never shorter than what the sound card
+  takes at once, and half again (the most it took of late, forgotten slowly): some take 10 or
+  25 ms each time whatever they were asked for, and a lead as short would find too few every
+  time, the sound all gaps. A shorter lead is reached as what is
   already rendered is heard (nothing skipped); a longer one by rendering ahead. Kept as `delay` in
   `settings.txt`; a change opens the output again (what plays stops). A sound heard on its own
   stops at its end (no block of silence past it), and where it is never goes back.

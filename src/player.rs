@@ -4,7 +4,8 @@
 //! it (it never waits, never allocates). How far ahead it renders (the ring's lead) is the delay
 //! between something played and its sound: a tenth of a second while nothing is played live, safe
 //! from hiccups; the delay chosen (Menu → Sound) while the keys can play, the sound card's own
-//! buffer then about as short. Before the ring, a guard keeps live sound below full
+//! buffer then about as short (a lead never shorter than what the sound card takes at once, and
+//! half again: some take 10 ms or more each time, whatever they were asked for). Before the ring, a guard keeps live sound below full
 //! scale: renders are what the files say, the speakers are protected. A new version of the song
 //! can take over at the same beat, faded in over 20 ms.
 
@@ -24,6 +25,8 @@ pub struct Ring {
     written: AtomicUsize,
     read: AtomicUsize,
     lead: AtomicUsize,
+    /// The most the consumer has taken at once of late (falling slowly).
+    asked: AtomicUsize,
 }
 
 // One thread writes and one reads; each slot is handed over by the counters (release/acquire).
@@ -36,12 +39,22 @@ impl Ring {
             written: AtomicUsize::new(0),
             read: AtomicUsize::new(0),
             lead: AtomicUsize::new(capacity.max(1)),
+            asked: AtomicUsize::new(0),
         }
     }
 
-    /// How many samples ahead the producer renders: the whole ring at first.
+    /// How many samples ahead the producer renders: the whole ring at first. Never less than half
+    /// again what the consumer takes at once of late, or each time it takes it would find too few.
     pub fn lead(&self) -> usize {
-        self.lead.load(Ordering::Relaxed)
+        let asked = self.asked.load(Ordering::Relaxed);
+        self.lead.load(Ordering::Relaxed).max(asked + asked / 2 + BLOCK).min(self.slots.len())
+    }
+
+    /// For the consumer: it takes `frames` now, at once. The most it took of late is kept, falling
+    /// by a 64th each time (one big take, as a sound card's first, is soon forgotten).
+    pub fn asking(&self, frames: usize) {
+        let was = self.asked.load(Ordering::Relaxed);
+        self.asked.store(frames.max(was - was / 64), Ordering::Relaxed);
     }
 
     /// Another lead (at most the ring). A shorter one is reached as the samples already in it are
@@ -252,6 +265,7 @@ fn open_device(name: Option<String>, delay_ms: u32, underruns: Arc<AtomicU64>, s
         device.build_output_stream(
             config,
             move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+                ring.asking(data.len() / channels.max(1));
                 let mut short = false;
                 for frame in data.chunks_mut(channels) {
                     let [l, r] = match ring.pop() {
@@ -724,6 +738,52 @@ mod tests {
         assert_eq!(ring.lead(), BLOCK);
         ring.set_lead(usize::MAX);
         assert_eq!(ring.lead(), BLOCK * 10);
+    }
+
+    /// Rings played by a sound card that takes `at_once` samples each time (as often as it would
+    /// at 48 kHz), the lead asked for 480 (20 ms): how many times it found too few, of 40.
+    fn short_takes(at_once: usize) -> usize {
+        let ring = Arc::new(Ring::new(4800));
+        ring.set_lead(480);
+        let stop = Arc::new(AtomicBool::new(false));
+        let (r, s) = (ring.clone(), stop.clone());
+        let producer = std::thread::spawn(move || {
+            while !s.load(Ordering::Relaxed) {
+                if r.ahead() {
+                    std::thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
+                for _ in 0..BLOCK {
+                    r.push([0.5; 2]);
+                }
+            }
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        let mut short = 0;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_secs_f64(at_once as f64 / 48000.0));
+            ring.asking(at_once);
+            short += (0..at_once).filter(|_| ring.pop().is_none()).count().min(1);
+        }
+        stop.store(true, Ordering::Relaxed);
+        producer.join().unwrap();
+        short
+    }
+
+    #[test]
+    fn a_sound_card_that_takes_more_at_once_than_the_lead_still_finds_enough() {
+        // (the first take, before the ring knows, may be short; none after)
+        assert!(short_takes(480) <= 1);
+        assert!(short_takes(1200) <= 1);
+        let ring = Ring::new(4800);
+        ring.set_lead(480);
+        ring.asking(1200);
+        assert_eq!(ring.lead(), 1200 + 600 + BLOCK);
+        // (forgotten slowly, once it takes less)
+        for _ in 0..200 {
+            ring.asking(120);
+        }
+        assert_eq!(ring.lead(), 480);
     }
 
     #[test]
