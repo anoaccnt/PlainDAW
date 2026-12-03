@@ -39,7 +39,7 @@ then, its parts at the left: Song (Render to WAV: the song as its files are save
 folder), AI (how an AI works with the song, said on the page, the one part that explains itself:
 what an AI does here, the reference first, then each way with what it needs: an AI that runs
 commands, started in the song's folder, shown; one in a chat; one that sees only a folder of its
-own, through a linked file; Copy the reference, Link a file… or End the link), Look (the themes), Sound (where it goes: the system's default or a device, kept as
+own, through a linked file; Copy the reference, Link a file… or End the link), Look (the themes), Sound (where it goes: the system's default or a device, the one chosen marked, kept as
 `output` in `settings.txt`; what plays stops), Keys (every key the window takes, by group: a
 click, then the new key; Escape keeps it, Backspace leaves none; a key bound again leaves the act
 that had it; "default" puts an act's back; kept as `key.NAME = …` in `settings.txt`). Escape
@@ -68,7 +68,8 @@ The window, as the vision draws it:
 - **Commands**: the pattern picked in the song below (the first it plays, at first). Drawn: what
   it plays (patterns, sounds) at the top, its notes as a piano roll, a lane for each knob it moves
   (ramps drawn in their shape), and its tempo as a lane too (`tempo` and `ramp tempo`, each change's
-  BPM written at it). The playhead follows the song into the pattern. A click
+  BPM written at it). A line above says what it has: its beats, then its notes, sounds, plays and
+  knob lanes (none of a kind, not said). The playhead follows the song into the pattern. A click
   on an empty spot of the roll adds a note for the instrument picked (when it plays notes: the roll
   is there for it even in an empty pattern), a grid step long; a note dragged moves in time and
   pitch, its right end lengthens it. The pattern's end (its solid line, grabbed anywhere along it
@@ -473,8 +474,8 @@ a file with a mistake is reported while the last good version goes on playing.
   from the compiler, its examples are the starter project's files, and tests check that every
   example compiles and that every built-in is explained.
 - **A linked file: a terminal in the song's folder for an AI that has only that file** (in a
-  container that shares one folder, say), as svGUI's followed file. Menu, AI, "Link a file…" (or
-  `open --link FILE`) links any file, made if it is not there, saying at its top how it works; the
+  container that shares one folder, say), as svGUI's followed file. Menu, AI, "Link a file…" (asked in a small window over the window dimmed;
+  Escape or a click beside it, as Cancel; or `open --link FILE`) links any file, made if it is not there, saying at its top how it works; the
   song stays where it is. The AI adds a command, as in a terminal in the song's folder: `ls`,
   `cat`, `cat > FILE <<'EOF'` (a file written whole), `rm`, `mv`, `cp`, `mkdir`, and `plaindaw`
   with `check`, `render`, `measure`, `compare`, `tool`, `reference`, `help`. The window does it

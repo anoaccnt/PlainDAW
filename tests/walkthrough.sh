@@ -124,10 +124,10 @@ shot bass-picked "bass picked: its knobs; the others' notes in outline"
 click 571 38
 at 1400 650
 shot graph-code "the graph as code: the instrument below stays where it was"
-click 571 356
+click 571 334
 at 1400 650
 shot node-code "bass's code"
-click 627 356
+click 627 334
 click 627 38
 rclick 420 92
 shot node-menu "a right-click on echo: its menu, and echo picked"
@@ -207,12 +207,12 @@ at 800 600
 shot files "the Files page, from Sounds' button: the song's files, the sound editor, Recording, This computer (☆ by the path), the Log"
 click 60 307
 at 1000 600
-shot file-code "beat.pat as code: the new note lined up with the others"
+shot file-code "beat.pat as code: as it was made (the note added, moved and deleted is gone; length 4 again)"
 click 83 38
 shot files-new "Files > New"
 key Escape
 click 1431 64
-shot recording-options "Recording > Options: the checkbox's box seen"
+shot recording-options "Recording > Options: the checkbox's box seen, in line with the item above it"
 key Escape
 click 1398 125
 at 1500 400
@@ -268,7 +268,7 @@ LINK=$OUT/ai/a-folder-an-ai-shares-with-a-long-name/terminal.md
 mkdir -p "$(dirname "$LINK")"
 click 563 613
 at 1500 850
-shot link-dialog "Link a file…: its dialog in the middle, over the Menu"
+shot link-dialog "Link a file…: its dialog in the middle, the window dimmed behind it"
 click 800 487
 type_line "$LINK"
 at 1500 850
@@ -278,7 +278,7 @@ at 1500 850
 shot menu-look "Menu > Look"
 click 404 308
 at 1500 850
-shot menu-sound "Menu > Sound: where it plays (why not, under the pointer), the delay, the input's key as a key cap"
+shot menu-sound "Menu > Sound: where it plays (why not, under the pointer), the output chosen marked, the delay, the input's key as a key cap"
 click 400 334
 at 1500 850
 shot menu-keys "Menu > Keys: the same size as the other parts, the keys by their names in every group"
@@ -304,9 +304,9 @@ click 108 12
 click 410 90
 drag 60 74 1065 300
 at 1400 650
-shot sound-dropped "beat.wav dropped into the pattern for echo: its row, its waves, cut at the end line"
+shot sound-dropped "beat.wav dropped into the pattern for echo: its row, its waves, cut at the end line; 1 sound in the line above"
 expect "$SONG/score/beat.pat" 'echo feed "sounds/beat.wav"' "the drop is written"
-drag 314 385 314 345
+drag 314 363 314 323
 at 1400 650
 shot knob-turned "echo's time turned: the bar says from what to what"
 expect "$SONG/nodes/echo.node" '^knob time .* = (0\.[0-35-9]|0\.4[1-9]|[1-9])' "the knob's new value is written"
@@ -324,7 +324,7 @@ at 280 340
 sleep 0.2
 at 285 342
 sleep 1.5
-shot duplicated "hat2, a copy of hat: dotted under the graph; under the pointer, why"
+shot duplicated "hat2, a copy of hat: dotted under the graph (no scrollbar: it fits); under the pointer, why"
 
 # Zoomed by hand: kept when the panels are resized.
 at 1000 400

@@ -130,7 +130,7 @@ pub(crate) fn grid_menu(ui: &mut egui::Ui, grid: &mut Option<f64>, snap: &mut bo
             }
         }
         ui.separator();
-        theme::framed(ui, |ui| ui.checkbox(snap, "Snap")).on_hover_text("off: to a hundredth of a beat");
+        theme::menu_checkbox(ui, snap, "Snap").on_hover_text("off: to a hundredth of a beat");
     });
 }
 
@@ -314,14 +314,20 @@ impl View for Commands {
             return;
         }
         let d: Drawn = pattern(project, cx.pattern);
-        // (what it has: none of a kind, not said)
+        // (what it has: none of a kind, not said; a recording fed is a sound, a pattern played a play)
         let count = |n: usize, one: &str| match n {
             0 => None,
             1 => Some(format!("1 {one}")),
             n => Some(format!("{n} {one}s")),
         };
+        let fed = d.plays.iter().filter(|p| p.feed.is_some()).count();
         let said: Vec<String> = std::iter::once(Some(format!("{} beats", crate::tools::beats(d.length))))
-            .chain([count(d.notes.len(), "note"), count(d.lanes.len(), "knob lane")])
+            .chain([
+                count(d.notes.len(), "note"),
+                count(fed, "sound"),
+                count(d.plays.len() - fed, "play"),
+                count(d.lanes.len(), "knob lane"),
+            ])
             .flatten()
             .collect();
         ui.label(said.join(" · "));

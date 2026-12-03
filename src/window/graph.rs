@@ -146,11 +146,12 @@ impl Graph {
     }
 
     /// The graph, drawn: a box for each node, wires between them; click a node to pick it.
-    /// How large the graph is drawn (at its scale).
+    /// How large the graph is drawn (at its scale): to the last box's edge (no gap after it, or a
+    /// graph that fits would scroll), and the margins.
     fn size(&self, placed: &[Placed]) -> egui::Vec2 {
-        let columns = placed.iter().map(|p| p.column + 1).max().unwrap_or(1);
-        let rows = placed.iter().map(|p| p.row + 1).max().unwrap_or(1);
-        vec2(columns as f32 * (BOX.x + GAP_X), rows as f32 * (BOX.y + GAP_Y)) * self.scale + vec2(16.0, 28.0)
+        let columns = placed.iter().map(|p| p.column + 1).max().unwrap_or(1) as f32;
+        let rows = placed.iter().map(|p| p.row + 1).max().unwrap_or(1) as f32;
+        vec2(columns * (BOX.x + GAP_X) - GAP_X, rows * (BOX.y + GAP_Y) - GAP_Y) * self.scale + vec2(16.0, 28.0)
     }
 
     fn drawn(&mut self, ui: &mut egui::Ui, cx: &mut Cx, project: &crate::project::Project, placed: &[Placed], height: f32) {

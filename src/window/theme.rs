@@ -328,6 +328,12 @@ pub fn framed<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     .inner
 }
 
+/// A checkbox in a menu: framed (as `framed`), its box where the items' text starts.
+pub fn menu_checkbox(ui: &mut egui::Ui, on: &mut bool, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let inset = egui::Margin { left: ui.spacing().button_padding.x as i8, ..Default::default() };
+    egui::Frame::NONE.inner_margin(inset).show(ui, |ui| framed(ui, |ui| ui.checkbox(on, text))).inner
+}
+
 /// A folder's path to type, on one line. While it is not typed in, its end is shown (the
 /// folder's own name), cut short with … at its start where it is too long; a click types in it.
 /// The response is the field's (Enter: `lost_focus`, with the key) or, not typed in, the shown

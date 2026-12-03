@@ -44,6 +44,10 @@ pub struct Facts<'a> {
     pub output: &'a str,
     /// Why it plays nowhere (none: it plays where it says).
     pub output_why: &'a str,
+    /// The output chosen (none: the system's default), where it may not have opened.
+    pub output_chosen: Option<String>,
+    /// A small window over the Menu (Link a file): Escape is that one's.
+    pub asking: bool,
     /// The linked file, if there is one.
     pub linked: Option<String>,
     /// The song's folder.
@@ -118,7 +122,7 @@ impl Menu {
                 }
                 ctx.input_mut(|i| i.events.clear());
             }
-        } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.egui_wants_keyboard_input() {
+        } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.egui_wants_keyboard_input() && !facts.asking {
             self.open = false;
             return said;
         }
@@ -261,11 +265,12 @@ impl Menu {
         }
         ui.add_space(4.0);
         let devices = self.devices.get_or_insert_with(crate::player::device_names).clone();
-        if ui.selectable_label(false, "The system's default").clicked() {
+        // (the one chosen marked, as the inputs are; a click on it opens it again)
+        if ui.selectable_label(facts.output_chosen.is_none(), "The system's default").clicked() {
             said.push(Said::Output(None));
         }
         for d in devices {
-            if ui.selectable_label(d == facts.output, d.as_str()).clicked() {
+            if ui.selectable_label(facts.output_chosen.as_deref() == Some(d.as_str()), d.as_str()).clicked() {
                 said.push(Said::Output(Some(d)));
             }
         }

@@ -298,13 +298,17 @@ impl App {
         }
     }
 
-    /// The small window that asks which file to link.
+    /// The small window that asks which file to link: over the window dimmed (what is behind it
+    /// is not read along its edges); Escape or a click beside it, as Cancel.
     fn ask_link(&mut self, ctx: &egui::Context) {
         let Some(mut typed) = self.link_typed.take() else { return };
         let (mut link, mut cancel) = (false, false);
-        let window = egui::Window::new("Link a file").collapsible(false).resizable(false).fade_in(false).fade_out(false);
-        window.anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            ui.set_width(560.0);
+        let modal = egui::Modal::new(egui::Id::unique("link a file")).frame(egui::Frame::window(&ctx.global_style()));
+        let shown = modal.show(ctx, |ui| {
+            // (wide enough to cover where the Menu's text starts: no letters of it at its edge)
+            ui.set_width(600.0);
+            ui.vertical_centered(|ui| ui.heading("Link a file"));
+            ui.separator();
             ui.label(
                 "A file an AI writes commands into, as into a terminal in this song's folder: the window runs them and writes \
                  the answers into it. Put it where the AI can reach it (a folder its container shares). It is made if it is \
@@ -313,7 +317,7 @@ impl App {
             ui.add_space(4.0);
             let r = ui.add(
                 egui::TextEdit::singleline(&mut typed)
-                    .desired_width(560.0)
+                    .desired_width(f32::INFINITY)
                     .hint_text(theme::hint("the file's whole path, as /home/me/shared/plaindaw.md")),
             );
             link |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -322,6 +326,7 @@ impl App {
                 cancel = ui.button("Cancel").clicked();
             });
         });
+        cancel |= shown.should_close();
         if link && !typed.trim().is_empty() {
             self.set_link(Some(PathBuf::from(typed.trim())));
         } else if !cancel {
@@ -542,6 +547,8 @@ impl App {
             theme: self.theme,
             output: &self.output_note,
             output_why: &self.output_why,
+            output_chosen: theme::setting("output").filter(|o| !o.is_empty()),
+            asking: self.link_typed.is_some(),
             linked: self.link.as_ref().map(|f| f.file.display().to_string()),
             folder: self.options.folder.display().to_string(),
             rendering: self.rendering.is_some(),
