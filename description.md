@@ -585,8 +585,12 @@ the same sound, across systems). The window opens under Wine too.
   `cargo fmt` (`rustfmt.toml`: 140 columns).
 - `tests/walkthrough.sh [OUT]`: the window walked through as a person would, on a virtual screen
   (Xvfb, xdotool; Linux), from the start page through every page, view, menu, Menu part and
-  theme, a small window, and back from the songs: a new song made, a note added, a sound dropped,
-  a knob turned and taken back, a render. A screenshot at each step (`OUT/shots`, with
+  theme, a small window, and back from the songs: a new song made; a note added, moved,
+  lengthened and deleted; the pattern's end dragged (and a drag that would make a mistake
+  refused); a new pattern named in the song's menu; a mistake written into a file from outside
+  and taken out; a key rebound; a file linked for an AI and a command answered through it; a
+  sound dropped; a knob turned and taken back; an instrument duplicated; a hand zoom kept; a
+  render; other folders browsed; a second song. A screenshot at each step (`OUT/shots`, with
   `index.txt` saying what each shows, to look at for anything out of place; the screen grabbed by
   `examples/grab.rs`), and what the steps write to the files checked. The program runs from
   `OUT/app`, its songs and settings there. The clicks are at places of a 1600x900 window: a step

@@ -83,6 +83,22 @@ expect() { # FILE PATTERN WHAT: the file has a line matching the pattern
         FAILED=$((FAILED + 1))
     fi
 }
+expect_not() { # FILE PATTERN WHAT: the file has no line matching the pattern
+    if grep -Eq -- "$2" "$1" 2>/dev/null; then
+        echo "FAIL  $3 ($1 still has a line like /$2/)"
+        FAILED=$((FAILED + 1))
+    else
+        echo "ok    $3"
+    fi
+}
+expect_file() { # FILE WHAT: the file is there
+    if [ -e "$1" ]; then
+        echo "ok    $2"
+    else
+        echo "FAIL  $2 (no $1)"
+        FAILED=$((FAILED + 1))
+    fi
+}
 
 echo "walking through (screen $DISPLAY)…"
 
@@ -131,6 +147,35 @@ click 870 401
 at 1400 650
 shot note-added "a click on the roll: a note of bass, and the bar says so"
 expect "$SONG/score/beat.pat" '^1   bass note B2' "the note is written in the file's columns"
+focus
+xdotool mousemove 866 400 mousedown 1
+for x in 880 900 930 960 986; do xdotool mousemove "$x" 382; sleep 0.08; done
+sleep 0.2
+shot note-dragging "a note dragged: where it goes drawn as it goes"
+xdotool mouseup 1
+sleep 0.5
+at 1400 650
+shot note-moved "the note moved a beat later and up: the bar says from where to where"
+expect "$SONG/score/beat.pat" '^2 +bass note' "the move is written"
+drag 999 378 1100 378
+at 1400 650
+shot note-lengthened "its end dragged: a beat long"
+expect "$SONG/score/beat.pat" 'bass note .* len 1$' "the length is written"
+at 1030 378
+key Delete
+at 1400 650
+shot note-deleted "Delete, the pointer over it: the note gone"
+expect_not "$SONG/score/beat.pat" 'bass note' "the note is taken out"
+drag 1212 300 1332 300
+at 1400 650
+shot length-5 "the pattern's end dragged to 5: its length line, the song longer and fitted again below"
+expect "$SONG/score/beat.pat" '^length 5' "the new length is written"
+drag 1332 300 1092 300
+at 1400 650
+shot length-refused "dragged to 3, past the hat at 3.5: refused, the bar says why"
+expect "$SONG/score/beat.pat" '^length 5' "a length that would make a mistake is not written"
+drag 1332 300 1212 300
+expect "$SONG/score/beat.pat" '^length 4' "the length goes back to 4"
 
 # The song along the bottom.
 click 210 733
@@ -147,6 +192,14 @@ click 1512 733
 at 1400 650
 shot song-code "the song as code"
 click 1568 733
+rclick 300 815
+click 420 760
+type_line "verse"
+sleep 1
+at 1400 650
+shot new-pattern "a new pattern named in the song's menu: verse.pat, played there on a row of its own"
+expect_file "$SONG/score/verse.pat" "the new pattern's file is made"
+expect "$SONG/score/song.pat" 'verse play' "the song plays it"
 
 # The Files page.
 click 110 38
@@ -178,15 +231,26 @@ mkdir -p "$SONG/sounds"
 sleep 1.5
 at 800 600
 shot files-sounds "the sounds come in: sounds/ in the list, said in the Log"
-click 60 410
+click 60 436
 at 800 600
 shot sound-editor "beat.wav in the sound editor, inside its panel"
 drag 500 200 700 200
 at 800 500
 shot sound-part "a part chosen: drawn inverted, its times said"
 click 326 69
-shot sound-edit-menu "Edit: what it does to the part"
+shot sound-edit-menu "Edit: what it does to the part, its heading in line with its items"
 key Escape
+
+# A mistake written into a file from outside (as an AI would), then taken out again.
+printf ' vel 9\n' >>"$SONG/score/bassline.pat"
+sleep 1.5
+click 108 12
+at 1400 650
+shot mistake "a mistake in bassline.pat: said in the bar, and above the song, which shows the last version that worked"
+sed -i '$d' "$SONG/score/bassline.pat"
+sleep 1.5
+at 1400 640
+shot mistake-gone "taken out from outside: the window takes it in, the mistake no longer said"
 
 # The Menu: each part, one size for all.
 click 650 12
@@ -200,6 +264,15 @@ shot menu-rendered "rendered: render.wav, and its length"
 click 392 256
 at 1500 850
 shot menu-ai "Menu > AI"
+LINK=$OUT/ai/a-folder-an-ai-shares-with-a-long-name/terminal.md
+mkdir -p "$(dirname "$LINK")"
+click 563 613
+at 1500 850
+shot link-dialog "Link a file…: its dialog in the middle, over the Menu"
+click 800 487
+type_line "$LINK"
+at 1500 850
+shot menu-linked "linked: End the link, and the file's path cut short with … inside the Menu"
 click 400 282
 at 1500 850
 shot menu-look "Menu > Look"
@@ -208,7 +281,22 @@ at 1500 850
 shot menu-sound "Menu > Sound: where it plays (why not, under the pointer), the delay, the input's key as a key cap"
 click 400 334
 at 1500 850
-shot menu-keys "Menu > Keys: the same size as the other parts"
+shot menu-keys "Menu > Keys: the same size as the other parts, the keys by their names in every group"
+click 857 252
+at 1500 850
+shot key-waiting "a key clicked: it waits for the new one"
+key Escape
+click 1213 197
+
+# The linked file: a command written at its end runs in the song's folder, answered under it.
+printf 'ls\n' >>"$LINK"
+sleep 2.5
+at 1400 640
+shot ai-answered "the AI's command run: the bar says so, \"linked\" by the song's name"
+expect "$LINK" '^~~~answer' "the AI's command is answered in the linked file"
+click 650 12
+click 392 256
+click 563 613
 click 1213 197
 
 # Back on the Song page: a sound dropped into the pattern, a knob turned and taken back.
@@ -227,6 +315,28 @@ at 1400 640
 shot knob-undone "undone: the bar says what was taken back"
 expect "$SONG/nodes/echo.node" '^knob time .* = 0\.402' "undo puts the knob back"
 
+# An instrument duplicated: dotted, not in the graph, said under the pointer.
+rclick 260 150
+click 300 168
+sleep 1
+expect_file "$SONG/nodes/hat2.node" "Duplicate makes a copy of the instrument's file"
+at 280 340
+sleep 0.2
+at 285 342
+sleep 1.5
+shot duplicated "hat2, a copy of hat: dotted under the graph; under the pointer, why"
+
+# Zoomed by hand: kept when the panels are resized.
+at 1000 400
+focus
+xdotool keydown ctrl click 4 click 4 click 4 keyup ctrl
+sleep 0.5
+shot zoomed "Ctrl+wheel: the pattern zoomed in, the beat under the pointer kept"
+drag 659 400 560 400
+at 1100 600
+shot zoom-kept "the Commands panel widened: the zoom kept (it was set by hand)"
+drag 560 400 659 400
+
 # Playing.
 click 240 12
 sleep 1.5
@@ -243,13 +353,19 @@ for theme in "sharp-dark 334" "sharp-light 360" "soft-light 282" "soft-system 23
     click 1213 197
     at 1400 650
     shot "theme-$1" "the $1 theme"
+    if [ "$1" = sharp-dark ]; then
+        rclick 1000 330
+        at 1300 650
+        shot sharp-menu "a menu in the sharp look: its field framed, its submenus not boxed"
+        key Escape
+    fi
 done
 
 # A small window.
 xdotool windowsize "$WIN" 1024 640
 sleep 1
 at 900 600
-shot small-song "1024x640: the Song page, the pattern and the song fitted again"
+shot small-song "1024x640: the Song page, the song fitted again (the pattern keeps the zoom set by hand)"
 click 167 12
 at 900 600
 shot small-files "1024x640: the Files page, the sound inside its panel"
@@ -259,10 +375,34 @@ sleep 1
 # To the songs and back: the song as it was left.
 click 35 12
 at 900 600
-shot songs "the songs"
+shot songs "the songs: the one still open marked"
 click 620 173
 at 900 600
 shot back "back in the song: the Files page as it was, its Log and the sound still there"
+
+# Other folders, and a second song.
+FAR=$OUT/elsewhere/a-folder-with-a-long-name-to-see-its-end/the-folder-of-songs
+mkdir -p "$FAR"
+click 35 12
+click 736 139
+click 800 167
+at 1300 700
+shot elsewhere "Open from elsewhere: from the person's own folder"
+click 820 219
+key ctrl+a
+type_line "$FAR"
+at 1300 700
+shot elsewhere-far "a long path: its end shown (the folder's own name), cut short at its start"
+click 664 139
+sleep 1.5
+click 108 12
+click 1568 44
+at 1400 650
+shot second-song "a second song: its pattern fitted afresh (the first one's zoom was set by hand)"
+expect_file "$OUT/app/songs/song-2/graph" "New song makes song-2"
+click 35 12
+at 900 600
+shot two-songs "two songs, the second marked as still open"
 
 echo
 echo "screenshots: $OUT/shots (what each shows: $OUT/shots/index.txt)"
