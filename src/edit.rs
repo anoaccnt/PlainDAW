@@ -177,6 +177,20 @@ pub fn set_number_at(text: &str, n: usize, col: usize, new: &str) -> Option<Stri
     })
 }
 
+/// The name that starts at column `col` (from 1, in characters) of line `n` made `new`: a knob of
+/// choices' starting choice.
+pub fn set_name_at(text: &str, n: usize, col: usize, new: &str) -> Option<String> {
+    with_line(text, n, |line| {
+        let start = line.char_indices().nth(col.checked_sub(1)?)?.0;
+        let rest = &line[start..];
+        let len = rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len());
+        if len == 0 {
+            return None;
+        }
+        Some(format!("{}{new}{}", &line[..start], &rest[len..]))
+    })
+}
+
 /// A command line written as the file writes its own: its time, then the rest at the column where
 /// every timed line of the file starts its second word (when they all start it at one, and the
 /// time fits before it), else after one space.
@@ -281,6 +295,13 @@ mod tests {
         assert_eq!(insert_line(text, 3, "2 kick note C2"), "length 4\n0 kick note C2\n0.5 hat note C5\n2 kick note C2\n");
         assert_eq!(insert_line("", 0, "length 4"), "length 4\n");
         assert_eq!(insert_line("a\r\nb\r\n", 1, "c"), "a\r\nc\r\nb\r\n");
+    }
+
+    #[test]
+    fn a_knob_of_choices_starts_at_another() {
+        let text = "in notes\nknob wave sine | saw | square = saw  # shape\n";
+        assert_eq!(set_name_at(text, 2, 33, "square").unwrap(), "in notes\nknob wave sine | saw | square = square  # shape\n");
+        assert_eq!(set_name_at(text, 2, 32, "square"), None);
     }
 
     #[test]

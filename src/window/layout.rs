@@ -171,6 +171,8 @@ pub struct Lane {
     /// The knob's value through the pattern: (beat, value), straight lines between (a ramp's
     /// shape is followed).
     pub points: Vec<(f64, f64)>,
+    /// A knob of choices: the one it starts at and each one it is set to, by name, at its beat.
+    pub named: Vec<(f64, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -235,6 +237,7 @@ pub fn pattern(p: &Project, name: &str) -> Drawn {
     for ((node, knob), changes) in lanes {
         // (a knob: its range, from where its code starts it; the tempo: the range of its values,
         // from the first, with room around them)
+        let mut choices: &[String] = &[];
         let (min, max, start) = if node == CLOCK {
             let values: Vec<f64> = changes.iter().flat_map(|c| c.2.into_iter().chain([c.3])).collect();
             let (lo, hi) = values.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
@@ -244,8 +247,12 @@ pub fn pattern(p: &Project, name: &str) -> Drawn {
             let Some(n) = p.nodes.get(&node) else { continue };
             let Some(k) = n.knob(&knob) else { continue };
             let k = &n.knobs[k];
+            choices = &k.choices;
             (k.min, k.max, k.default)
         };
+        let name = |v: f64| choices.get(v.round().max(0.0) as usize).cloned();
+        let named: Vec<(f64, String)> =
+            std::iter::once((0.0, start)).chain(changes.iter().map(|c| (c.0, c.3))).filter_map(|(b, v)| Some((b, name(v)?))).collect();
         // The value from the pattern's start, as the commands move it.
         let mut value = start;
         let mut points = vec![(0.0, value)];
@@ -271,7 +278,7 @@ pub fn pattern(p: &Project, name: &str) -> Drawn {
             value = to;
         }
         points.push((d.length.max(points.last().map(|p| p.0).unwrap_or(0.0)), value));
-        d.lanes.push(Lane { node, knob, min, max, points });
+        d.lanes.push(Lane { node, knob, min, max, points, named });
     }
     let (lo, hi) = d.notes.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), n| (lo.min(n.pitch), hi.max(n.pitch)));
     // At least an octave in view, with a little room above and below.

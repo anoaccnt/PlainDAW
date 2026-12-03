@@ -380,6 +380,27 @@ at 1400 640
 shot knob-undone "undone: the bar says what was taken back"
 expect "$SONG/nodes/echo.node" '^knob time .* = 0\.402' "undo puts the knob back"
 
+# A knob of choices and a knob with steps, written into echo as an AI would: a choice picked from
+# its dropdown, the stepped knob turned a step, the pattern's lane naming the choices. Then echo
+# and the pattern as they were.
+cp "$SONG/nodes/echo.node" "$OUT/echo.node.was"
+cp "$SONG/score/beat.pat" "$OUT/beat.pat.was"
+sed -i 's/^knob mix .*/&\nknob color dark | bright | glass = dark\nknob taps 1 .. 4 = 2 step 1/' "$SONG/nodes/echo.node"
+echo "2 echo set color bright" >>"$SONG/score/beat.pat"
+sleep 1.5
+click 405 451
+shot choices "echo's knob of choices open as a dropdown: dark, bright, glass; taps, a knob with steps, at 2"
+click 389 531
+expect "$SONG/nodes/echo.node" '^knob color dark \| bright \| glass = glass$' "the choice picked is written as the knob's start"
+drag 314 478 314 418
+expect "$SONG/nodes/echo.node" '^knob taps 1 \.\. 4 = 3 step 1$' "a knob with steps turns a whole step"
+click 1568 44
+at 1400 650
+shot choice-lane "color shows glass and taps 3; the pattern's lane for echo's color says glass, then bright at beat 2"
+cp "$OUT/echo.node.was" "$SONG/nodes/echo.node"
+cp "$OUT/beat.pat.was" "$SONG/score/beat.pat"
+sleep 1.5
+
 # An instrument duplicated: dotted, not in the graph, said under the pointer.
 rclick 260 150
 click 300 168

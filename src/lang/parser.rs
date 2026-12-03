@@ -1,7 +1,7 @@
 //! An instrument file (`.node`) as a tree: its declarations, its voice and its sound code.
 
 use super::lexer::{lex, Tok, Token};
-use crate::error::Diag;
+use crate::error::{did_you_mean, Diag};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Pos {
@@ -148,6 +148,35 @@ pub struct KnobDecl {
     pub pos: Pos,
     /// Where the value it starts at is written (the window rewrites it there).
     pub start: Pos,
+    /// A knob that only takes these values: min, min + step, … up to max.
+    pub step: Option<f64>,
+    /// A knob of named choices (`knob wave sine | saw | square = saw`): the code sees 0, 1, 2 …
+    /// (min 0, max the last, step 1); commands and the window use the names.
+    pub choices: Vec<String>,
+}
+
+impl KnobDecl {
+    /// The choice a value is, for a knob of choices.
+    pub fn choice(&self, v: f64) -> Option<&str> {
+        self.choices.get(v.round().clamp(0.0, self.choices.len().saturating_sub(1) as f64) as usize).map(|s| s.as_str())
+    }
+
+    /// The value on a step nearest to `v`, in the knob's range.
+    pub fn snapped(&self, v: f64) -> f64 {
+        let v = v.clamp(self.min, self.max);
+        match self.step {
+            Some(s) => (self.min + ((v - self.min) / s).round() * s).clamp(self.min, self.max),
+            None => v,
+        }
+    }
+
+    /// Whether `v` is one of the values a stepped knob takes.
+    pub fn on_step(&self, v: f64) -> bool {
+        self.step.is_none_or(|s| {
+            let k = (v - self.min) / s;
+            (k - k.round()).abs() < 1e-6
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -374,8 +403,61 @@ impl Parser {
                     }
                     node.output = Some(pos);
                 }
+                "knob" if matches!(self.tokens.get(self.at + 1).map(|t| &t.tok), Some(Tok::Ident(_))) => {
+                    // knob NAME CHOICE | CHOICE … = CHOICE
+                    let name = self.ident("the knob's name")?;
+                    let mut choices = vec![self.ident("its first choice")?];
+                    while self.eat_sym("|") {
+                        let c = self.ident("a choice (a name)")?;
+                        if choices.contains(&c) {
+                            return Err(Diag::at("", pos.line, pos.col, format!("knob `{name}`: `{c}` is one of its choices twice")));
+                        }
+                        choices.push(c);
+                    }
+                    if choices.len() < 2 {
+                        return self.fail(format!(
+                            "expected `|` and another choice: a knob of choices has two or more, as in `knob {name} {} | saw = saw`, found {}",
+                            choices[0],
+                            describe(&self.peek().tok)
+                        ));
+                    }
+                    self.expect_sym("=", "before the choice it starts at")?;
+                    let start = Pos { line: self.peek().line, col: self.peek().col };
+                    let first = self.ident("the choice it starts at")?;
+                    let Some(default) = choices.iter().position(|c| *c == first) else {
+                        return Err(Diag::at(
+                            "",
+                            start.line,
+                            start.col,
+                            format!(
+                                "knob `{name}` starts at `{first}`, which is not one of its choices ({}).{}",
+                                choices.join(", "),
+                                did_you_mean(&first, choices.iter().map(|c| c.as_str()))
+                            ),
+                        ));
+                    };
+                    if node.knobs.iter().chain(&node.exprs).any(|k| k.name == name) {
+                        return Err(Diag::at("", pos.line, pos.col, format!("`{name}` is declared twice")));
+                    }
+                    let max = (choices.len() - 1) as f64;
+                    node.knobs.push(KnobDecl {
+                        name,
+                        min: 0.0,
+                        max,
+                        default: default as f64,
+                        unit: None,
+                        pos,
+                        start,
+                        step: Some(1.0),
+                        choices,
+                    });
+                }
                 "knob" | "expression" => {
                     let name = self.ident(&format!("the {word}'s name"))?;
+                    if word == "expression" && matches!(self.peek().tok, Tok::Ident(_)) {
+                        return self
+                            .fail("an expression is a range of numbers, as in `expression press 0 .. 1 = 0`: choices are for knobs");
+                    }
                     let min = self.number("its lowest value")?;
                     self.expect_sym("..", "between the lowest and the highest value, as in `knob cutoff 20 .. 20000 = 1000`")?;
                     let max = self.number("its highest value")?;
@@ -383,11 +465,39 @@ impl Parser {
                     let start = Pos { line: self.peek().line, col: self.peek().col };
                     let default = self.number("the value it starts at")?;
                     let unit = match self.peek().tok.clone() {
-                        Tok::Ident(u) => {
+                        Tok::Ident(u) if u != "step" => {
                             self.next();
                             Some(u)
                         }
                         _ => None,
+                    };
+                    let step = if self.is_word("step") {
+                        if word == "expression" {
+                            return self.fail("steps are for knobs: an expression takes any value in its range");
+                        }
+                        self.next();
+                        let s = self.number("the step")?;
+                        let steps = (max - min) / s;
+                        if !(s > 0.0) || (steps - steps.round()).abs() > 1e-6 {
+                            return Err(Diag::at(
+                                "",
+                                pos.line,
+                                pos.col,
+                                format!("knob `{name}`: steps of {s} from {min} do not land on {max}"),
+                            ));
+                        }
+                        let k = (default - min) / s;
+                        if (k - k.round()).abs() > 1e-6 {
+                            return Err(Diag::at(
+                                "",
+                                start.line,
+                                start.col,
+                                format!("knob `{name}` starts at {default}, between its steps of {s} from {min}"),
+                            ));
+                        }
+                        Some(s)
+                    } else {
+                        None
                     };
                     if !(min < max) {
                         return Err(Diag::at(
@@ -409,7 +519,7 @@ impl Parser {
                         return Err(Diag::at("", pos.line, pos.col, format!("`{name}` is declared twice")));
                     }
                     let list = if word == "knob" { &mut node.knobs } else { &mut node.exprs };
-                    list.push(KnobDecl { name, min, max, default, unit, pos, start });
+                    list.push(KnobDecl { name, min, max, default, unit, pos, start, step, choices: Vec::new() });
                 }
                 "voices" => {
                     if node.voices.is_some() {
@@ -1002,6 +1112,30 @@ mod tests {
             matches!(**c, Expr::Binary(BinOp::Lt, ref l, _, _) if matches!(**l, Expr::Binary(BinOp::Add, _, ref r, _) if matches!(**r, Expr::Binary(BinOp::Mul, ..))))
         );
         assert!(matches!(**a, Expr::Unary(UnOp::Neg, ..)));
+    }
+
+    #[test]
+    fn knobs_of_choices_and_of_steps() {
+        let n = parse_node(
+            "out audio\nknob wave sine | saw | square = saw\nknob octave -2 .. 2 = 0 step 1\nknob fine 0 .. 1 = 0.25 x step 0.25\n",
+        )
+        .unwrap();
+        let wave = &n.knobs[0];
+        assert_eq!((wave.min, wave.max, wave.default, wave.step), (0.0, 2.0, 1.0, Some(1.0)));
+        assert_eq!(wave.choices, ["sine", "saw", "square"]);
+        assert_eq!((wave.start.line, wave.start.col, wave.choice(2.0)), (2, 33, Some("square")));
+        assert_eq!((n.knobs[1].step, n.knobs[1].unit.as_deref(), n.knobs[1].snapped(0.6)), (Some(1.0), None, 1.0));
+        assert_eq!((n.knobs[2].step, n.knobs[2].unit.as_deref()), (Some(0.25), Some("x")));
+        assert!(n.knobs[2].on_step(0.75) && !n.knobs[2].on_step(0.3));
+        let e = |src: &str| parse_node(src).unwrap_err().message;
+        assert!(e("knob wave sine = sine").contains("two or more"));
+        assert!(e("knob wave sine | saw | sine = saw").contains("twice"));
+        assert!(e("knob wave sine | saw = sqaure").contains("not one of its choices"));
+        assert!(e("knob o -1 .. 1 = 0.5 step 1").contains("between its steps"));
+        assert!(e("knob o 0 .. 1 = 0 step 0.3").contains("do not land"));
+        assert!(e("knob o 0 .. 1 = 0 step 0").contains("do not land"));
+        assert!(e("expression x a | b = a").contains("choices are for knobs"));
+        assert!(e("expression x 0 .. 1 = 0 step 1").contains("steps are for knobs"));
     }
 
     #[test]

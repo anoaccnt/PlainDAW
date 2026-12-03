@@ -167,7 +167,11 @@ a line, and up to two blocks of code:
   `in audio`: it takes sound (from the graph, and the recordings `feed` sends it).
 - `out audio`: it makes sound. Every node has it.
 - `knob NAME MIN .. MAX = START [unit]`: a value that commands set or ramp, and the code reads.
-  The unit is only a word for people (hz, s, db).
+  The unit is only a word for people (hz, s, db). `knob octave -2 .. 2 = 0 step 1` takes only
+  MIN, MIN + STEP, … up to MAX (the steps land on MAX; commands only `set` it).
+- `knob NAME CHOICE | CHOICE … = CHOICE`: one of named choices, as in
+  `knob wave sine | saw | square = saw`. The code reads 0 for the first, 1, 2 …; commands only
+  `set` it, by name (`set wave square`).
 - `expression NAME MIN .. MAX = START [unit]`: a value of each note's own (pressure, timbre, …),
   START at every note's start; commands to one note set or ramp it (see Patterns), and a voice
   reads it.
@@ -385,7 +389,7 @@ from beat 0.
   (`in audio`), added to what the graph brings it, as it is: no command changes it (a pattern's
   `transpose` and `vel` neither); only where its pattern ends cuts it. A node that declares the sound (`sound`) plays it as an
   instrument instead (notes, pitches, slices).
-- `TIME NODE set KNOB VALUE`: the knob takes the value at once.
+- `TIME NODE set KNOB VALUE`: the knob takes the value at once (a knob of choices: its name).
 - `TIME NODE ramp KNOB [FROM] -> TO over BEATS [linear|exp|smooth]`: the knob moves from FROM
   (or from where it is) to TO. `exp` is even in ratios (for frequencies), `smooth` eases in and out.
 - A value in beats: `set KNOB VALUE beat`, `ramp KNOB [FROM] -> TO beat over BEATS` (`beats` too).

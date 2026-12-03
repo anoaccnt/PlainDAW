@@ -39,11 +39,13 @@ pub enum Verb {
         transpose: f64,
     },
     /// A knob to `value`; with `beats`, a value in beats (the knob hears it in seconds, at the
-    /// tempo of the moment).
+    /// tempo of the moment). For a knob of choices, `choice` is the name written (`set wave saw`)
+    /// and `value` its place among them, once the project has read the node.
     Set {
         knob: String,
         value: f64,
         beats: bool,
+        choice: Option<String>,
     },
     /// From `from` (or where the knob is) to `to`, over `over` beats; with `beats`, values in beats.
     Ramp {
@@ -286,13 +288,15 @@ pub fn parse_pattern(name: &str, file: &str, src: &str) -> Result<Pattern, Diag>
                 let Some(&(_, knob)) = w.get(3) else {
                     return Err(err(verb_col, "`set` needs a knob and a value, as in `set cutoff 800`".into()));
                 };
-                let value = num(4, &format!("the value for `{knob}`"))?;
+                // (a word for a value: one of the knob's choices, `set wave saw`)
+                let choice = w.get(4).filter(|x| x.1.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')).map(|x| x.1.to_string());
+                let value = if choice.is_some() { 0.0 } else { num(4, &format!("the value for `{knob}`"))? };
                 let beats = w.get(5).is_some_and(|x| is_beat(x.1));
                 let k = if beats { 6 } else { 5 };
                 if let Some(&(c, extra)) = w.get(k) {
                     return Err(err(c, format!("`set` takes a knob and a value (and `beat`); `{extra}` is one word too many")));
                 }
-                Verb::Set { knob: knob.to_string(), value, beats }
+                Verb::Set { knob: knob.to_string(), value, beats, choice }
             }
             "ramp" => {
                 // ramp KNOB [FROM] -> TO over BEATS [shape]
@@ -470,7 +474,7 @@ mod tests {
             "0 arp set step 0.25 beat\n0 dub ramp time 0.5 -> 0.75 beats over 4 exp\n0 dub ramp time 1 beat -> 2 beat over 1\n",
         )
         .unwrap();
-        assert_eq!(p.events[0].verb, Verb::Set { knob: "step".into(), value: 0.25, beats: true });
+        assert_eq!(p.events[0].verb, Verb::Set { knob: "step".into(), value: 0.25, beats: true, choice: None });
         assert_eq!(
             p.events[1].verb,
             Verb::Ramp { knob: "time".into(), from: Some(0.5), to: 0.75, over: 4.0, shape: Shape::Exp, beats: true }

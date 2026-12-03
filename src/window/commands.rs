@@ -702,6 +702,10 @@ impl View for Commands {
                 let y = |v: f64| r.bottom() - 2.0 - ((v - lane.min) / (lane.max - lane.min)) as f32 * (r.height() - 4.0);
                 let points: Vec<egui::Pos2> = lane.points.iter().map(|(b, v)| pos2(x(*b), y(*v))).collect();
                 painter.add(egui::Shape::line(points, Stroke::new(1.5, t.content)));
+                // (a knob of choices: the one it starts at and each it is set to)
+                for (beat, choice) in &lane.named {
+                    painter.text(pos2(x(*beat) + 3.0, r.top() + 2.0), Align2::LEFT_TOP, choice, small.clone(), t.fg);
+                }
                 // (the tempo's lane: what it is at each change, and where each ramp ends)
                 if lane.node == crate::project::CLOCK {
                     for (beat, bpm) in &d.tempos {

@@ -66,10 +66,13 @@ The window, as the vision draws it:
   the wheel never turning it; by ratios over a range of a hundredfold or more) it is heard as it
   turns, and its starting value is written into the node's file when the drag ends (only that
   number: `= 900 hz` becomes `= 3968 hz`; said as from what to what, which reads as well undone); while the song plays, a dot shows where its commands
-  have it.
+  have it. A knob with a step moves from step to step, its value shown to the step's decimals. A
+  knob of choices is a dropdown in the value's place: the one picked is heard at once and written
+  as the knob's start (`= saw` becomes `= square`); while the song plays, the one its commands
+  have, when another, beside it.
 - **Commands**: the pattern picked in the song below (the first it plays, at first). Drawn: what
   it plays (patterns, sounds) at the top, its notes as a piano roll, a lane for each knob it moves
-  (ramps drawn in their shape), and its tempo as a lane too (`tempo` and `ramp tempo`, each change's
+  (ramps drawn in their shape; a knob of choices with each choice's name where it is set), and its tempo as a lane too (`tempo` and `ramp tempo`, each change's
   BPM written at it). A line above says what it has: its beats, then its notes, sounds, plays and
   knob lanes (none of a kind, not said). The playhead follows the song into the pattern. A click
   on an empty spot of the roll adds a note for the instrument picked (when it plays notes: the roll
@@ -309,6 +312,12 @@ a file with a mistake is reported while the last good version goes on playing.
 - **Each node is a file of its own.** Several alike are copies of the file, what they share in a
   library. (Copies in the graph, `send2 is send`, were tried and taken out: one node, one file,
   keeps every node a file to open, and its knobs its own to turn.)
+- **Knobs with steps and knobs of choices**: `knob octave -2 .. 2 = 0 step 1` takes only its
+  steps (which land on its highest value); `knob wave sine | saw | square = saw` is one of named
+  choices, the code reading 0, 1, 2, commands setting it by name (`set wave square`). Neither
+  ramps or takes beats: each changes at once, with `set`; a value between steps, a choice not
+  among them, a number for a choice are mistakes said where they are written. Expressions stay
+  ranges.
 - **A knob can be given beats** (`set time 0.75 beat`, `ramp … -> 1 beat over 4`): it keeps the
   value in beats and the code hears it in seconds, at the tempo of the moment and again at every
   tempo change, until a command gives it seconds again; held inside its range, with a warning.
@@ -609,7 +618,9 @@ the same sound, across systems). The window opens under Wine too.
   Ctrl+click), moved, deleted and undone
   together; a new pattern named in the song's menu; a mistake written into a file from outside
   and taken out; a key rebound; a file linked for an AI and a command answered through it; a
-  sound dropped; a knob turned and taken back; an instrument duplicated; a hand zoom kept; a
+  sound dropped; a knob turned and taken back; a knob of choices and a knob with steps written
+  into a node, a choice picked from its dropdown, the stepped knob turned a step, the pattern's
+  lane naming the choices; an instrument duplicated; a hand zoom kept; a
   render; other folders browsed; a second song. A screenshot at each step (`OUT/shots`, with
   `index.txt` saying what each shows, to look at for anything out of place; the screen grabbed by
   `examples/grab.rs`), and what the steps write to the files checked. The program runs from

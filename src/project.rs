@@ -158,6 +158,9 @@ pub fn load_with(root: &Path, changed: &Changed) -> Result<Project, Vec<Diag>> {
         errors.extend(project.check_graph());
         errors.extend(project.check_patterns());
     }
+    if errors.is_empty() {
+        project.resolve_choices();
+    }
     // The recordings fed into nodes, each read once.
     if errors.is_empty() {
         let mut fed = BTreeMap::new();
@@ -345,6 +348,20 @@ impl Project {
         out
     }
 
+    /// Each `set` of a knob of choices given the choice's place (checked already).
+    fn resolve_choices(&mut self) {
+        for p in self.patterns.values_mut() {
+            for ev in &mut p.events {
+                let Verb::Set { knob, value, choice: Some(c), .. } = &mut ev.verb else { continue };
+                let Some(node) = self.nodes.get(&ev.target) else { continue };
+                let Some(k) = node.knob(knob) else { continue };
+                if let Some(at) = node.knobs[k].choices.iter().position(|x| x == c) {
+                    *value = at as f64;
+                }
+            }
+        }
+    }
+
     /// Each command, checked against what it is sent to.
     fn check_patterns(&self) -> Vec<Diag> {
         let mut errors = Vec::new();
@@ -420,6 +437,7 @@ impl Project {
                 Verb::Set { beats: true, .. } | Verb::Ramp { beats: true, .. } => {
                     Err(err("a note's own values are numbers, not beats (`beat` is for a node's knob, heard in seconds)".into()))
                 }
+                Verb::Set { choice: Some(c), .. } => Err(err(format!("a note's own values are numbers, not `{c}`"))),
                 Verb::Set { knob: name, value, .. } | Verb::Ramp { knob: name, to: value, .. } => {
                     let Some(k) = node.expr(name) else {
                         let names: Vec<&str> = node.exprs.iter().map(|k| k.name.as_str()).collect();
@@ -491,13 +509,46 @@ impl Project {
                 node.file
             ))),
             Verb::Play { .. } if !node.plays_notes() => Err(err(format!("`{t}` has no `voice` to play ({})", node.file))),
-            Verb::Set { knob, value, beats } | Verb::Ramp { knob, to: value, beats, .. } => {
+            Verb::Set { knob, value, beats, .. } | Verb::Ramp { knob, to: value, beats, .. } => {
                 let Some(k) = node.knob(knob) else {
                     let names: Vec<&str> = node.knobs.iter().map(|k| k.name.as_str()).collect();
                     let list = if names.is_empty() { "it has none".to_string() } else { format!("it has {}", names.join(", ")) };
                     return Err(err(format!("`{t}` has no knob `{knob}`: {list}.{}", did_you_mean(knob, names.iter().copied()))));
                 };
                 let k = &node.knobs[k];
+                let ramp = matches!(ev.verb, Verb::Ramp { .. });
+                let choice = if let Verb::Set { choice, .. } = &ev.verb { choice.as_deref() } else { None };
+                if !k.choices.is_empty() {
+                    let list = k.choices.join(", ");
+                    return match choice {
+                        _ if ramp => Err(err(format!(
+                            "`{t}.{knob}` is one of {list}: it changes at once, with `set` (a ramp has nothing between them)"
+                        ))),
+                        _ if *beats => Err(err(format!("`{t}.{knob}` is one of {list}, not a value in beats"))),
+                        Some(c) if k.choices.iter().any(|x| x == c) => Ok(()),
+                        Some(c) => Err(err(format!(
+                            "`{t}.{knob}` is one of {list}, not `{c}`.{}",
+                            did_you_mean(c, k.choices.iter().map(|x| x.as_str()))
+                        ))),
+                        None => Err(err(format!("`{t}.{knob}` is one of {list}, by name: `set {knob} {}`", k.choices[0]))),
+                    };
+                }
+                if let Some(c) = choice {
+                    return Err(err(format!("`{t}.{knob}` is a number from {} to {}, not `{c}`", k.min, k.max)));
+                }
+                if let Some(s) = k.step {
+                    if ramp {
+                        return Err(err(format!(
+                            "`{t}.{knob}` moves in steps of {s}: it changes at once, with `set` (a ramp would glide between them)"
+                        )));
+                    }
+                    if *beats {
+                        return Err(err(format!("`{t}.{knob}` moves in steps of {s}, not in beats")));
+                    }
+                    if (k.min..=k.max).contains(value) && !k.on_step(*value) {
+                        return Err(err(format!("`{t}.{knob}` moves in steps of {s} from {}: {value} is between two", k.min)));
+                    }
+                }
                 let from = if let Verb::Ramp { from, .. } = &ev.verb { *from } else { None };
                 for v in std::iter::once(*value).chain(from) {
                     // (in beats, the seconds depend on the tempo then: the render says when one is past an end)

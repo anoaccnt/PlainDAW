@@ -324,11 +324,18 @@ pub fn knob_start(p: &Project, node: &str, knob: &str, value: f64) -> Option<Cha
     let def = p.nodes.get(node)?;
     let k = &def.knobs[def.knob(knob)?];
     let text = p.texts.get(&def.file)?;
-    let word = edit::number(value);
-    let to = edit::set_number_at(text, k.start.line, k.start.col, &word)?;
+    // (a knob of choices starts at a name)
+    let (word, was) = match (k.choice(value), k.choice(k.default)) {
+        (Some(c), Some(w)) => (c.to_string(), w.to_string()),
+        _ => (edit::number(value), edit::number(k.default)),
+    };
+    let to = if k.choices.is_empty() {
+        edit::set_number_at(text, k.start.line, k.start.col, &word)?
+    } else {
+        edit::set_name_at(text, k.start.line, k.start.col, &word)?
+    };
     let unit = k.unit.as_ref().map(|u| format!(" {u}")).unwrap_or_default();
     // (from what to what: read as well when it is undone)
-    let was = edit::number(k.default);
     let said = format!("{}:{}: {node}'s knob {knob} from {was}{unit} to {word}{unit}", def.file, k.start.line);
     let mut change = Change::one(&def.file, text, to, said)?;
     change.knob = Some((node.to_string(), knob.to_string(), k.default, value));

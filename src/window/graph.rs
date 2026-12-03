@@ -43,8 +43,8 @@ fn along(k: &crate::lang::parser::KnobDecl, v: f64) -> f64 {
     }
 }
 
-/// The value at `f` (0 to 1) along a knob's range, to as many decimals as a step of a thousandth
-/// of it shows.
+/// The value at `f` (0 to 1) along a knob's range: on its steps, else to as many decimals as a
+/// step of a thousandth of it shows.
 fn at_along(k: &crate::lang::parser::KnobDecl, f: f64) -> f64 {
     let f = f.clamp(0.0, 1.0);
     let (v, step) = if k.min > 0.0 && k.max / k.min >= 100.0 {
@@ -52,6 +52,10 @@ fn at_along(k: &crate::lang::parser::KnobDecl, f: f64) -> f64 {
         (v, v * (k.max / k.min).ln() / 1000.0)
     } else {
         (k.min + (k.max - k.min) * f, (k.max - k.min) / 1000.0)
+    };
+    let (v, step) = match k.step {
+        Some(s) => (k.snapped(v), s),
+        None => (v, step),
     };
     let decimals = (-step.log10()).ceil().clamp(0.0, 6.0) as i32;
     let scale = 10f64.powi(decimals);
@@ -73,7 +77,8 @@ impl Graph {
     }
 
     /// The picked node's knobs: a row each, its name, the knob (its starting value; while the song
-    /// plays, a dot where the commands have it now), its value.
+    /// plays, a dot where the commands have it now), its value. A knob of choices is a dropdown of
+    /// them in the value's place (while the song plays, the one the commands have now beside it).
     fn knobs(&mut self, ui: &mut egui::Ui, cx: &mut Cx, project: &crate::project::Project, name: &str) {
         let Some(node) = project.nodes.get(name) else { return };
         if node.knobs.is_empty() {
@@ -88,13 +93,38 @@ impl Graph {
                     let turning = self.turning.as_ref().filter(|(n, kn, _, _)| n == name && kn == &k.name);
                     let value = turning.map(|t| t.3).unwrap_or(k.default);
                     ui.label(&k.name);
+                    if !k.choices.is_empty() {
+                        ui.label("");
+                        ui.horizontal(|ui| {
+                            let mut picked = None;
+                            let now = k.choice(k.default).unwrap_or_default();
+                            egui::ComboBox::from_id_salt(("choice", name, &k.name)).selected_text(now).show_ui(ui, |ui| {
+                                for (j, c) in k.choices.iter().enumerate() {
+                                    if ui.selectable_label(j as f64 == k.default, c.as_str()).clicked() {
+                                        picked = Some(j as f64);
+                                    }
+                                }
+                            });
+                            if let Some(change) =
+                                picked.filter(|v| *v != k.default).and_then(|v| editing::knob_start(project, name, &k.name, v))
+                            {
+                                cx.asks.push(Ask::Write(change));
+                            }
+                            if let Some(playing) = live.as_ref().and_then(|v| v.get(i)).and_then(|v| k.choice(*v)) {
+                                if playing != now {
+                                    ui.label(egui::RichText::new(playing).color(t.accent)).on_hover_text("where the commands have it now");
+                                }
+                            }
+                        });
+                        ui.end_row();
+                        continue;
+                    }
                     let (resp, painter) = ui.allocate_painter(vec2(26.0, 26.0), Sense::click_and_drag());
-                    let resp = resp.on_hover_text(format!(
-                        "{} .. {}{}: drag up or down (Shift: finely)",
-                        k.min,
-                        k.max,
-                        k.unit.as_ref().map(|u| format!(" {u}")).unwrap_or_default()
-                    ));
+                    let unit = k.unit.as_ref().map(|u| format!(" {u}")).unwrap_or_default();
+                    let resp = resp.on_hover_text(match k.step {
+                        Some(s) => format!("{} .. {}{unit}, in steps of {s}: drag up or down", k.min, k.max),
+                        None => format!("{} .. {}{unit}: drag up or down (Shift: finely)", k.min, k.max),
+                    });
                     // The knob: a ring, the part up to its value drawn over it, a line to it.
                     let c = resp.rect.center();
                     let r = 11.0;

@@ -502,7 +502,7 @@ pub fn build(project: &Project, start: &Start, rate: f64) -> Result<Timeline, Di
             Verb::Play { from, len, vel, transpose, .. } => {
                 note(PLAY_PITCH + transpose, vel.unwrap_or(PLAY_VEL), from.unwrap_or(0.0), *len, list)
             }
-            Verb::Set { knob, value, beats } => {
+            Verb::Set { knob, value, beats, .. } => {
                 let beat = beats.then(|| 60.0 / tempo.tempo_at(a.beat));
                 list.push((at, a.seq, Action::Set { knob: node.knob(knob).unwrap(), value: *value, beat }));
                 in_beats.insert(a.target.clone());

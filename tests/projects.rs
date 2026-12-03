@@ -130,6 +130,40 @@ fn ramps_move_knobs() {
 }
 
 #[test]
+fn knobs_of_choices_and_steps() {
+    const SHAPES: &str = "in notes\nout audio\nknob wave sine | square = sine\nknob octave -1 .. 1 = 0 step 1\nvoice {\n var ph = 0\n env e\n ph = wrap(ph + freq / rate)\n let s = sine(ph)\n out = (wave == 1 ? (s > 0 ? 0.5 : -0.5) : s * 0.5) * e.adsr(0.005, 0, 1, 0.01)\n}\n";
+    let p = project(
+        "choices",
+        &[
+            ("graph", "tone -> out\n"),
+            ("nodes/tone.node", SHAPES),
+            ("score/song.pat", "0 tone note A4 len 4\n0 tone set octave 1\n2 tone set wave square\n"),
+        ],
+    );
+    let r = song(&p);
+    // A sine before beat 2 (1 s), a square after: nearly every sample at full height.
+    let full = |from: f64, to: f64| {
+        let (a, b) = ((from * 48000.0) as usize, (to * 48000.0) as usize);
+        r.left[a..b].iter().filter(|v| (v.abs() - 0.5).abs() < 0.01).count() as f64 / (b - a) as f64
+    };
+    assert!(full(0.2, 0.9) < 0.2, "{}", full(0.2, 0.9));
+    assert!(full(1.1, 1.9) > 0.9, "{}", full(1.1, 1.9));
+    let one = |pat: &str| {
+        let m = mistakes("choices-wrong", &[("graph", "tone -> out\n"), ("nodes/tone.node", SHAPES), ("score/song.pat", pat)]);
+        assert_eq!(m.len(), 1, "{pat}: {m:?}");
+        m[0].clone()
+    };
+    assert!(one("0 tone set wave squre\n").contains("is one of sine, square, not `squre`. Did you mean `square`?"));
+    assert!(one("0 tone set wave 1\n").contains("by name: `set wave sine`"));
+    assert!(one("0 tone ramp wave -> 1 over 2\n").contains("with `set`"));
+    assert!(one("0 tone set wave square beat\n").contains("not a value in beats"));
+    assert!(one("0 tone set octave 0.5\n").contains("steps of 1 from -1: 0.5 is between two"));
+    assert!(one("0 tone ramp octave -> 1 over 2\n").contains("with `set`"));
+    assert!(one("0 tone set octave up\n").contains("a number from -1 to 1, not `up`"));
+    assert!(one("0 tone note C4 as a\n1 a set press soft\n").contains("numbers, not `soft`"));
+}
+
+#[test]
 fn patterns_play_patterns() {
     let p = project(
         "nested",
