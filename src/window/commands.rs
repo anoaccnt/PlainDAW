@@ -43,9 +43,9 @@ pub struct Commands {
     drag: Option<(Hit, egui::Pos2)>,
     /// The note or block chosen: its pattern, and its line there.
     chosen: Option<(String, usize)>,
-    /// What a right-click menu is for, and the name typed there for a new pattern.
+    /// What a right-click menu is for, and the name typed there for a new pattern (once asked for).
     menu: Option<Hit>,
-    naming: String,
+    naming: Option<String>,
     /// A note's pitch typed in the right-click menu (a name, or a number: between semitones too).
     pitch_typed: String,
     /// The pitches the roll shows, for the pattern shown: they only grow while it is shown, so a
@@ -214,8 +214,16 @@ pub(crate) fn dragged(
 }
 
 /// A right-click menu's items for what it was opened on: delete, copy where it is (for the AI);
-/// on an empty spot, a pattern played there, or a new one.
-pub(crate) fn menu(ui: &mut egui::Ui, p: &Project, pattern: &str, hit: &Hit, naming: &mut String, asks: &mut Vec<Ask>) -> Option<String> {
+/// on an empty spot, a pattern played there, or a new one (`naming`: its name, once New pattern… is
+/// clicked).
+pub(crate) fn menu(
+    ui: &mut egui::Ui,
+    p: &Project,
+    pattern: &str,
+    hit: &Hit,
+    naming: &mut Option<String>,
+    asks: &mut Vec<Ask>,
+) -> Option<String> {
     let file = p.patterns.get(pattern).map(|x| x.file.clone()).unwrap_or_default();
     let mut open = None;
     match hit {
@@ -253,18 +261,33 @@ pub(crate) fn menu(ui: &mut egui::Ui, p: &Project, pattern: &str, hit: &Hit, nam
                     }
                 }
             });
-            let ok = editing::name_ok(p, naming.trim());
-            let t = theme::palette(ui);
-            let ink = if ok || naming.is_empty() { t.fg } else { t.bad };
-            let field =
-                egui::TextEdit::singleline(naming).hint_text(theme::hint("new pattern's name")).text_color(ink).desired_width(200.0);
-            let r = theme::framed(ui, |ui| ui.add(field)).on_hover_text("Enter: a new pattern, four beats long, empty, played here");
-            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && ok {
-                if let Some(c) = editing::new_pattern(p, pattern, naming.trim(), beat) {
-                    asks.push(Ask::Write(c));
+            // (the item, then in its place its name typed: the cursor in it)
+            let id = ui.make_persistent_id("new pattern's name");
+            match naming {
+                None => {
+                    if ui.add(theme::item("New pattern…")).on_hover_text("four beats long, empty, played here").clicked() {
+                        *naming = Some(String::new());
+                        ui.memory_mut(|m| m.request_focus(id));
+                    }
                 }
-                naming.clear();
-                ui.close();
+                Some(typed) => {
+                    let ok = editing::name_ok(p, typed.trim());
+                    let t = theme::palette(ui);
+                    let ink = if ok || typed.is_empty() { t.fg } else { t.bad };
+                    let field = egui::TextEdit::singleline(typed)
+                        .id(id)
+                        .hint_text(theme::hint("its name, then Enter"))
+                        .text_color(ink)
+                        .desired_width(200.0);
+                    let r = theme::framed(ui, |ui| ui.add(field)).on_hover_text("a new pattern, four beats long, empty, played here");
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && ok {
+                        if let Some(c) = editing::new_pattern(p, pattern, typed.trim(), beat) {
+                            asks.push(Ask::Write(c));
+                        }
+                        *naming = None;
+                        ui.close();
+                    }
+                }
             }
         }
     }
@@ -279,7 +302,7 @@ impl Commands {
             text: FileText::default(),
             drag: None,
             menu: None,
-            naming: String::new(),
+            naming: None,
             pitch_typed: String::new(),
             range: None,
             chosen: None,
@@ -778,7 +801,7 @@ impl View for Commands {
                 if let Some(Hit::Note { line, .. } | Hit::Play { line, .. }) = &self.menu {
                     self.chosen = Some((cx.pattern.clone(), *line));
                 }
-                self.naming.clear();
+                self.naming = None;
             }
             // (open until a click outside: a new pattern's name is typed in it)
             let stays = egui::Popup::context_menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);

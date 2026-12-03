@@ -30,7 +30,7 @@ pub struct Song {
     text: FileText,
     drag: Option<(Hit, egui::Pos2)>,
     menu: Option<Hit>,
-    naming: String,
+    naming: Option<String>,
     /// The block chosen: its line in song.pat.
     chosen: Option<usize>,
     /// The grid the edits snap to (none: by the zoom), and whether they snap.
@@ -46,7 +46,7 @@ impl Song {
             text: FileText::default(),
             drag: None,
             menu: None,
-            naming: String::new(),
+            naming: None,
             chosen: None,
             grid: None,
             snap: true,
@@ -274,7 +274,7 @@ impl View for Song {
                 if let Some(Hit::Play { line, .. }) = &self.menu {
                     self.chosen = Some(*line);
                 }
-                self.naming.clear();
+                self.naming = None;
             }
             // (open until a click outside: a new pattern's name is typed in it)
             let stays = egui::Popup::context_menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);

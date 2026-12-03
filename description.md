@@ -95,8 +95,8 @@ The window, as the vision draws it:
   block clicked (or dragged, right-clicked, just added) is the one chosen, in the pick's colour
   (a note a row high): Delete deletes it, else what the pointer is over; Escape, or a click on an
   empty spot where no note is added, lets it go. A right-click
-  on an empty spot plays a pattern there, or a new one (its name typed in the menu, Enter: four
-  beats, empty). The roll's pitches only grow while a pattern is shown, so a note added or moved
+  on an empty spot plays a pattern there, or a new one (New pattern…, then its name typed where
+  it was, Enter: four beats, empty). The roll's pitches only grow while a pattern is shown, so a note added or moved
   does not move the rows under the pointer. A note between semitones (a note number with
   decimals, `60.3`) has a row of its own, at its pitch, named by its nearest semitone and how far
   in cents (`A#1+30c`); dragged, it is offered its offset beside every semitone, keeping it, or

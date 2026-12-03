@@ -193,7 +193,9 @@ at 1400 650
 shot song-code "the song as code"
 click 1568 733
 rclick 300 815
+shot empty-menu "a right-click on an empty spot of the song: Play here, New pattern…, Grid"
 click 420 760
+shot pattern-name "New pattern… clicked: in its place its name typed, the cursor in it"
 type_line "verse"
 sleep 1
 at 1400 650
