@@ -100,7 +100,8 @@ The window, as the vision draws it:
   (a note a row high): Delete deletes it, else what the pointer is over; Escape, or a click on an
   empty spot where no note is added, lets it go. Several are chosen together: Ctrl+click adds a
   note or block to those chosen, or takes it out (and makes nothing on an empty spot); Ctrl+drag
-  from an empty spot draws a box that chooses every note and block it touches. One
+  from an empty spot draws a box that adds every note and block it touches (while Ctrl is held,
+  nothing chosen is let go). One
   of them dragged moves them all (the one grabbed snaps, the others go as far, notes by whole
   semitones; none before beat 0 or out of 0 to 127), and Delete or the right-click menu's Delete
   deletes them all, each one change (one Ctrl+Z), said with their lines (`score/beat.pat: 3 moved

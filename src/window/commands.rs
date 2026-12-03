@@ -14,7 +14,7 @@
 //! Delete deletes it (else what the pointer is over); Escape, or a click on an empty spot where no
 //! note is added, lets it go. A drag on an empty spot of the roll draws a note: as long as the
 //! drag goes, to the grid. Several are chosen together: Ctrl+click adds one or takes it out,
-//! Ctrl+drag from an empty spot draws a box that chooses what it touches; one of them dragged
+//! Ctrl+drag from an empty spot draws a box that adds what it touches; one of them dragged
 //! moves them all, Delete deletes them all. The edits snap to a
 //! grid (by the zoom, or one picked), or (snap off, in the right-click menu's Grid) to a hundredth
 //! of a beat.
@@ -744,7 +744,7 @@ impl View for Commands {
             // A drag: what it grabbed (one of those chosen: all of them), drawn where it goes;
             // written when it ends. From an empty spot of the roll, a note of the instrument
             // picked, as long as the drag goes; with Ctrl, from any empty spot, a box: what it
-            // touches is chosen.
+            // touches is added to those chosen (with Ctrl held, nothing chosen is let go).
             let ctrl = ui.input(|i| i.modifiers.command);
             if response.drag_started() {
                 let from = ui.input(|i| i.pointer.press_origin()).or(response.interact_pointer_pos());
@@ -772,7 +772,7 @@ impl View for Commands {
                 let area = Rect::from_two_pos(response.rect.min + start, q);
                 draw_box(&painter, area, &t);
                 if response.drag_stopped() {
-                    self.chosen = (cx.pattern.clone(), boxed(&hits, area));
+                    self.chosen = (cx.pattern.clone(), chosen.union(&boxed(&hits, area)).copied().collect());
                     self.boxing = None;
                 }
             }
@@ -865,7 +865,11 @@ impl View for Commands {
             // Ctrl: nothing made, nothing let go).
             if response.clicked() {
                 match (response.interact_pointer_pos().and_then(hit_at), drawing.as_deref()) {
-                    (Some(Hit::Note { line, .. } | Hit::Play { line, .. }), _) if ctrl => self.toggle(cx.pattern, line),
+                    (Some(Hit::Note { line, .. } | Hit::Play { line, .. }), _) if ctrl => {
+                        // (from those chosen now: none whose line no longer holds one)
+                        self.chosen = (cx.pattern.clone(), chosen.clone());
+                        self.toggle(cx.pattern, line);
+                    }
                     _ if ctrl => {}
                     (Some(Hit::Note { line, .. } | Hit::Play { line, .. }), _) => self.choose(cx.pattern, Some(line)),
                     (Some(Hit::Empty { beat, row: Some(target), .. }), _) => {

@@ -203,12 +203,12 @@ expect "$SONG/score/beat.pat" '^length 4' "the length goes back to 4"
 
 # Several notes chosen together: a box (Ctrl+drag from an empty spot), Ctrl+click; moved,
 # deleted, undone.
-ctrl_drag 745 548 960 505
-at 1400 650
-shot notes-boxed "Ctrl+drag from an empty spot under the kicks: a box, the two it touched chosen"
 ctrl_click 850 125
 at 1400 650
-shot notes-ctrl-click "Ctrl+click on the first hat: added to the two kicks chosen"
+shot notes-ctrl-click "Ctrl+click on the first hat: chosen"
+ctrl_drag 745 548 960 505
+at 1400 650
+shot notes-boxed "Ctrl+drag from an empty spot under the kicks: a box, the two it touched added to the hat"
 drag 790 521 910 499
 at 1400 650
 shot notes-moved-together "a kick of them dragged: all three a beat later and two semitones up; the bar says so"

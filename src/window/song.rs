@@ -10,7 +10,7 @@
 //! snap is turned off too (then to a hundredth of a beat); the one clicked is chosen
 //! (in the pick's colour, the others plain), Delete or the right-click menu deletes it; a right-click on an empty spot plays a
 //! pattern there, or a new one. Several are chosen as in the commands: Ctrl+click adds one or
-//! takes it out, Ctrl+drag from an empty spot draws a box that chooses what it touches; one of
+//! takes it out, Ctrl+drag from an empty spot draws a box that adds what it touches; one of
 //! them dragged moves them all, Delete deletes them all.
 
 use std::collections::BTreeSet;
@@ -227,7 +227,7 @@ impl View for Song {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
             // A drag: the block grabbed (one of those chosen: all of them); with Ctrl, from an
-            // empty spot, a box: what it touches is chosen.
+            // empty spot, a box: what it touches is added to those chosen.
             let ctrl = ui.input(|i| i.modifiers.command);
             if response.drag_started() {
                 let from = ui.input(|i| i.pointer.press_origin()).or(response.interact_pointer_pos());
@@ -252,7 +252,7 @@ impl View for Song {
                 let area = Rect::from_two_pos(response.rect.min + start, q);
                 draw_box(&painter, area, &t);
                 if response.drag_stopped() {
-                    self.chosen = boxed(&hits, area);
+                    self.chosen = chosen.union(&boxed(&hits, area)).copied().collect();
                     self.boxing = None;
                 }
             }
@@ -378,6 +378,8 @@ impl View for Song {
                         match hit_at(q) {
                             // (with Ctrl: added to those chosen, or taken out)
                             Some(Hit::Play { line, .. }) if ctrl => {
+                                // (from those chosen now: none whose line no longer plays one)
+                                self.chosen = chosen.clone();
                                 if !self.chosen.remove(&line) {
                                     self.chosen.insert(line);
                                 }
