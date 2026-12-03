@@ -247,6 +247,8 @@ impl App {
         self.blocks.clear();
         self.node = None;
         self.pattern = SONG.to_string();
+        // (another song opens on its Song page; the one left, picked again, comes back as it was)
+        self.page = Page::Song;
         self.from = 0.0;
         self.status.clear();
         self.link = None;
@@ -998,7 +1000,8 @@ impl App {
             }
             if !self.status.is_empty() {
                 ui.separator();
-                ui.label(&self.status);
+                // (cut short with … where the window ends; whole under the pointer)
+                ui.add(egui::Label::new(self.status.as_str()).truncate()).on_hover_text(self.status.as_str());
             }
         });
         back

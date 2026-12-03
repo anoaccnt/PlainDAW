@@ -287,6 +287,8 @@ fn the_parts_must_fit_together() {
     assert!(one("m9", "tone -> out\n", "0 tone tempo 90\n").contains("for the clock"));
     assert!(one("m10", "out -> fx\n", "").contains("nothing comes out of it"));
     assert!(one("m11", "tone -> out\n", "length 2\n3 tone note C4\n").contains("past the pattern's length"));
+    // (at the end itself: said as where it ends, not past it)
+    assert!(one("m12", "tone -> out\n", "length 2\n2 tone note C4\n").contains("where the pattern ends"));
 }
 
 #[test]

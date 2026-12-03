@@ -31,7 +31,8 @@ Open from elsewhere… (the other folders, shown only then: from the person's ow
 program's `drafts/` not among them; a long path shown by its end, typed in at a click), Show the songs' folder, Copy the
 reference (for an AI), Theme ▸. The program writes nothing anywhere else on the system: its
 folder carries the songs with it. Inside a song, the bar is kept short: "Songs" goes back (the
-song stays open behind, quiet, marked in the list: picked again there, it comes back as it was left), the
+song stays open behind, quiet, marked in the list: picked again there, it comes back as it was left;
+another song opens on its Song page), the
 pages, playing, the song's name, and a Menu button that opens a window of what is set now and
 then, its parts at the left: Song (Render to WAV: the song as its files are saved, written as
 `render.wav` in its folder in the background, as `plaindaw render .`, sample for sample; Show the

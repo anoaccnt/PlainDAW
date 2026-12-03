@@ -370,7 +370,11 @@ impl Project {
                         &p.file,
                         ev.line,
                         ev.col,
-                        format!("this command is at beat {}, past the pattern's length {length}", ev.time),
+                        if ev.time == length {
+                            format!("this command is at beat {}, where the pattern ends (its length is {length})", ev.time)
+                        } else {
+                            format!("this command is at beat {}, past the pattern's length {length}", ev.time)
+                        },
                     ));
                 }
             }

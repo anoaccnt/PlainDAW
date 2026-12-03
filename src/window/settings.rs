@@ -372,7 +372,8 @@ impl Menu {
                         } else if binds.is_empty() {
                             theme::quiet("none")
                         } else {
-                            egui::RichText::new(binds.iter().map(Bind::shown).collect::<Vec<_>>().join(", "))
+                            // (as key caps: a key that is one small sign, a backtick, is seen)
+                            egui::RichText::new(binds.iter().map(Bind::shown).collect::<Vec<_>>().join(", ")).code()
                         };
                         if ui
                             .selectable_label(self.waiting == Some(act), text)

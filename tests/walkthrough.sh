@@ -395,10 +395,9 @@ at 1300 700
 shot elsewhere-far "a long path: its end shown (the folder's own name), cut short at its start"
 click 664 139
 sleep 1.5
-click 108 12
 click 1568 44
 at 1400 650
-shot second-song "a second song: its pattern fitted afresh (the first one's zoom was set by hand)"
+shot second-song "a second song: on its Song page (the first was left on Files), its pattern fitted afresh (the first one's zoom was set by hand)"
 expect_file "$OUT/app/songs/song-2/graph" "New song makes song-2"
 click 35 12
 at 900 600
