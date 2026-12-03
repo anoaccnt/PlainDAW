@@ -295,19 +295,26 @@ pub fn hint(text: impl Into<String>) -> egui::RichText {
     egui::RichText::new(text).italics()
 }
 
-/// A menu's look, called first in each (egui's own takes the frames off what is typed in and off
-/// a checkbox's box, and leaves items a hair's room around their text): their frames back, and
-/// items as roomy across as a button.
+/// A menu's look, called first in each (egui's own leaves items a hair's room around their
+/// text): items as roomy across as a button.
 pub fn menu(ui: &mut egui::Ui) {
     let all = ui.ctx().global_style();
-    // (soft: the lines between panels are too quiet on a menu's ground; the faint text's colour)
+    ui.style_mut().spacing.button_padding.x = all.spacing.button_padding.x;
+}
+
+/// A field or a checkbox in a menu, framed (egui's menus take the frames off everything, and a
+/// field or a box with none reads as greyed out); the menu's items stay unframed. Soft: in the
+/// faint text's colour (the lines between panels are too quiet on a menu's ground).
+pub fn framed<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let frame = match look() {
         Look::Soft => Stroke::new(1.0, palette(ui).faint),
-        Look::Sharp => all.visuals.widgets.inactive.bg_stroke,
+        Look::Sharp => ui.ctx().global_style().visuals.widgets.inactive.bg_stroke,
     };
-    let s = ui.style_mut();
-    s.spacing.button_padding.x = all.spacing.button_padding.x;
-    s.visuals.widgets.inactive.bg_stroke = frame;
+    ui.scope(|ui| {
+        ui.visuals_mut().widgets.inactive.bg_stroke = frame;
+        add(ui)
+    })
+    .inner
 }
 
 /// A star to click (a favourite, or not): drawn, not a letter of a font (the fonts have none):

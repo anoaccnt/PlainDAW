@@ -100,7 +100,7 @@ impl RecordPanel {
                             ui.label(theme::quiet("no sound card inputs found"));
                         }
                     });
-                    ui.checkbox(&mut self.with_song, "With the song")
+                    super::theme::framed(ui, |ui| ui.checkbox(&mut self.with_song, "With the song"))
                         .on_hover_text("the song plays while it records, from the beat in the bar");
                 });
             });

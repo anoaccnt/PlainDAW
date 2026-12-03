@@ -130,7 +130,7 @@ pub(crate) fn grid_menu(ui: &mut egui::Ui, grid: &mut Option<f64>, snap: &mut bo
             }
         }
         ui.separator();
-        ui.checkbox(snap, "Snap").on_hover_text("off: to a hundredth of a beat");
+        theme::framed(ui, |ui| ui.checkbox(snap, "Snap")).on_hover_text("off: to a hundredth of a beat");
     });
 }
 
@@ -258,7 +258,7 @@ pub(crate) fn menu(ui: &mut egui::Ui, p: &Project, pattern: &str, hit: &Hit, nam
             let ink = if ok || naming.is_empty() { t.fg } else { t.bad };
             let field =
                 egui::TextEdit::singleline(naming).hint_text(theme::hint("new pattern's name")).text_color(ink).desired_width(200.0);
-            let r = ui.add(field).on_hover_text("Enter: a new pattern, four beats long, empty, played here");
+            let r = theme::framed(ui, |ui| ui.add(field)).on_hover_text("Enter: a new pattern, four beats long, empty, played here");
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && ok {
                 if let Some(c) = editing::new_pattern(p, pattern, naming.trim(), beat) {
                     asks.push(Ask::Write(c));
@@ -490,7 +490,9 @@ impl View for Commands {
                     if let Some(wave) = p.feed.as_ref().and_then(|f| waves.get(f)) {
                         // (the whole recording along its time; what is cut off, not shown)
                         let all = Rect::from_min_max(r.min, pos2(x(whole).max(r.right() + 1.0) - 1.0, r.max.y));
-                        draw_wave(&painter.with_clip_rect(r.shrink(1.0).intersect(clip)), wave, all.shrink2(vec2(1.0, 2.0)), ink);
+                        // (clear of its rounded ends, which its outline draws)
+                        let inside = r.shrink2(vec2(round.max(1.0), 1.0)).intersect(clip);
+                        draw_wave(&painter.with_clip_rect(inside), wave, all.shrink2(vec2(1.0, 2.0)), ink);
                     }
                     if r.width() > 24.0 {
                         let inside = painter.with_clip_rect(r.shrink(1.0));
@@ -498,7 +500,7 @@ impl View for Commands {
                         let at = r.left_center() + vec2(5.0, -name.size().y / 2.0);
                         if p.feed.is_some() {
                             // (on the sound, on a patch of the block's own colour)
-                            let patch = Rect::from_min_max(pos2(r.left() + 1.0, at.y), at + name.size() + vec2(3.0, 0.0));
+                            let patch = Rect::from_min_size(at, name.size()).expand2(vec2(3.0, 0.0));
                             inside.rect_filled(patch, 0.0, fill);
                         }
                         inside.galley(at, name, ink);
@@ -790,8 +792,7 @@ impl View for Commands {
                         .hint_text(theme::hint("a note: C4, 60.3…"))
                         .text_color(ink)
                         .desired_width(200.0);
-                    let r = ui
-                        .add(field)
+                    let r = theme::framed(ui, |ui| ui.add(field))
                         .on_hover_text(format!("Enter: a note of {node} there; a number between semitones (60.5 a quarter tone above C4)"));
                     if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         if let Some(c) = typed.and_then(|pitch| editing::add_note(project, cx.pattern, node, *beat, pitch, step)) {
