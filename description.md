@@ -39,9 +39,11 @@ then, its parts at the left: Song (Render to WAV: the song as its files are save
 folder), AI (how an AI works with the song, said on the page, the one part that explains itself:
 what an AI does here, the reference first, then each way with what it needs: an AI that runs
 commands, started in the song's folder, shown; one in a chat; one that sees only a folder of its
-own, through a linked file; Copy the reference, Link a file… or End the link), Look (the themes), Sound (where it goes: the system's default or a device, the one chosen marked, kept as
-`output` in `settings.txt`; what plays stops), Keys (every key the window takes, by group: a
-click, then the new key; Escape keeps it, Backspace leaves none; a key bound again leaves the act
+own, through a linked file; Copy the reference, Link a file… or End the link), Look (the theme, in a list that opens), Sound (where it goes: the system's default or a device, in a list that
+opens, as the input's: a computer may have many, with long names; kept as `output` in
+`settings.txt`; what plays stops), Keys (every key the window takes, by group, each key a key
+cap of its own, no comma between: the comma is a key; the note keys' layout in a list that
+opens; a click, then the new key; Escape keeps it, Backspace leaves none; a key bound again leaves the act
 that had it; "default" puts an act's back; kept as `key.NAME = …` in `settings.txt`). Escape
 closes it. Explanations are
 hover tips, not text on the page; menus hold what is not used all the time (Editing's edits and
@@ -260,8 +262,8 @@ a file with a mistake is reported while the last good version goes on playing.
   play notes plays nothing, and the bar says so), from any page, not while a field takes the keys.
   svGUI's default layout: chromatic, reading like text, a key a semitone (the number row from 1,
   C, to =, then the Q, A and Z rows on: 45 notes); the other two of svGUI's a click away in Menu →
-  Keys (rows a fourth apart, the Z row lowest; SunVox's piano, the Z row the lower octave and the
-  Q row the upper). F1 to F9 an octave (3 at first: 1 is C3), Shift+9 and Shift+0 an octave down
+  Keys (rows a fourth apart, the Z row lowest; Piano, the standard layout of most DAWs, the Z row
+  the lower octave and the Q row the upper). F1 to F9 an octave (3 at first: 1 is C3), Shift+9 and Shift+0 an octave down
   and up; all of them, and Space, Ctrl+Z, Ctrl+Shift+Z (and Ctrl+Y), Delete, bound again in Menu
   → Keys, one by one. Note keys go by where they are on the keyboard (a
   QWERTY's places, whatever the layout says), the others by what they say; a key held down plays
@@ -598,7 +600,9 @@ the same sound, across systems). The window opens under Wine too.
   render; other folders browsed; a second song. A screenshot at each step (`OUT/shots`, with
   `index.txt` saying what each shows, to look at for anything out of place; the screen grabbed by
   `examples/grab.rs`), and what the steps write to the files checked. The program runs from
-  `OUT/app`, its songs and settings there. The clicks are at places of a 1600x900 window: a step
-  that misses after a layout change shows in its screenshot.
+  `OUT/app`, its songs and settings there, with sound devices as a desktop Linux lists them (15,
+  ALSA's null under their names, in `OUT/home/.asoundrc`), so the lists of them are seen at a real
+  computer's length. The clicks are at places of a 1600x900 window: a step that misses after a
+  layout change shows in its screenshot.
 - Development builds are optimized (`opt-level = 1`): tests render sound, and unoptimized code
   is far too slow for that.

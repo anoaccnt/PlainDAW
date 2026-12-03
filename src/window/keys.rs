@@ -4,7 +4,7 @@
 //! The defaults are svGUI's: the note keys chromatic, reading like text (a key a semitone, from the
 //! number row's 1 on, then the Q, A and Z rows), F1 to F9 an octave, Shift+9 and Shift+0 an
 //! octave down and up. Two other layouts, as svGUI's, are a click away: rows a fourth apart, and
-//! SunVox's piano.
+//! the standard piano layout of most DAWs.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{OnceLock, RwLock};
@@ -127,7 +127,8 @@ pub enum Layout {
     Chromatic,
     /// A key a semitone along each row, each row a fourth above the one below (the Z row lowest).
     Fourths,
-    /// SunVox's piano: the Z row the lower octave (its black keys on the A row), the Q row the upper.
+    /// The standard piano layout of most DAWs: the Z row the lower octave (its black keys on the A
+    /// row), the Q row the upper.
     Piano,
 }
 
@@ -138,7 +139,7 @@ impl Layout {
         match self {
             Layout::Chromatic => "Chromatic: like reading, from the number row down",
             Layout::Fourths => "Chromatic: rows a fourth apart",
-            Layout::Piano => "Piano, as SunVox's",
+            Layout::Piano => "Piano",
         }
     }
 
@@ -453,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn the_layouts_are_svguis() {
+    fn the_three_layouts() {
         let at = |l: Layout, n: u8| -> Vec<Key> { l.keys().into_iter().filter(|(m, _)| *m == n).map(|(_, k)| k).collect() };
         // Reading: 1 is C, = is B, Q the next C, the A row from C two octaves up, the Z row on.
         assert_eq!((at(Layout::Chromatic, 0), at(Layout::Chromatic, 11)), (vec![Key::Num1], vec![Key::Equals]));

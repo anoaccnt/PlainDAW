@@ -122,7 +122,12 @@ impl Menu {
                 }
                 ctx.input_mut(|i| i.events.clear());
             }
-        } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.egui_wants_keyboard_input() && !facts.asking {
+        } else if ctx.input(|i| i.key_pressed(egui::Key::Escape))
+            && !ctx.egui_wants_keyboard_input()
+            && !facts.asking
+            // (a list open in it, as the inputs': Escape is that one's)
+            && !egui::Popup::is_any_open(ctx)
+        {
             self.open = false;
             return said;
         }
@@ -154,10 +159,9 @@ impl Menu {
                         Part::Song => self.song(ui, facts, &mut said),
                         Part::Ai => self.ai(ui, facts, &mut said),
                         Part::Look => {
-                            for c in theme::Choice::ALL {
-                                if ui.selectable_label(c == facts.theme, c.said()).clicked() {
-                                    said.push(Said::Theme(c));
-                                }
+                            ui.label(egui::RichText::new("Theme").strong().size(theme::BODY + 2.0));
+                            if let Some(c) = theme::picker(ui, facts.theme) {
+                                said.push(Said::Theme(c));
                             }
                         }
                         Part::Sound => self.sound(ui, facts, &mut said),
@@ -214,7 +218,7 @@ impl Menu {
                 said.push(Said::CopyReference);
             }
 
-            way(ui, "An AI that runs commands (Claude Code and the like)");
+            way(ui, "An AI that runs commands");
             ui.label(
                 "Start it in the song's folder and paste it the reference. It writes the files itself, and checks and \
                  listens to its work with the program's commands. The song's folder:",
@@ -259,23 +263,22 @@ impl Menu {
     }
 
     fn sound(&mut self, ui: &mut egui::Ui, facts: &Facts, said: &mut Vec<Said>) {
-        let now = ui.label(format!("Now: {}", facts.output));
+        ui.label(egui::RichText::new("Output").strong().size(theme::BODY + 2.0));
+        let devices = self.devices.get_or_insert_with(crate::player::device_names).clone();
+        ui.horizontal(|ui| {
+            // (a click on the one chosen opens it again)
+            let chosen = facts.output_chosen.as_deref();
+            let picked = device_list(ui, "output", chosen, &devices);
+            if let Some(d) = picked {
+                said.push(Said::Output(d));
+            }
+            if ui.small_button("Look again").on_hover_text("the devices there are now").clicked() {
+                (self.devices, self.inputs) = (None, None);
+            }
+        });
+        let now = ui.label(theme::quiet(format!("now: {}", facts.output)));
         if !facts.output_why.is_empty() {
             now.on_hover_text(facts.output_why);
-        }
-        ui.add_space(4.0);
-        let devices = self.devices.get_or_insert_with(crate::player::device_names).clone();
-        // (the one chosen marked, as the inputs are; a click on it opens it again)
-        if ui.selectable_label(facts.output_chosen.is_none(), "The system's default").clicked() {
-            said.push(Said::Output(None));
-        }
-        for d in devices {
-            if ui.selectable_label(facts.output_chosen.as_deref() == Some(d.as_str()), d.as_str()).clicked() {
-                said.push(Said::Output(Some(d)));
-            }
-        }
-        if ui.small_button("Look again").on_hover_text("the devices there are now").clicked() {
-            (self.devices, self.inputs) = (None, None);
         }
         ui.add_space(10.0);
         ui.label(egui::RichText::new("Delay playing live").strong().size(theme::BODY + 2.0)).on_hover_text(
@@ -295,31 +298,22 @@ impl Menu {
              play one that plays notes: only heard, nothing kept (Recording keeps it plain). Headphones: else the speakers \
              come back in",
         );
-        let key = keys::map().of(Act::Input).iter().map(Bind::shown).collect::<Vec<_>>().join(", ");
+        let inputs = self.inputs.get_or_insert_with(crate::record::input_names).clone();
+        if let Some(d) = device_list(ui, "input", facts.input.as_deref(), &inputs).filter(|d| d.as_deref() != facts.input.as_deref()) {
+            said.push(Said::InputDevice(d));
+        }
+        let key = keys::map().of(Act::Input).to_vec();
         ui.horizontal(|ui| {
             // (the key as a key cap: one sign alone, a backtick, is easily missed)
             if key.is_empty() {
                 ui.label(theme::quiet("no key (Keys)")).on_hover_text("its key, bound again in Keys");
             } else {
                 ui.label("key:");
-                ui.label(egui::RichText::new(key).code()).on_hover_text("its key, bound again in Keys");
+                ui.label(key_caps(ui, &key)).on_hover_text("its key, bound again in Keys");
             }
             for (toggles, name) in [(false, "while held"), (true, "on and off at each press")] {
                 if ui.selectable_label(facts.input_toggles == toggles, name).clicked() && facts.input_toggles != toggles {
                     said.push(Said::InputToggles(toggles));
-                }
-            }
-        });
-        let inputs = self.inputs.get_or_insert_with(crate::record::input_names).clone();
-        ui.horizontal_wrapped(|ui| {
-            if ui.selectable_label(facts.input.is_none(), "The system's default").clicked() && facts.input.is_some() {
-                said.push(Said::InputDevice(None));
-            }
-            for d in inputs {
-                if ui.selectable_label(facts.input.as_deref() == Some(d.as_str()), d.as_str()).clicked()
-                    && facts.input.as_deref() != Some(d.as_str())
-                {
-                    said.push(Said::InputDevice(Some(d)));
                 }
             }
         });
@@ -354,16 +348,23 @@ impl Menu {
                     ui.add_space(12.0);
                 }
                 ui.label(egui::RichText::new(group).strong().size(theme::BODY + 2.0));
-                // (the note keys: laid out one of svGUI's ways, at a click)
+                // (the note keys: laid out one of three ways, picked in a list; none shown picked
+                // once a key is bound again by hand)
                 if matches!(acts[k], Act::Note(_)) {
                     let now = keys::layout();
-                    for l in keys::Layout::ALL {
-                        if ui.selectable_label(now == Some(l), l.said()).clicked() {
-                            if let Err(e) = keys::lay_out(l) {
-                                said.push(Said::Status(e));
+                    ui.horizontal(|ui| {
+                        ui.label("Layout");
+                        let shown = now.map_or("keys of your own", |l| l.said());
+                        egui::ComboBox::from_id_salt("note keys' layout").width(380.0).selected_text(shown).show_ui(ui, |ui| {
+                            for l in keys::Layout::ALL {
+                                if ui.selectable_label(now == Some(l), l.said()).clicked() {
+                                    if let Err(e) = keys::lay_out(l) {
+                                        said.push(Said::Status(e));
+                                    }
+                                }
                             }
-                        }
-                    }
+                        });
+                    });
                 }
                 egui::Grid::new(("keys", group)).num_columns(3).spacing([16.0, 4.0]).show(ui, |ui| {
                     for &act in &acts[k..end] {
@@ -372,13 +373,13 @@ impl Menu {
                             ui.label(act.said());
                         });
                         let binds = map.of(act);
-                        let text = if self.waiting == Some(act) {
-                            theme::hint("press a key…")
+                        let text: egui::WidgetText = if self.waiting == Some(act) {
+                            theme::hint("press a key…").into()
                         } else if binds.is_empty() {
-                            theme::quiet("none")
+                            theme::quiet("none").into()
                         } else {
                             // (as key caps: a key that is one small sign, a backtick, is seen)
-                            egui::RichText::new(binds.iter().map(Bind::shown).collect::<Vec<_>>().join(", ")).code()
+                            key_caps(ui, binds).into()
                         };
                         if ui
                             .selectable_label(self.waiting == Some(act), text)
@@ -404,4 +405,41 @@ impl Menu {
             }
         });
     }
+}
+
+/// Keys as key caps, a space between one and the next (no comma: the comma key is one of them).
+fn key_caps(ui: &egui::Ui, binds: &[Bind]) -> egui::text::LayoutJob {
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let cap = egui::TextFormat {
+        font_id: font.clone(),
+        color: ui.visuals().text_color(),
+        background: ui.visuals().code_bg_color,
+        ..Default::default()
+    };
+    let gap = egui::TextFormat { font_id: font, ..Default::default() };
+    let mut job = egui::text::LayoutJob::default();
+    for (i, b) in binds.iter().enumerate() {
+        if i > 0 {
+            job.append("  ", 0.0, gap.clone());
+        }
+        job.append(&b.shown(), 0.0, cap.clone());
+    }
+    job
+}
+
+/// A list of sound devices to pick from, the one chosen shown (none: the system's default): the one
+/// clicked, if one was (none: the system's default).
+fn device_list(ui: &mut egui::Ui, salt: &str, chosen: Option<&str>, devices: &[String]) -> Option<Option<String>> {
+    let mut picked = None;
+    egui::ComboBox::from_id_salt(salt).width(320.0).selected_text(chosen.unwrap_or("The system's default")).show_ui(ui, |ui| {
+        if ui.selectable_label(chosen.is_none(), "The system's default").clicked() {
+            picked = Some(None);
+        }
+        for d in devices {
+            if ui.selectable_label(chosen == Some(d.as_str()), d.as_str()).clicked() {
+                picked = Some(Some(d.clone()));
+            }
+        }
+    });
+    picked
 }

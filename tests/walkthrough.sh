@@ -37,7 +37,17 @@ finish() {
 }
 trap finish EXIT
 sleep 1
-"$OUT/app/plaindaw" >"$OUT/app.log" 2>&1 &
+# Sound devices as a desktop Linux lists them (all silent: ALSA's null), so that the lists of them
+# are seen as long as they are on a real computer.
+mkdir -p "$OUT/home"
+{
+    for d in pipewire pulse sysdefault_PCH front_PCH_0 surround21_PCH_0 surround40_PCH_0 surround51_PCH_0 \
+        surround71_PCH_0 iec958_PCH_0 hdmi_NVidia_0 hdmi_NVidia_1 dmix_PCH_0 dsnoop_PCH_0 hw_USB_Audio_0 \
+        plughw_USB_Audio_0; do
+        echo "pcm.$d { type null hint { show on description \"$d\" } }"
+    done
+} >"$OUT/home/.asoundrc"
+HOME="$OUT/home" "$OUT/app/plaindaw" >"$OUT/app.log" 2>&1 &
 APP=$!
 WIN=
 for _ in $(seq 50); do
@@ -277,13 +287,16 @@ at 1500 850
 shot menu-linked "linked: End the link, and the file's path cut short with … inside the Menu"
 click 400 282
 at 1500 850
-shot menu-look "Menu > Look"
+shot menu-look "Menu > Look: the theme in a list that opens, as on the start page"
 click 404 308
 at 1500 850
-shot menu-sound "Menu > Sound: where it plays (why not, under the pointer), the output chosen marked, the delay, the input's key as a key cap"
+shot menu-sound "Menu > Sound: the output and the input each a list that opens (the system's default chosen), where it plays now under the output's, the delay, the input's key as a key cap"
+click 660 252
+shot menu-outputs "Menu > Sound, the output's list open: a desktop's many devices, in a list that scrolls, the one chosen marked"
+key Escape
 click 400 334
 at 1500 850
-shot menu-keys "Menu > Keys: the same size as the other parts, the keys by their names in every group"
+shot menu-keys "Menu > Keys: the same size as the other parts, the keys by their names in every group, two keys of one act two key caps"
 click 857 252
 at 1500 850
 shot key-waiting "a key clicked: it waits for the new one"
@@ -347,11 +360,12 @@ key space
 shot stopped "stopped"
 
 # The themes.
-for theme in "sharp-dark 334" "sharp-light 360" "soft-light 282" "soft-system 230"; do
+for theme in "sharp-dark 384" "sharp-light 410" "soft-light 332" "soft-system 280"; do
     set -- $theme
     click 650 12
     click 400 282
-    click 560 "$2"
+    click 600 252
+    click 600 "$2"
     click 1213 197
     at 1400 650
     shot "theme-$1" "the $1 theme"
