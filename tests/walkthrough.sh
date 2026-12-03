@@ -72,6 +72,7 @@ focus() { xdotool windowfocus "$WIN"; }
 at() { focus; xdotool mousemove "$1" "$2"; }
 click() { focus; xdotool mousemove "$1" "$2" click "${3:-1}"; sleep 0.4; }
 rclick() { click "$1" "$2" 3; }
+ctrl_click() { focus; xdotool mousemove "$1" "$2" keydown ctrl click 1 keyup ctrl; sleep 0.4; }
 key() { focus; xdotool key "$@"; sleep 0.3; }
 type_line() { focus; xdotool type --delay 30 "$1"; xdotool key Return; sleep 0.5; }
 drag() { # FROM_X FROM_Y TO_X TO_Y: pressed, moved there in steps (egui sees each), let go
@@ -186,6 +187,40 @@ shot length-refused "dragged to 3, past the hat at 3.5: refused, the bar says wh
 expect "$SONG/score/beat.pat" '^length 5' "a length that would make a mistake is not written"
 drag 1332 300 1212 300
 expect "$SONG/score/beat.pat" '^length 4' "the length goes back to 4"
+
+# Several notes chosen together: a box from an empty spot, Ctrl+click; moved, deleted, undone.
+drag 745 548 960 505
+at 1400 650
+shot notes-boxed "a box drawn from an empty spot under the kicks: the two it touched chosen"
+ctrl_click 850 125
+at 1400 650
+shot notes-ctrl-click "Ctrl+click on the first hat: added to the two kicks chosen"
+drag 790 521 910 499
+at 1400 650
+shot notes-moved-together "a kick of them dragged: all three a beat later and two semitones up; the bar says so"
+expect "$SONG/score/beat.pat" '^1   kick note D2' "the notes chosen move together"
+expect "$SONG/score/beat.pat" '^1.5 hat note D5' "the hat chosen with them too"
+key Delete
+at 1400 650
+shot notes-deleted-together "Delete: the three gone together"
+expect_not "$SONG/score/beat.pat" 'kick note D2' "Delete deletes those chosen"
+key ctrl+z
+expect "$SONG/score/beat.pat" '^1   kick note D2' "undo brings them all back"
+key ctrl+z
+expect "$SONG/score/beat.pat" '^0   kick note C2' "undo again: where they were"
+
+# Blocks chosen together in the song: a box from an empty spot of the chords' row, one dragged.
+drag 300 820 630 772
+at 1400 650
+shot blocks-boxed "a box in the song: the beat blocks at 4 and 8 and the bassline's at 0 and 8 chosen"
+drag 380 775 562 775
+at 1400 650
+shot blocks-moved-together "one dragged: the four 4 beats later together"
+expect "$SONG/score/song.pat" '^4  bassline play' "the blocks chosen move together"
+expect "$SONG/score/song.pat" '^12  beat play' "the beat blocks with them"
+key ctrl+z
+expect "$SONG/score/song.pat" '^0  bassline play' "undo: the blocks back"
+key Escape
 
 # The song along the bottom.
 click 210 733

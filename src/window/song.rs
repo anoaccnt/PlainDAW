@@ -9,11 +9,15 @@
 //! bars (beats when a beat is drawn wide enough) or the grid picked in the right-click menu, where
 //! snap is turned off too (then to a hundredth of a beat); the one clicked is chosen
 //! (in the pick's colour, the others plain), Delete or the right-click menu deletes it; a right-click on an empty spot plays a
-//! pattern there, or a new one.
+//! pattern there, or a new one. Several are chosen as in the commands: Ctrl+click adds one or
+//! takes it out, a box drawn from an empty spot chooses what it touches (with Ctrl, adds it);
+//! one of them dragged moves them all, Delete deletes them all.
+
+use std::collections::BTreeSet;
 
 use egui::{pos2, vec2, Align2, Rect, Sense, Stroke, StrokeKind};
 
-use super::commands::{dragged, grid_menu, menu, Hit};
+use super::commands::{boxed, dragged, draw_box, grid_menu, menu, moving, Hit};
 use super::{header_with, show_code, theme, Ask, Cx, FileText, Mode, TimeZoom, View};
 use crate::project::SONG;
 use crate::score::Verb;
@@ -31,8 +35,11 @@ pub struct Song {
     drag: Option<(Hit, egui::Pos2)>,
     menu: Option<Hit>,
     naming: Option<String>,
-    /// The block chosen: its line in song.pat.
-    chosen: Option<usize>,
+    /// The blocks chosen: their lines in song.pat.
+    chosen: BTreeSet<usize>,
+    /// A box being drawn to choose what it touches: where it began (from the view's corner), and
+    /// whether what it takes is added to what was chosen (Ctrl held).
+    boxing: Option<(egui::Vec2, bool)>,
     /// The grid the edits snap to (none: by the zoom), and whether they snap.
     grid: Option<f64>,
     snap: bool,
@@ -47,7 +54,8 @@ impl Song {
             drag: None,
             menu: None,
             naming: None,
-            chosen: None,
+            chosen: BTreeSet::new(),
+            boxing: None,
             grid: None,
             snap: true,
         }
@@ -179,14 +187,14 @@ impl View for Song {
                 }
             }
             let mut hits: Vec<(Rect, Hit)> = Vec::new();
-            // (the block chosen, while its line still plays a pattern)
-            let chosen = self.chosen.filter(|l| cx.blocks.iter().any(|b| b.line == *l));
+            // (the blocks chosen, while their lines still play a pattern)
+            let chosen: BTreeSet<usize> = self.chosen.iter().copied().filter(|l| cx.blocks.iter().any(|b| b.line == *l)).collect();
             for b in cx.blocks {
                 let y = o.y + RULER + b.row as f32 * row;
                 let r = Rect::from_min_max(pos2(x(b.beat) + 1.0, y + 3.0), pos2(x(b.beat + b.beats) - 1.0, y + row - 3.0));
                 hits.push((r, Hit::Play { line: b.line, beat: b.beat, one: Some(b.beats), target: b.pattern.clone(), is_pattern: true }));
                 // (only the block chosen stands out: the pattern shown above is said by its row's name)
-                let picked = chosen == Some(b.line);
+                let picked = chosen.contains(&b.line);
                 let round = t.round.min(r.height() / 2.0);
                 painter.rect_filled(r, round, if picked { t.pick } else { t.boxes });
                 painter.rect_stroke(r, round, Stroke::new(1.0, if picked { t.pick } else { t.line }), StrokeKind::Inside);
@@ -218,22 +226,50 @@ impl View for Song {
             if let Some(Hit::Play { .. }) = &hover {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
+            // A drag: the block grabbed (one of those chosen: all of them); from an empty spot, a
+            // box: what it touches is chosen (with Ctrl, added to what was).
+            let ctrl = ui.input(|i| i.modifiers.command);
             if response.drag_started() {
                 let from = ui.input(|i| i.pointer.press_origin()).or(response.interact_pointer_pos());
-                self.drag = from.and_then(|q| hit_at(q).filter(|h| matches!(h, Hit::Play { .. })).map(|h| (h, q)));
-                if let Some(Hit::Play { line, .. }) = self.drag.as_ref().map(|d| &d.0) {
-                    self.chosen = Some(*line);
+                match from.map(|q| (hit_at(q), q)) {
+                    Some((Some(h @ Hit::Play { .. }), q)) => {
+                        if let Hit::Play { line, .. } = &h {
+                            if ctrl {
+                                self.chosen = chosen.clone();
+                                self.chosen.insert(*line);
+                            } else if !chosen.contains(line) {
+                                self.chosen = BTreeSet::from([*line]);
+                            }
+                        }
+                        self.drag = Some((h, q));
+                    }
+                    Some((_, q)) => self.boxing = Some((q - response.rect.min, ctrl)),
+                    None => {}
                 }
             }
+            if let (Some((start, add)), Some(q)) = (self.boxing, response.interact_pointer_pos()) {
+                let area = Rect::from_two_pos(response.rect.min + start, q);
+                draw_box(&painter, area, &t);
+                if response.drag_stopped() {
+                    let took = boxed(&hits, area);
+                    self.chosen = if add { chosen.union(&took).copied().collect() } else { took };
+                    self.boxing = None;
+                }
+            }
+            if !ui.input(|i| i.pointer.any_down()) {
+                self.boxing = None;
+            }
+            // (what a drag moves: the blocks chosen now, this frame's choosing included)
+            let group = self.chosen.clone();
             // (along, in beats)
             let along = |q: egui::Pos2, from: egui::Pos2| ((q.x - from.x) / beat_width) as f64;
             // A block dragged: drawn where it goes; written when the drag ends.
-            if let (Some((hit @ Hit::Play { line, .. }, from)), Some(q)) = (&self.drag, response.interact_pointer_pos()) {
+            if let (Some((hit @ Hit::Play { .. }, from)), Some(q)) = (&self.drag, response.interact_pointer_pos()) {
                 let dx = along(q, *from);
-                if let Some(change) = dragged(project, SONG, hit, dx, None, step, snapping) {
+                if let Some(change) = dragged(project, SONG, hit, dx, None, step, snapping, &group) {
                     let after = change.files[0].to.as_deref().unwrap_or("");
                     if let Ok(new) = crate::score::parse_pattern(SONG, &file, after) {
-                        if let Some(ev) = new.events.iter().find(|e| e.line == *line) {
+                        for ev in moving(hit, &group).iter().filter_map(|line| new.events.iter().find(|e| e.line == *line)) {
                             // (on the row of what it plays now, as long as that is)
                             let k = rows.iter().position(|r| *r == ev.target).unwrap_or(0) as f32;
                             let y = o.y + RULER + k * row;
@@ -250,29 +286,41 @@ impl View for Song {
             if response.drag_stopped() {
                 if let (Some((hit, from)), Some(q)) = (self.drag.take(), response.interact_pointer_pos()) {
                     let dx = along(q, from);
-                    if let Some(change) = dragged(project, SONG, &hit, dx, None, step, snapping) {
+                    if let Some(change) = dragged(project, SONG, &hit, dx, None, step, snapping, &group) {
                         cx.asks.push(Ask::Write(change));
                     }
                 }
             }
-            // Delete: the block chosen, else the one the pointer is over.
-            if super::keys::pressed(ui, super::keys::Act::Delete) {
-                let line = chosen.or(match &hover {
-                    Some(Hit::Play { line, .. }) => Some(*line),
-                    _ => None,
-                });
-                if let Some(c) = line.and_then(|l| super::editing::delete_command(project, SONG, l)) {
+            // Delete: the blocks chosen, else the one the pointer is over (the pointer over the song:
+            // what is chosen in a pattern above stays).
+            if response.contains_pointer() && super::keys::pressed(ui, super::keys::Act::Delete) {
+                let change = if chosen.len() > 1 {
+                    super::editing::delete_group(project, SONG, &chosen.iter().copied().collect::<Vec<_>>())
+                } else {
+                    chosen
+                        .first()
+                        .copied()
+                        .or(match &hover {
+                            Some(Hit::Play { line, .. }) => Some(*line),
+                            _ => None,
+                        })
+                        .and_then(|l| super::editing::delete_command(project, SONG, l))
+                };
+                if let Some(c) = change {
                     cx.asks.push(Ask::Write(c));
-                    self.chosen = None;
+                    self.chosen.clear();
                 }
             }
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) && !ui.ctx().egui_wants_keyboard_input() {
-                self.chosen = None;
+                self.chosen.clear();
             }
             if response.secondary_clicked() {
                 self.menu = response.interact_pointer_pos().and_then(hit_at);
+                // (one of those chosen: they stay chosen, the menu's Delete deletes them all)
                 if let Some(Hit::Play { line, .. }) = &self.menu {
-                    self.chosen = Some(*line);
+                    if !chosen.contains(line) {
+                        self.chosen = BTreeSet::from([*line]);
+                    }
                 }
                 self.naming = None;
             }
@@ -284,7 +332,7 @@ impl View for Song {
                     ui.close();
                     return;
                 };
-                if let Some(open) = menu(ui, project, SONG, &hit, &mut self.naming, cx.asks) {
+                if let Some(open) = menu(ui, project, SONG, &hit, &mut self.naming, &self.chosen, cx.asks) {
                     clicked = Some(open);
                 }
                 // The song's own: what its edits snap to.
@@ -328,17 +376,29 @@ impl View for Song {
                         // A block: its pattern shown above, the block chosen; an empty spot of a
                         // row: that row's pattern played there (and chosen); else none chosen.
                         match hit_at(q) {
+                            // (with Ctrl: added to those chosen, or taken out)
+                            Some(Hit::Play { line, .. }) if ctrl => {
+                                if !self.chosen.remove(&line) {
+                                    self.chosen.insert(line);
+                                }
+                            }
+                            _ if ctrl => {}
                             Some(Hit::Play { line, target, .. }) => {
                                 *cx.pattern = target;
-                                self.chosen = Some(line);
+                                self.chosen = BTreeSet::from([line]);
                             }
                             Some(Hit::Empty { beat, row: Some(target), .. }) => {
                                 if let Some(c) = super::editing::add_play(project, SONG, &target, beat) {
-                                    self.chosen = project.texts.get(&file).map(|text| super::editing::play_line(text, &target, beat));
+                                    self.chosen = project
+                                        .texts
+                                        .get(&file)
+                                        .map(|text| super::editing::play_line(text, &target, beat))
+                                        .into_iter()
+                                        .collect();
                                     cx.asks.push(Ask::Write(c));
                                 }
                             }
-                            _ => self.chosen = None,
+                            _ => self.chosen.clear(),
                         }
                     }
                 }

@@ -127,6 +127,69 @@ pub fn add_note(p: &Project, pattern: &str, node: &str, beat: f64, pitch: f64, l
     Change::one(file, text, to, format!("{file}:{}: a note added: `{}`", after + 1, said(&line)))
 }
 
+/// Lines as said to the AI: `3, 5, 9`.
+fn lines_said(lines: &[usize]) -> String {
+    lines.iter().map(usize::to_string).collect::<Vec<_>>().join(", ")
+}
+
+/// Notes and blocks chosen together, moved together: `dx` beats along and the notes `dpitch`
+/// semitones up, as far as none goes before beat 0 or out of MIDI's 0 to 127 (they keep their
+/// places to one another). Other commands among `lines` stay.
+pub fn move_group(p: &Project, pattern: &str, lines: &[usize], dx: f64, dpitch: f64) -> Option<Change> {
+    let (file, text) = pattern_text(p, pattern)?;
+    let moved: Vec<&crate::score::PatEvent> = lines
+        .iter()
+        .filter_map(|l| command(p, pattern, *l))
+        .filter(|e| matches!(e.verb, Verb::Note { .. } | Verb::Play { .. } | Verb::Feed { .. }))
+        .collect();
+    let earliest = moved.iter().map(|e| e.time).fold(f64::INFINITY, f64::min);
+    let dx = if earliest.is_finite() { dx.max(-earliest) } else { dx };
+    let pitches = moved.iter().filter_map(|e| match e.verb {
+        Verb::Note { pitch, .. } => Some(pitch),
+        _ => None,
+    });
+    let (low, high) = pitches.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    let dpitch = if low.is_finite() { dpitch.clamp(-low, 127.0 - high) } else { 0.0 };
+    let mut to = text.to_string();
+    for e in &moved {
+        if dx != 0.0 {
+            to = edit::set_word(&to, e.line, 0, &edit::number(e.time + dx))?;
+        }
+        if let (Verb::Note { pitch, .. }, true) = (&e.verb, dpitch != 0.0) {
+            let words = edit::words(text, e.line);
+            to = edit::set_word(&to, e.line, 3, &pitch_word(words.get(3)?, pitch + dpitch))?;
+        }
+    }
+    let mut how = Vec::new();
+    if dx != 0.0 {
+        how.push(format!("{}{} beat{}", if dx > 0.0 { "+" } else { "" }, edit::number(dx), if dx.abs() == 1.0 { "" } else { "s" }));
+    }
+    if dpitch != 0.0 {
+        how.push(format!(
+            "{}{} semitone{}",
+            if dpitch > 0.0 { "+" } else { "" },
+            edit::number(dpitch),
+            if dpitch.abs() == 1.0 { "" } else { "s" }
+        ));
+    }
+    let at: Vec<usize> = moved.iter().map(|e| e.line).collect();
+    Change::one(file, text, to, format!("{file}: {} moved together, {} (lines {})", moved.len(), how.join(", "), lines_said(&at)))
+}
+
+/// Commands taken out together: their lines.
+pub fn delete_group(p: &Project, pattern: &str, lines: &[usize]) -> Option<Change> {
+    let (file, text) = pattern_text(p, pattern)?;
+    let mut at: Vec<usize> = lines.iter().copied().filter(|l| command(p, pattern, *l).is_some()).collect();
+    at.sort_unstable();
+    at.dedup();
+    let mut to = text.to_string();
+    // (from the last up: a line taken out moves those below it)
+    for l in at.iter().rev() {
+        to = edit::remove_line(&to, *l)?;
+    }
+    Change::one(file, text, to, format!("{file}: {} deleted together (lines {})", at.len(), lines_said(&at)))
+}
+
 /// A command taken out: its line.
 pub fn delete_command(p: &Project, pattern: &str, line: usize) -> Option<Change> {
     let (file, text) = pattern_text(p, pattern)?;
@@ -346,6 +409,32 @@ mod tests {
         )
         .unwrap();
         assert!(back.events.iter().any(|e| e.time == 1.0 && e.verb == Verb::Note { pitch: 36.0, vel: crate::score::NOTE_VEL, len: 1.0 }));
+    }
+
+    #[test]
+    fn notes_chosen_together_move_and_go_together() {
+        let p = starter_project();
+        // bassline.pat:3 `0 bass note A1 len 0.5`, :4 `0.75 bass note A1 …`, :5 `1.5 bass note C2 …`.
+        let c = move_group(&p, "bassline", &[3, 5], 1.0, 2.0).unwrap();
+        assert_eq!(line(&c, 3), "1    bass note B1 len 0.5");
+        assert_eq!(line(&c, 4), "0.75 bass note A1 len 0.25 vel 0.6"); // (not chosen: stays)
+        assert_eq!(line(&c, 5), "2.5  bass note D2 len 0.5");
+        assert_eq!(c.said, "score/bassline.pat: 2 moved together, +1 beat, +2 semitones (lines 3, 5)");
+        // (none before beat 0: the one at 0 holds them all there; the ramp on line 2 is no note)
+        let c = move_group(&p, "bassline", &[2, 3, 4], -1.0, 0.0);
+        assert!(c.is_none());
+        let c = move_group(&p, "bassline", &[4, 5], -1.0, 0.0).unwrap();
+        // (the space after the time kept as it was, as a note moved alone)
+        assert_eq!(line(&c, 4), "0 bass note A1 len 0.25 vel 0.6");
+        assert_eq!(line(&c, 5), "0.75  bass note C2 len 0.5"); // (held at 0 by the one at 0.75)
+                                                               // Blocks too, in the song.
+        let c = move_group(&p, "song", &[3, 4], 2.0, 5.0).unwrap();
+        assert!(line(&c, 3).starts_with("2  beat play"), "{}", line(&c, 3));
+        let c = delete_group(&p, "bassline", &[5, 3]).unwrap();
+        let text = after(&c, 0);
+        assert_eq!(text.lines().count(), p.texts["score/bassline.pat"].lines().count() - 2);
+        assert_eq!(text.lines().nth(2), Some("0.75 bass note A1 len 0.25 vel 0.6"));
+        assert_eq!(c.said, "score/bassline.pat: 2 deleted together (lines 3, 5)");
     }
 
     #[test]
