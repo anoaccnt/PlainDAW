@@ -16,7 +16,8 @@ fn folders(dir: &Path) -> Vec<(String, PathBuf)> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut out: Vec<(String, PathBuf)> = entries
         .flatten()
-        .filter(|e| e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.'))
+        // (not hidden ones, nor the program's own drafts)
+        .filter(|e| e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.') && e.path() != platform::drafts_folder())
         .map(|e| (e.file_name().to_string_lossy().to_string(), e.path()))
         .collect();
     out.sort_by_key(|f| f.0.to_lowercase());
@@ -37,6 +38,8 @@ pub struct StartPage {
     said: String,
     /// Whether the other folders are shown (to open a song from elsewhere).
     elsewhere: bool,
+    /// The song still open behind this page (Songs pressed in it): marked in the list.
+    pub open: Option<PathBuf>,
     /// The theme shown, and one picked here (taken by the app).
     pub theme: super::theme::Choice,
     pub theme_picked: Option<super::theme::Choice>,
@@ -50,7 +53,8 @@ impl Default for StartPage {
 
 impl StartPage {
     pub fn new() -> Self {
-        let here = platform::program_folder();
+        // (other folders: browsed from the person's own)
+        let here = platform::home_folder();
         StartPage {
             songs_dir: platform::songs_folder(),
             songs: Vec::new(),
@@ -61,6 +65,7 @@ impl StartPage {
             elsewhere: false,
             theme: Default::default(),
             theme_picked: None,
+            open: None,
         }
     }
 
@@ -112,7 +117,7 @@ impl StartPage {
                     self.typed = self.browse.display().to_string();
                 }
             }
-            let r = ui.add(egui::TextEdit::singleline(&mut self.typed).desired_width(f32::INFINITY));
+            let r = theme::path_field(ui, egui::Id::unique("elsewhere path"), &mut self.typed);
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && Path::new(&self.typed).is_dir() {
                 self.browse = PathBuf::from(&self.typed);
             }
@@ -193,7 +198,9 @@ impl StartPage {
                     ui.scope(|ui| {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                         for (name, path) in &self.songs {
-                            if ui.selectable_label(false, egui::RichText::new(format!("> {name}")).size(16.0)).clicked() {
+                            let open_now = self.open.as_deref() == Some(path.as_path());
+                            let r = ui.selectable_label(open_now, egui::RichText::new(format!("> {name}")).size(16.0));
+                            if r.on_hover_text(if open_now { "open: back to it as it was left" } else { "open it" }).clicked() {
                                 open = Some(path.clone());
                             }
                         }

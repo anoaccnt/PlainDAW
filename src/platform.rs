@@ -12,6 +12,17 @@ pub fn program_folder() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// The person's own folder (where browsing the computer starts).
+pub fn home_folder() -> PathBuf {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// The folder of what is changed in the editors and not saved yet, next to the program (the
+/// program's own: not shown when browsing).
+pub fn drafts_folder() -> PathBuf {
+    program_folder().join("drafts")
+}
+
 /// Where songs go unless another folder is picked: "songs" next to the program. The program
 /// writes nothing anywhere else on the system: move its folder, and the songs go with it.
 pub fn songs_folder() -> PathBuf {

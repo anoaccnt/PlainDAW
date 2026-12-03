@@ -41,11 +41,6 @@ pub struct Browser {
     pub heard: Option<PathBuf>,
 }
 
-/// Where browsing starts when there are no favourites: the person's own folder.
-fn home() -> PathBuf {
-    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
-}
-
 impl Browser {
     pub fn new() -> Self {
         Self::with(Favourites::here())
@@ -67,7 +62,8 @@ impl Browser {
             said: None,
             heard: None,
         };
-        b.go(&home());
+        // (where browsing starts when there are no favourites: the person's own folder)
+        b.go(&crate::platform::home_folder());
         b.only_favourites = only;
         b
     }
@@ -206,8 +202,7 @@ impl Browser {
             if !self.only_favourites {
                 self.star(ui, &at);
             }
-            let r =
-                ui.add(egui::TextEdit::singleline(&mut self.typed).desired_width(f32::INFINITY).hint_text(theme::hint("a folder's path")));
+            let r = theme::path_field(ui, egui::Id::unique("browser path"), &mut self.typed);
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 let typed = PathBuf::from(self.typed.trim());
                 if typed.is_dir() {

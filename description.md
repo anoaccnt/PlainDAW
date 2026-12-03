@@ -27,10 +27,11 @@ plaindaw reference [song]    how the files are written, and where the program an
 
 The window opens on a start page when no song is given: the name, a line, and the songs in the
 `songs` folder next to the program with "New song" (a starter song, opened at once) and a Menu:
-Open from elsewhere… (the other folders, shown only then), Show the songs' folder, Copy the
+Open from elsewhere… (the other folders, shown only then: from the person's own folder, the
+program's `drafts/` not among them; a long path shown by its end, typed in at a click), Show the songs' folder, Copy the
 reference (for an AI), Theme ▸. The program writes nothing anywhere else on the system: its
 folder carries the songs with it. Inside a song, the bar is kept short: "Songs" goes back (the
-song stays open behind, quiet: picked again there, it comes back as it was left), the
+song stays open behind, quiet, marked in the list: picked again there, it comes back as it was left), the
 pages, playing, the song's name, and a Menu button that opens a window of what is set now and
 then, its parts at the left: Song (Render to WAV: the song as its files are saved, written as
 `render.wav` in its folder in the background, as `plaindaw render .`, sample for sample; Show the
@@ -54,7 +55,7 @@ The window, as the vision draws it:
   as it is written, lines numbered) or **view** (the file drawn). `--code` or `--view` opens every
   panel one way; otherwise the graph and the song open drawn, the pattern as code.
 - **Instruments**: the `graph` file; drawn, the graph as it wires the nodes, left to right into
-  `out`, nodes in no path dotted, in rows under it (as wide as it, no wider). A node's right-click
+  `out`, nodes in no path dotted (said under the pointer), in rows under it (as wide as it, no wider). A node's right-click
   menu: Duplicate (its file copied under a name of its own, dotted until it is wired), Copy its
   place (`nodes/bass.node`, to tell an AI). A click on a node picks it, a click on no node lets
   it go; held and dragged, the graph moves with the pointer. Below it the picked node, view or code: its knobs, or
@@ -114,8 +115,9 @@ The window, as the vision draws it:
   patterns), the row under the pointer staying where it
   is (by the modifiers the wheel turned with, through the frames egui smooths it over); the names
   at the left stay there when the view is scrolled along (cut short with … where they are longer
-  than their column). A pattern newly shown, and the song, fit the view's width, and fit it again
-  when the view is resized (a panel, the window) until zoomed by hand. The graph zooms too (Ctrl+wheel or a
+  than their column). A pattern newly shown, and the song, fit the view's width (by song: another
+  song's are fitted afresh), and fit it again when the view is resized (a panel, the window) or
+  gets longer or shorter, until zoomed by hand. The graph zooms too (Ctrl+wheel or a
   pinch: its boxes, gaps and words, the point under the pointer staying where it is).
 - **The song** along the bottom: `song.pat`, and only there. Drawn: a row for each pattern the
   song plays, a block for every time it plays it. Click a block or a name to see that pattern in
@@ -335,7 +337,8 @@ a file with a mistake is reported while the last good version goes on playing.
   sure, the menu staying open for it; shown only for one), and then it is one row. The editor is a workshop: what it saves is
   one sound, and mixing is the song's. Each row's drawing is worked out again only when it, the width or the length
   changes. At the side of the Files page, whatever is open (code or a sound):
-  - recording: an input, Record and Stop, a level meter, the song playing along when asked;
+  - recording: an input, Record and Stop, a level meter, the song playing along when asked (no
+    input that can record: said so, the system's words under the pointer);
     what is recorded (kept in memory until it stops, so that the files do not change while it
     records) is a row in the sound editor, shown then, not saved until Save
     (`sounds/recording.wav`, then `recording-2.wav` …);

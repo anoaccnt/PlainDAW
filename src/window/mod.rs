@@ -172,9 +172,9 @@ pub(crate) struct TimeZoom {
     /// Until when a zoom stretches the rows: egui smooths a wheel's turn over the next frames,
     /// which go by the modifiers the wheel turned with.
     stretching: f64,
-    /// What the zoom was last fitted to: (what is shown, the room it was fitted in, the zoom it
-    /// was given then).
-    fitted: Option<(String, f32, f32)>,
+    /// What the zoom was last fitted to: (what is shown, the room it was fitted in, how many
+    /// beats long it was, the zoom it was given then).
+    fitted: Option<(String, f32, f64, f32)>,
 }
 
 impl TimeZoom {
@@ -182,17 +182,19 @@ impl TimeZoom {
         TimeZoom { beat_width, range, row, rows, last: None, stretching: 0.0, fitted: None }
     }
 
-    /// `beats` fitted to the `room` across: when `what` is newly shown, and again when the room
-    /// changes (a panel or the window resized) while the zoom is still the one fitted (not zoomed
-    /// since by hand).
+    /// `beats` fitted to the `room` across: when `what` (a song's pattern, the song) is newly
+    /// shown, and again when the room changes (a panel or the window resized) or it gets longer
+    /// or shorter, while the zoom is still the one fitted (not zoomed since by hand).
     pub fn fit(&mut self, what: &str, room: f32, beats: f64) {
         let again = match &self.fitted {
-            Some((shown, was, given)) => shown != what || ((was - room).abs() > 0.5 && self.beat_width == *given),
+            Some((shown, was, long, given)) => {
+                shown != what || (((was - room).abs() > 0.5 || (long - beats).abs() > 1e-9) && self.beat_width == *given)
+            }
             None => true,
         };
         if again {
             self.beat_width = (room / beats.max(1.0) as f32).clamp(self.range.0, self.range.1.min(120.0));
-            self.fitted = Some((what.to_string(), room, self.beat_width));
+            self.fitted = Some((what.to_string(), room, beats, self.beat_width));
         }
     }
 

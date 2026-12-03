@@ -75,7 +75,8 @@ impl View for Song {
                         .map(|(n, _)| n.as_str())
                         .collect();
                     let said = if by.is_empty() { "played by no pattern".to_string() } else { format!("played by {}", by.join(", ")) };
-                    if ui.add(theme::item(name.as_str())).on_hover_text(said).clicked() {
+                    // (the one shown above: marked)
+                    if ui.selectable_label(*picked == *name, name.as_str()).on_hover_text(said).clicked() {
                         *picked = name.clone();
                         ui.close();
                     }
@@ -99,7 +100,7 @@ impl View for Song {
         }
         let length = project.patterns.get(SONG).map(|_| project.pattern_length(SONG, &mut Vec::new()).unwrap_or(0.0)).unwrap_or(0.0);
         // (the whole song across the view, until zoomed)
-        self.zoom.fit(SONG, ui.available_width() - NAMES - 40.0, length);
+        self.zoom.fit(&format!("{}|{SONG}", project.root.display()), ui.available_width() - NAMES - 40.0, length);
         let area = self.zoom.area(ui, NAMES, RULER, egui::ScrollArea::both().id_salt("song").auto_shrink([false, false]));
         let row = self.zoom.row;
         let beat_width = self.zoom.beat_width;

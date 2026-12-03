@@ -17,9 +17,14 @@ pub struct RecordPanel {
     level: f32,
     /// What it has to say (taken by the app into its bar).
     pub said: Option<String>,
+    /// Why the last Record could not start (said in the panel, the system's words on hover).
+    failed: Option<String>,
     /// What was just recorded (taken by the app, for Editing).
     pub recorded: Option<crate::sounds::Sound>,
 }
+
+/// What is said when Record cannot start (the system's own words, under the pointer).
+const NO_INPUT: &str = "nothing recorded: no input could record";
 
 impl RecordPanel {
     pub fn is_recording(&self) -> bool {
@@ -52,13 +57,17 @@ impl RecordPanel {
             } else if ui.button("Record").on_hover_text("what is recorded goes to Editing; Save keeps it").clicked() {
                 match Recorder::start(self.input.as_deref()) {
                     Ok(r) => {
+                        self.failed = None;
                         self.said = Some(format!("recording from {}", r.name));
                         self.recording = Some(r);
                         if self.with_song {
                             asks.push(Ask::Play { from });
                         }
                     }
-                    Err(e) => self.said = Some(e),
+                    Err(e) => {
+                        self.said = Some(NO_INPUT.into());
+                        self.failed = Some(e);
+                    }
                 }
             }
             let (seconds, peak) = match &self.recording {
@@ -97,7 +106,7 @@ impl RecordPanel {
                             }
                         }
                         if inputs.is_empty() {
-                            ui.label(theme::quiet("no sound card inputs found"));
+                            theme::menu_note(ui, theme::quiet("no sound card inputs found"));
                         }
                     });
                     super::theme::framed(ui, |ui| ui.checkbox(&mut self.with_song, "With the song"))
@@ -105,5 +114,8 @@ impl RecordPanel {
                 });
             });
         });
+        if let Some(why) = &self.failed {
+            ui.label(theme::quiet(NO_INPUT)).on_hover_text(why.as_str());
+        }
     }
 }

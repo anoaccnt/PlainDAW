@@ -247,10 +247,9 @@ impl Graph {
                     clicked = Some(p.name.clone());
                 }
             }
-            // (over the first of those not in the graph, in the gap above it)
-            if let Some(first) = placed.iter().find(|p| !p.wired) {
-                let at = rect_of(first, origin).left_top() - vec2(0.0, 3.0);
-                painter.text(at, Align2::LEFT_BOTTOM, "dotted: not in the graph", small.clone(), t.faint);
+            // (one not in the graph, drawn dotted: said under the pointer)
+            if response.hover_pos().is_some_and(|q| placed.iter().any(|p| !p.wired && rect_of(p, origin).contains(q))) {
+                response.clone().on_hover_text_at_pointer("dotted: not in the graph (no wire to or from it yet)");
             }
             if response.secondary_clicked()
                 && !placed.iter().any(|p| p.name != OUT && response.interact_pointer_pos().is_some_and(|q| rect_of(p, origin).contains(q)))

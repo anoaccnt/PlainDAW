@@ -235,7 +235,8 @@ impl Menu {
                         if ui.button("End the link").on_hover_text("the file stays as it is").clicked() {
                             said.push(Said::EndLink);
                         }
-                        ui.label(theme::quiet(file.as_str()));
+                        // (cut short with … where the Menu ends; whole under the pointer)
+                        ui.add(egui::Label::new(theme::quiet(file.as_str())).truncate()).on_hover_text(file.as_str());
                     });
                 }
                 None => {
@@ -333,60 +334,68 @@ impl Menu {
 
     fn keys(&mut self, ui: &mut egui::Ui, said: &mut Vec<Said>) {
         let map = keys::map();
+        let acts = Act::all();
+        // (a grid for each group, the names' column as wide in each: the keys line up from one
+        // group to the next, and the note keys' layouts, above theirs, widen no column)
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let names =
+            acts.iter().map(|a| ui.painter().layout_no_wrap(a.said(), font.clone(), egui::Color32::WHITE).size().x).fold(0.0, f32::max);
         egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-            egui::Grid::new("keys").num_columns(3).spacing([16.0, 4.0]).show(ui, |ui| {
-                let mut group = "";
-                for act in Act::all() {
-                    if act.group() != group {
-                        if !group.is_empty() {
-                            ui.label("");
-                            ui.end_row();
-                        }
-                        group = act.group();
-                        ui.label(egui::RichText::new(group).strong().size(theme::BODY + 2.0));
-                        ui.end_row();
-                        // (the note keys: laid out one of svGUI's ways, at a click)
-                        if matches!(act, Act::Note(_)) {
-                            let now = keys::layout();
-                            for l in keys::Layout::ALL {
-                                if ui.selectable_label(now == Some(l), l.said()).clicked() {
-                                    if let Err(e) = keys::lay_out(l) {
-                                        said.push(Said::Status(e));
-                                    }
-                                }
-                                ui.end_row();
-                            }
-                        }
-                    }
-                    ui.label(act.said());
-                    let binds = map.of(act);
-                    let text = if self.waiting == Some(act) {
-                        theme::hint("press a key…")
-                    } else if binds.is_empty() {
-                        theme::quiet("none")
-                    } else {
-                        egui::RichText::new(binds.iter().map(Bind::shown).collect::<Vec<_>>().join(", "))
-                    };
-                    if ui
-                        .selectable_label(self.waiting == Some(act), text)
-                        .on_hover_text("click, then press its new key (Escape: keep it, Backspace: none)")
-                        .clicked()
-                    {
-                        self.waiting = if self.waiting == Some(act) { None } else { Some(act) };
-                    }
-                    // (the note keys go back by their layout, above)
-                    if binds != act.defaults().as_slice() && !matches!(act, Act::Note(_)) {
-                        if ui.small_button("default").clicked() {
-                            if let Err(e) = keys::bind(act, act.defaults()) {
+            let mut k = 0;
+            while k < acts.len() {
+                let group = acts[k].group();
+                let end = acts[k..].iter().position(|a| a.group() != group).map_or(acts.len(), |n| k + n);
+                if k > 0 {
+                    ui.add_space(12.0);
+                }
+                ui.label(egui::RichText::new(group).strong().size(theme::BODY + 2.0));
+                // (the note keys: laid out one of svGUI's ways, at a click)
+                if matches!(acts[k], Act::Note(_)) {
+                    let now = keys::layout();
+                    for l in keys::Layout::ALL {
+                        if ui.selectable_label(now == Some(l), l.said()).clicked() {
+                            if let Err(e) = keys::lay_out(l) {
                                 said.push(Said::Status(e));
                             }
                         }
-                    } else {
-                        ui.label("");
                     }
-                    ui.end_row();
                 }
-            });
+                egui::Grid::new(("keys", group)).num_columns(3).spacing([16.0, 4.0]).show(ui, |ui| {
+                    for &act in &acts[k..end] {
+                        ui.scope(|ui| {
+                            ui.set_min_width(names);
+                            ui.label(act.said());
+                        });
+                        let binds = map.of(act);
+                        let text = if self.waiting == Some(act) {
+                            theme::hint("press a key…")
+                        } else if binds.is_empty() {
+                            theme::quiet("none")
+                        } else {
+                            egui::RichText::new(binds.iter().map(Bind::shown).collect::<Vec<_>>().join(", "))
+                        };
+                        if ui
+                            .selectable_label(self.waiting == Some(act), text)
+                            .on_hover_text("click, then press its new key (Escape: keep it, Backspace: none)")
+                            .clicked()
+                        {
+                            self.waiting = if self.waiting == Some(act) { None } else { Some(act) };
+                        }
+                        // (the note keys go back by their layout, above)
+                        if binds != act.defaults().as_slice() && !matches!(act, Act::Note(_)) {
+                            if ui.small_button("default").clicked() {
+                                if let Err(e) = keys::bind(act, act.defaults()) {
+                                    said.push(Said::Status(e));
+                                }
+                            }
+                        } else {
+                            ui.label("");
+                        }
+                        ui.end_row();
+                    }
+                });
+                k = end;
+            }
         });
     }
 }

@@ -301,7 +301,7 @@ impl App {
         let Some(mut typed) = self.link_typed.take() else { return };
         let (mut link, mut cancel) = (false, false);
         let window = egui::Window::new("Link a file").collapsible(false).resizable(false).fade_in(false).fade_out(false);
-        window.anchor(egui::Align2::CENTER_TOP, [0.0, 60.0]).show(ctx, |ui| {
+        window.anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.set_width(560.0);
             ui.label(
                 "A file an AI writes commands into, as into a terminal in this song's folder: the window runs them and writes \
@@ -1028,6 +1028,7 @@ impl eframe::App for App {
                 self.set_theme(&ui.ctx().clone(), c);
             }
             self.start.theme = self.theme;
+            self.start.open = self.browsing.then(|| self.options.folder.clone());
             if let Some(folder) = self.start.show(ui) {
                 let ctx = ui.ctx().clone();
                 if self.browsing && folder == self.options.folder {

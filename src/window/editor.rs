@@ -400,7 +400,7 @@ impl Editor {
             clicked
         };
         if let Some(row) = self.rows.get(self.current) {
-            ui.label(theme::quiet(format!("row: {}", row.name)));
+            theme::menu_note(ui, theme::quiet(format!("row: {}", row.name)));
         }
         // (the part's edits only with a part chosen: what cannot be used is not shown)
         if part {

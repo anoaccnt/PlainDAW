@@ -325,7 +325,9 @@ impl View for Commands {
             .flatten()
             .collect();
         ui.label(said.join(" · "));
-        self.zoom.fit(cx.pattern, ui.available_width() - KEYS - 40.0, d.length);
+        // (by song and pattern: another song's pattern of the same name is fitted afresh)
+        let shown = format!("{}|{}", project.root.display(), cx.pattern);
+        self.zoom.fit(&shown, ui.available_width() - KEYS - 40.0, d.length);
         // (a row for each thing played, and for each recording fed: (what it is, a recording?))
         let play_rows: Vec<(String, bool)> = {
             let mut rows: Vec<(String, bool)> = Vec::new();

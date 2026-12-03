@@ -299,7 +299,18 @@ pub fn hint(text: impl Into<String>) -> egui::RichText {
 /// text): items as roomy across as a button.
 pub fn menu(ui: &mut egui::Ui) {
     let all = ui.ctx().global_style();
-    ui.style_mut().spacing.button_padding.x = all.spacing.button_padding.x;
+    let s = ui.style_mut();
+    s.spacing.button_padding.x = all.spacing.button_padding.x;
+    // (in the body's size, whatever the row it opened from is written in: a panel's header)
+    s.override_text_style = None;
+    s.override_font_id = None;
+}
+
+/// A line of text in a menu (what it is for, or that there is nothing), in from the edge as the
+/// items' text is.
+pub fn menu_note(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let inset = egui::Margin { left: ui.spacing().button_padding.x as i8, ..Default::default() };
+    egui::Frame::NONE.inner_margin(inset).show(ui, |ui| ui.label(text)).inner
 }
 
 /// A field or a checkbox in a menu, framed (egui's menus take the frames off everything, and a
@@ -315,6 +326,39 @@ pub fn framed<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         add(ui)
     })
     .inner
+}
+
+/// A folder's path to type, on one line. While it is not typed in, its end is shown (the
+/// folder's own name), cut short with … at its start where it is too long; a click types in it.
+/// The response is the field's (Enter: `lost_focus`, with the key) or, not typed in, the shown
+/// path's.
+pub fn path_field(ui: &mut egui::Ui, id: egui::Id, text: &mut String) -> egui::Response {
+    if ui.memory(|m| m.has_focus(id)) {
+        return ui.add(egui::TextEdit::singleline(text).id(id).desired_width(f32::INFINITY));
+    }
+    let v = ui.visuals().clone();
+    let font = TextStyle::Body.resolve(ui.style());
+    let height = ui.spacing().interact_size.y;
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
+    let pad = ui.spacing().button_padding.x.min(4.0);
+    let room = rect.width() - 2.0 * pad;
+    // (the text's own width tells how much of its end fits; the font's letters are all as wide)
+    let whole = ui.painter().layout_no_wrap(text.clone(), font.clone(), v.text_color());
+    let shown = if whole.size().x <= room || text.is_empty() {
+        whole
+    } else {
+        let each = whole.size().x / text.chars().count().max(1) as f32;
+        let fits = ((room / each) as usize).saturating_sub(1);
+        let tail: String = text.chars().rev().take(fits).collect::<Vec<_>>().into_iter().rev().collect();
+        ui.painter().layout_no_wrap(format!("…{tail}"), font, v.text_color())
+    };
+    let w = &v.widgets.inactive;
+    ui.painter().rect(rect, w.corner_radius, v.text_edit_bg_color(), w.bg_stroke, egui::StrokeKind::Inside);
+    ui.painter().galley(egui::pos2(rect.left() + pad, rect.center().y - shown.size().y / 2.0), shown, v.text_color());
+    if r.clicked() {
+        ui.memory_mut(|m| m.request_focus(id));
+    }
+    r.on_hover_cursor(egui::CursorIcon::Text)
 }
 
 /// A star to click (a favourite, or not): drawn, not a letter of a font (the fonts have none):
