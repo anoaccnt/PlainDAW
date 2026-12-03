@@ -73,7 +73,9 @@ The window, as the vision draws it:
   BPM written at it). A line above says what it has: its beats, then its notes, sounds, plays and
   knob lanes (none of a kind, not said). The playhead follows the song into the pattern. A click
   on an empty spot of the roll adds a note for the instrument picked (when it plays notes: the roll
-  is there for it even in an empty pattern), a grid step long; a note dragged moves in time and
+  is there for it even in an empty pattern), a grid step long; a drag there draws one, as long as
+  the drag goes (to the grid line nearest the pointer, a step at least: drawn as it grows,
+  written and chosen when let go); a note dragged moves in time and
   pitch, its right end lengthens it. The pattern's end (its solid line, grabbed anywhere along it
   under what is drawn there) is dragged to its new length, on the grid: its `length` line, put in
   at the top if it has none (refused if a command would be past it); what sounds past a `length`
@@ -97,8 +99,8 @@ The window, as the vision draws it:
   block clicked (or dragged, right-clicked, just added) is the one chosen, in the pick's colour
   (a note a row high): Delete deletes it, else what the pointer is over; Escape, or a click on an
   empty spot where no note is added, lets it go. Several are chosen together: Ctrl+click adds a
-  note or block to those chosen, or takes it out (and makes nothing on an empty spot); a box
-  drawn from an empty spot chooses every note and block it touches (with Ctrl, adds them). One
+  note or block to those chosen, or takes it out (and makes nothing on an empty spot); Ctrl+drag
+  from an empty spot draws a box that chooses every note and block it touches. One
   of them dragged moves them all (the one grabbed snaps, the others go as far, notes by whole
   semitones; none before beat 0 or out of 0 to 127), and Delete or the right-click menu's Delete
   deletes them all, each one change (one Ctrl+Z), said with their lines (`score/beat.pat: 3 moved
@@ -137,7 +139,7 @@ The window, as the vision draws it:
   pattern plays it), and a pattern's own play boxes open them too. Its knob ramps are in its code;
   its tempo is drawn under its rows, as a pattern's tempo lane. Its blocks are edited as a pattern's are (a click on a row's empty spot, a drag
   along, the one clicked chosen, in the pick's colour, the others plain: the pattern shown above
-  is said by its row's name; several chosen together as there, by Ctrl+click or a box, moved
+  is said by its row's name; several chosen together as there, by Ctrl+click or a Ctrl+drag box, moved
   and deleted together), snapping to bars (to beats when a beat is drawn wide
   enough), or the grid picked in its right-click menu's Grid, as the roll's (4 and 2 beats too),
   where Snap is turned off too; a right-click on an empty spot plays a pattern there, or a new one.
@@ -602,7 +604,8 @@ the same sound, across systems). The window opens under Wine too.
   (Xvfb, xdotool; Linux), from the start page through every page, view, menu, Menu part and
   theme, a small window, and back from the songs: a new song made; a note added, moved,
   lengthened and deleted; the pattern's end dragged (and a drag that would make a mistake
-  refused); notes and blocks chosen together (a box, Ctrl+click), moved, deleted and undone
+  refused); a note drawn by a drag; notes and blocks chosen together (a Ctrl+drag box,
+  Ctrl+click), moved, deleted and undone
   together; a new pattern named in the song's menu; a mistake written into a file from outside
   and taken out; a key rebound; a file linked for an AI and a command answered through it; a
   sound dropped; a knob turned and taken back; an instrument duplicated; a hand zoom kept; a

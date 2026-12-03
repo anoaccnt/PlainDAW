@@ -73,6 +73,7 @@ at() { focus; xdotool mousemove "$1" "$2"; }
 click() { focus; xdotool mousemove "$1" "$2" click "${3:-1}"; sleep 0.4; }
 rclick() { click "$1" "$2" 3; }
 ctrl_click() { focus; xdotool mousemove "$1" "$2" keydown ctrl click 1 keyup ctrl; sleep 0.4; }
+ctrl_drag() { focus; xdotool keydown ctrl; drag "$@"; xdotool keyup ctrl; }
 key() { focus; xdotool key "$@"; sleep 0.3; }
 type_line() { focus; xdotool type --delay 30 "$1"; xdotool key Return; sleep 0.5; }
 drag() { # FROM_X FROM_Y TO_X TO_Y: pressed, moved there in steps (egui sees each), let go
@@ -177,6 +178,18 @@ key Delete
 at 1400 650
 shot note-deleted "Delete, the pointer over it: the note gone"
 expect_not "$SONG/score/beat.pat" 'bass note' "the note is taken out"
+focus
+xdotool mousemove 870 401 mousedown 1
+for x in 900 960 1020 1070 1095; do xdotool mousemove "$x" 401; sleep 0.08; done
+sleep 0.2
+shot note-drawing "a drag on an empty spot of the roll: a note of bass drawn, as long as the drag so far"
+xdotool mouseup 1
+sleep 0.5
+at 1400 650
+shot note-drawn "let go: the note written, two beats long, chosen"
+expect "$SONG/score/beat.pat" '^1   bass note B2 len 2$' "a note drawn by a drag is as long as the drag"
+key ctrl+z
+expect_not "$SONG/score/beat.pat" 'bass note' "undo: the note drawn gone"
 drag 1212 300 1332 300
 at 1400 650
 shot length-5 "the pattern's end dragged to 5: its length line, the song longer and fitted again below"
@@ -188,10 +201,11 @@ expect "$SONG/score/beat.pat" '^length 5' "a length that would make a mistake is
 drag 1332 300 1212 300
 expect "$SONG/score/beat.pat" '^length 4' "the length goes back to 4"
 
-# Several notes chosen together: a box from an empty spot, Ctrl+click; moved, deleted, undone.
-drag 745 548 960 505
+# Several notes chosen together: a box (Ctrl+drag from an empty spot), Ctrl+click; moved,
+# deleted, undone.
+ctrl_drag 745 548 960 505
 at 1400 650
-shot notes-boxed "a box drawn from an empty spot under the kicks: the two it touched chosen"
+shot notes-boxed "Ctrl+drag from an empty spot under the kicks: a box, the two it touched chosen"
 ctrl_click 850 125
 at 1400 650
 shot notes-ctrl-click "Ctrl+click on the first hat: added to the two kicks chosen"
@@ -209,10 +223,11 @@ expect "$SONG/score/beat.pat" '^1   kick note D2' "undo brings them all back"
 key ctrl+z
 expect "$SONG/score/beat.pat" '^0   kick note C2' "undo again: where they were"
 
-# Blocks chosen together in the song: a box from an empty spot of the chords' row, one dragged.
-drag 300 820 630 772
+# Blocks chosen together in the song: a box (Ctrl+drag from an empty spot of the chords' row),
+# one dragged.
+ctrl_drag 300 820 630 772
 at 1400 650
-shot blocks-boxed "a box in the song: the beat blocks at 4 and 8 and the bassline's at 0 and 8 chosen"
+shot blocks-boxed "Ctrl+drag in the song: a box, the beat blocks at 4 and 8 and the bassline's at 0 and 8 chosen"
 drag 380 775 562 775
 at 1400 650
 shot blocks-moved-together "one dragged: the four 4 beats later together"

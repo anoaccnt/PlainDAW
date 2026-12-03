@@ -12,8 +12,9 @@
 //! pointer over one) or the right-click menu deletes either. A right-click on an empty spot plays a pattern there, or a new one. A note or block
 //! clicked (dragged, right-clicked, or just added) is the one chosen, drawn in the pick's colour:
 //! Delete deletes it (else what the pointer is over); Escape, or a click on an empty spot where no
-//! note is added, lets it go. Several are chosen together: Ctrl+click adds one or takes it out, a
-//! box drawn from an empty spot chooses what it touches (with Ctrl, adds it); one of them dragged
+//! note is added, lets it go. A drag on an empty spot of the roll draws a note: as long as the
+//! drag goes, to the grid. Several are chosen together: Ctrl+click adds one or takes it out,
+//! Ctrl+drag from an empty spot draws a box that chooses what it touches; one of them dragged
 //! moves them all, Delete deletes them all. The edits snap to a
 //! grid (by the zoom, or one picked), or (snap off, in the right-click menu's Grid) to a hundredth
 //! of a beat.
@@ -47,9 +48,12 @@ pub struct Commands {
     drag: Option<(Hit, egui::Pos2)>,
     /// The notes and blocks chosen: their pattern, and their lines there.
     chosen: (String, BTreeSet<usize>),
-    /// A box being drawn to choose what it touches: where it began (from the view's corner), and
-    /// whether what it takes is added to what was chosen (Ctrl held).
-    boxing: Option<(egui::Vec2, bool)>,
+    /// A box being drawn (Ctrl+drag) to choose what it touches: where it began, from the view's
+    /// corner.
+    boxing: Option<egui::Vec2>,
+    /// A note being drawn by a drag on an empty spot of the roll: its beat and pitch (its length
+    /// follows the pointer until it is let go).
+    sketch: Option<(f64, f64)>,
     /// What a right-click menu is for, and the name typed there for a new pattern (once asked for).
     menu: Option<Hit>,
     naming: Option<String>,
@@ -361,6 +365,7 @@ impl Commands {
             range: None,
             chosen: (String::new(), BTreeSet::new()),
             boxing: None,
+            sketch: None,
             grid: None,
             snap: true,
             waves: Default::default(),
@@ -737,13 +742,18 @@ impl View for Commands {
                 _ => {}
             }
             // A drag: what it grabbed (one of those chosen: all of them), drawn where it goes;
-            // written when it ends. From an empty spot, a box: what it touches is chosen (with
-            // Ctrl, added to what was).
+            // written when it ends. From an empty spot of the roll, a note of the instrument
+            // picked, as long as the drag goes; with Ctrl, from any empty spot, a box: what it
+            // touches is chosen.
             let ctrl = ui.input(|i| i.modifiers.command);
             if response.drag_started() {
                 let from = ui.input(|i| i.pointer.press_origin()).or(response.interact_pointer_pos());
                 match from.map(|q| (hit_at(q), q)) {
-                    Some((Some(Hit::Empty { .. }) | None, q)) => self.boxing = Some((q - response.rect.min, ctrl)),
+                    Some((Some(Hit::Empty { .. }) | None, q)) if ctrl => self.boxing = Some(q - response.rect.min),
+                    Some((Some(Hit::Empty { beat, pitch: Some(pitch), .. }), _)) if drawing.is_some() && !between(pitch) => {
+                        self.sketch = Some((beat, pitch));
+                    }
+                    Some((Some(Hit::Empty { .. }) | None, _)) => {}
                     Some((Some(h), q)) => {
                         if let Hit::Note { line, .. } | Hit::Play { line, .. } = &h {
                             if ctrl && !chosen.contains(line) {
@@ -758,21 +768,34 @@ impl View for Commands {
                     None => {}
                 }
             }
-            if let (Some((start, add)), Some(q)) = (self.boxing, response.interact_pointer_pos()) {
+            if let (Some(start), Some(q)) = (self.boxing, response.interact_pointer_pos()) {
                 let area = Rect::from_two_pos(response.rect.min + start, q);
                 draw_box(&painter, area, &t);
                 if response.drag_stopped() {
-                    let took = boxed(&hits, area);
-                    if add {
-                        self.chosen = (cx.pattern.clone(), chosen.union(&took).copied().collect());
-                    } else {
-                        self.chosen = (cx.pattern.clone(), took);
-                    }
+                    self.chosen = (cx.pattern.clone(), boxed(&hits, area));
                     self.boxing = None;
                 }
             }
+            // The note being drawn: from where the drag began to the grid line nearest the pointer
+            // (a grid step at least), drawn as it goes; written, and chosen, when let go.
+            if let (Some((start, pitch)), Some(q), Some(node)) = (self.sketch, response.interact_pointer_pos(), drawing.as_deref()) {
+                let least = if snapping { step } else { 0.01 };
+                let end = (beat_at(q.x) / least).round() * least;
+                let len = (end - start).max(least);
+                let y = y_of(pitch) + row / 2.0;
+                let r = Rect::from_min_max(pos2(x(start) + 1.0, y - row / 2.0 + 1.0), pos2(x(start + len) - 1.0, y + row / 2.0 - 1.0));
+                painter.rect_filled(r, (t.round / 2.0).min(r.height() / 2.0), t.pick);
+                if response.drag_stopped() {
+                    if let Some(c) = editing::add_note(project, cx.pattern, node, start, pitch, len) {
+                        let line = project.texts.get(&file).map(|text| crate::edit::place_for(text, node, start) + 1);
+                        self.choose(cx.pattern, line);
+                        cx.asks.push(Ask::Write(c));
+                    }
+                    self.sketch = None;
+                }
+            }
             if !ui.input(|i| i.pointer.any_down()) {
-                self.boxing = None;
+                (self.boxing, self.sketch) = (None, None);
             }
             // (what a drag moves: the group chosen now, this frame's choosing included)
             let group: BTreeSet<usize> = if self.chosen.0 == cx.pattern.as_str() { self.chosen.1.clone() } else { BTreeSet::new() };

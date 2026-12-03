@@ -10,8 +10,8 @@
 //! snap is turned off too (then to a hundredth of a beat); the one clicked is chosen
 //! (in the pick's colour, the others plain), Delete or the right-click menu deletes it; a right-click on an empty spot plays a
 //! pattern there, or a new one. Several are chosen as in the commands: Ctrl+click adds one or
-//! takes it out, a box drawn from an empty spot chooses what it touches (with Ctrl, adds it);
-//! one of them dragged moves them all, Delete deletes them all.
+//! takes it out, Ctrl+drag from an empty spot draws a box that chooses what it touches; one of
+//! them dragged moves them all, Delete deletes them all.
 
 use std::collections::BTreeSet;
 
@@ -37,9 +37,9 @@ pub struct Song {
     naming: Option<String>,
     /// The blocks chosen: their lines in song.pat.
     chosen: BTreeSet<usize>,
-    /// A box being drawn to choose what it touches: where it began (from the view's corner), and
-    /// whether what it takes is added to what was chosen (Ctrl held).
-    boxing: Option<(egui::Vec2, bool)>,
+    /// A box being drawn (Ctrl+drag) to choose what it touches: where it began, from the view's
+    /// corner.
+    boxing: Option<egui::Vec2>,
     /// The grid the edits snap to (none: by the zoom), and whether they snap.
     grid: Option<f64>,
     snap: bool,
@@ -226,8 +226,8 @@ impl View for Song {
             if let Some(Hit::Play { .. }) = &hover {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
-            // A drag: the block grabbed (one of those chosen: all of them); from an empty spot, a
-            // box: what it touches is chosen (with Ctrl, added to what was).
+            // A drag: the block grabbed (one of those chosen: all of them); with Ctrl, from an
+            // empty spot, a box: what it touches is chosen.
             let ctrl = ui.input(|i| i.modifiers.command);
             if response.drag_started() {
                 let from = ui.input(|i| i.pointer.press_origin()).or(response.interact_pointer_pos());
@@ -243,16 +243,16 @@ impl View for Song {
                         }
                         self.drag = Some((h, q));
                     }
-                    Some((_, q)) => self.boxing = Some((q - response.rect.min, ctrl)),
+                    Some((_, q)) if ctrl => self.boxing = Some(q - response.rect.min),
+                    Some(_) => {}
                     None => {}
                 }
             }
-            if let (Some((start, add)), Some(q)) = (self.boxing, response.interact_pointer_pos()) {
+            if let (Some(start), Some(q)) = (self.boxing, response.interact_pointer_pos()) {
                 let area = Rect::from_two_pos(response.rect.min + start, q);
                 draw_box(&painter, area, &t);
                 if response.drag_stopped() {
-                    let took = boxed(&hits, area);
-                    self.chosen = if add { chosen.union(&took).copied().collect() } else { took };
+                    self.chosen = boxed(&hits, area);
                     self.boxing = None;
                 }
             }
