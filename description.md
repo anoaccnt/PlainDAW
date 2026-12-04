@@ -149,7 +149,10 @@ The window, as the vision draws it:
   where Snap is turned off too; a right-click on an empty spot plays a pattern there, or a new one.
 - A bar at the top: play and stop (Space), from which beat, loop, where it is, where the sound
   goes. The files are read again a few times a second; a new version takes over while playing,
-  and mistakes are listed while the last version that worked stays. Past the song's end, what
+  and mistakes are listed while the last version that worked stays. A sound file is read again
+  only when it changed (its length or its time): the samples already read are shared while a
+  song uses them, so a sampled instrument of hundreds of megabytes costs nothing at a change of
+  another file (97 MB of piano: 0.7 s read, 0.002 s again). Past the song's end, what
   still sounds rings out (until a fifth of a second of silence, ten seconds at most) while the
   playhead waits at the end.
 - `--screenshot FILE.png` draws the window to a file and closes, so the views can be checked
@@ -539,7 +542,7 @@ transposed), `feed` (a recording into a node that takes sound), `set` and `ramp`
 | `src/lang/lexer.rs`, `parser.rs` | an instrument file as a tree |
 | `src/lang/compile.rs` | checks a block, and turns it into register instructions; the built-ins and functions |
 | `src/lang/vm.rs` | runs the instructions a sample at a time; delay lines, filters (state-variable, trapezoidal), envelopes, sounds |
-| `src/node.rs` | a whole node: its parts checked against each other, its sounds loaded |
+| `src/node.rs` | a whole node: its parts checked against each other, its sounds loaded (each file once, until it changes) |
 | `src/score.rs` | pattern files; note names |
 | `src/edit.rs` | edits of a file's text that touch only what changes: a word, an option, a line, a knob's starting value |
 | `src/project.rs` | the folder: every file loaded, the graph and every command checked against what it is sent to |

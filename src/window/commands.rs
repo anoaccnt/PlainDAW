@@ -443,13 +443,13 @@ impl View for Commands {
             }
             rows
         };
-        // (each recording's sound, summed up for drawing once each time it is read)
+        // (each recording's sound, summed up for drawing once each time its file is read)
         let waves: std::collections::HashMap<String, Wave> = play_rows
             .iter()
             .filter(|r| r.1)
             .filter_map(|(path, _)| {
                 let sound = project.fed.get(path)?;
-                let kept = self.waves.get(path).filter(|(s, _)| std::sync::Arc::ptr_eq(s, sound));
+                let kept = self.waves.get(path).filter(|(s, _)| std::sync::Arc::ptr_eq(&s.left, &sound.left));
                 let wave = match kept {
                     Some((_, w)) => w.clone(),
                     None => {

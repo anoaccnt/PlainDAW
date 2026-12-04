@@ -1,9 +1,10 @@
 //! An instrument: a `.node` file, checked and compiled, with its sounds.
 
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::SystemTime;
 
 use crate::error::Diag;
-use std::sync::Arc;
 
 use crate::lang::compile::{check_fns, check_objects, compile_block, Decls, Kind, Program};
 use crate::lang::parser::{parse_node, InKind, KnobDecl, NodeAst, Pos, SoundDecl};
@@ -195,14 +196,47 @@ fn use_library(root: &Path, path: &str, pos: Pos, by: &str, node: &mut NodeAst, 
     Ok(())
 }
 
+/// A sound file read: where, its length and when it last changed, and its samples while a song
+/// still uses them.
+struct Kept {
+    full: PathBuf,
+    len: u64,
+    changed: SystemTime,
+    left: Weak<Vec<f32>>,
+    right: Weak<Vec<f32>>,
+    rate: f64,
+}
+
+/// The sound files read. The song is read again at every change of one of its files: a sound file
+/// that has not changed since (its length, its time) gives the samples already read, instead of
+/// being read again (a sampled instrument's hundreds of megabytes, every time).
+static KEPT: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
+
 /// A WAV file inside the project; a mono file gives both sides.
 pub(crate) fn load_sound(root: &Path, path: &str) -> Result<Sound, String> {
     let rel = Path::new(path);
     if rel.is_absolute() || rel.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(format!("`{path}`: sounds are files inside the project, named from its folder (as in \"sounds/voice.wav\")"));
     }
-    let (left, right, rate) = crate::wav::read(&root.join(rel)).map_err(|e| format!("`{path}` {e}"))?;
-    Ok(Sound { left, right, rate: rate as f64 })
+    let full = root.join(rel);
+    let stamp = std::fs::metadata(&full).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
+    if let Some((len, changed)) = stamp {
+        let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(k) = kept.iter().find(|k| k.full == full && k.len == len && k.changed == changed) {
+            if let (Some(left), Some(right)) = (k.left.upgrade(), k.right.upgrade()) {
+                return Ok(Sound { left, right, rate: k.rate });
+            }
+        }
+    }
+    let (left, right, rate) = crate::wav::read(&full).map_err(|e| format!("`{path}` {e}"))?;
+    let sound = Sound { left: Arc::new(left), right: Arc::new(right), rate: rate as f64 };
+    if let Some((len, changed)) = stamp {
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        // (what no song uses any more, and what this file was before, let go)
+        kept.retain(|k| k.left.strong_count() > 0 && k.full != full);
+        kept.push(Kept { full, len, changed, left: Arc::downgrade(&sound.left), right: Arc::downgrade(&sound.right), rate: sound.rate });
+    }
+    Ok(sound)
 }
 
 /// A WAV file's sides (a mono file gives both) and its rate.
@@ -248,6 +282,34 @@ mod tests {
         assert!(n.legato && n.voices == 1);
         let n = compile_node("x", "nodes/x.node", "in notes\nout audio\nvoice {\n out = sine(age * freq)\n}", None).unwrap();
         assert!(n.plays_notes() && n.voices == DEFAULT_VOICES);
+    }
+
+    #[test]
+    fn a_sound_file_is_read_again_only_when_it_changes() {
+        let dir = std::env::temp_dir().join(format!("plaindaw-sound-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sounds")).unwrap();
+        let write = |frames: usize| {
+            let spec = hound::WavSpec { channels: 1, sample_rate: 48000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+            let mut w = hound::WavWriter::create(dir.join("sounds/a.wav"), spec).unwrap();
+            for i in 0..frames {
+                w.write_sample((i % 100) as i16 * 100).unwrap();
+            }
+            w.finalize().unwrap();
+        };
+        write(1000);
+        let a = load_sound(&dir, "sounds/a.wav").unwrap();
+        let b = load_sound(&dir, "sounds/a.wav").unwrap();
+        assert!(Arc::ptr_eq(&a.left, &b.left) && Arc::ptr_eq(&a.right, &b.right));
+        write(1200);
+        let c = load_sound(&dir, "sounds/a.wav").unwrap();
+        assert!(!Arc::ptr_eq(&a.left, &c.left));
+        assert_eq!(c.left.len(), 1200);
+        // (used by no song any more: let go, and read again)
+        drop((a, b, c));
+        assert!(KEPT.lock().unwrap().iter().all(|k| k.full != dir.join("sounds/a.wav") || k.left.strong_count() == 0));
+        assert_eq!(load_sound(&dir, "sounds/a.wav").unwrap().left.len(), 1200);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

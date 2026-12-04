@@ -7,11 +7,12 @@ use super::dsp::{Fft, C};
 /// to end, and the run stops there (and says so).
 pub const MOST_LOOP_PASSES: u64 = 4_000_000;
 
-/// Recorded sound, as an instrument reads it.
+/// Recorded sound, as an instrument reads it. Its samples are shared: a sound file read once is
+/// the same samples in every reading of the song that still uses it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sound {
-    pub left: Vec<f32>,
-    pub right: Vec<f32>,
+    pub left: std::sync::Arc<Vec<f32>>,
+    pub right: std::sync::Arc<Vec<f32>>,
     pub rate: f64,
 }
 
@@ -651,7 +652,7 @@ mod tests {
 
     #[test]
     fn sounds_are_read_between_samples() {
-        let t = Sound { left: vec![0.0, 1.0, 0.0], right: vec![0.0, -1.0, 0.0], rate: 2.0 };
+        let t = Sound { left: vec![0.0, 1.0, 0.0].into(), right: vec![0.0, -1.0, 0.0].into(), rate: 2.0 };
         assert_eq!(t.read(Channel::Left, 0.25), 0.5);
         assert_eq!(t.read(Channel::Right, 0.5), -1.0);
         assert_eq!(t.read(Channel::Mono, 0.5), 0.0);
