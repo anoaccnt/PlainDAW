@@ -66,3 +66,42 @@ fn a_linked_file_is_a_terminal_in_the_songs_folder() {
     assert_eq!(again.step().unwrap(), None);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn an_export_is_kept_as_a_sound_of_the_song() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("export");
+    let _ = std::fs::remove_dir_all(&root);
+    let (song, file) = (root.join("tune"), root.join("shared/plaindaw.md"));
+    plaindaw::starter::write(&song).unwrap();
+    let program = Path::new(env!("CARGO_BIN_EXE_plaindaw"));
+    let mut follower = Follower::start(&file, &song, program).unwrap();
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    text.push_str("plaindaw export .\nplaindaw export . --pattern beat\nplaindaw export . --bits 16\n");
+    std::fs::write(&file, &text).unwrap();
+    let started = Instant::now();
+    let done = loop {
+        follower.step().unwrap();
+        let now = std::fs::read_to_string(&file).unwrap();
+        if pending(&now).is_empty() && !follower.busy() {
+            break now;
+        }
+        assert!(started.elapsed() < Duration::from_secs(120), "not answered:\n{now}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let answers: Vec<&str> = done.split("~~~answer\n").skip(1).collect();
+    assert_eq!(answers.len(), 3, "{done}");
+    assert!(answers[0].contains("wrote sounds/exports/tune.wav: "), "{}", answers[0]);
+    assert!(answers[1].contains("plaindaw render … -o"), "{}", answers[1]);
+    assert!(answers[2].contains("wrote sounds/exports/tune.wav: "), "{}", answers[2]);
+    // (the second export took the first one's place, whole: 16-bit now, and nothing left beside it)
+    let exports: Vec<String> =
+        std::fs::read_dir(song.join("sounds/exports")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
+    assert_eq!(exports, ["tune.wav"]);
+    assert_eq!(hound::WavReader::open(song.join("sounds/exports/tune.wav")).unwrap().spec().bits_per_sample, 16);
+    // A node can play it, as any sound of the song.
+    let keys = song.join("nodes/keys.node");
+    let node = std::fs::read_to_string(&keys).unwrap().replacen("voices 8", "voices 8\nsound whole \"sounds/exports/tune.wav\"", 1);
+    std::fs::write(&keys, node).unwrap();
+    plaindaw::project::load(&song).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -15,6 +15,7 @@ until nothing did.
 plaindaw new song            a starter project: a short song using every kind of file
 plaindaw check song          every file read; what is wrong, as file:line:col
 plaindaw render song         the song as a WAV file
+plaindaw export song         the song kept as a sound of its own: sounds/exports/song.wav
 plaindaw measure song        length, peak, level, pitch, brightness, and what it costs to render
 plaindaw measure song --notes        the notes heard; --over 4: a row for every 4 beats
 plaindaw compare before.wav song     where an edit changed the sound, by beat
@@ -498,6 +499,10 @@ a file with a mistake is reported while the last good version goes on playing.
 - **Tools are not instruments or commands**: edits done once, over the files. A sound is written
   next to the old one (never over it, unless asked); `quantize` edits a pattern's times in place
   and leaves the rest of each line as it was.
+- **An export is a sound of the song; a render is not.** `plaindaw export .` writes the whole
+  song into `sounds/exports/`, named after the song's folder. Exporting again replaces it, and the
+  file is written whole, then put in place. The window lists it with the other sounds, and a node
+  can play it. `render.wav` stays the AI's scratch file: the window passes over it.
 - **The reference is generated from the code.** Its tables of built-in values and functions come
   from the compiler, its examples are the starter project's files, and tests check that every
   example compiles and that every built-in is explained.
@@ -506,7 +511,7 @@ a file with a mistake is reported while the last good version goes on playing.
   Escape or a click beside it, as Cancel; or `open --link FILE`) links any file, made if it is not there, saying at its top how it works; the
   song stays where it is. The AI adds a command, as in a terminal in the song's folder: `ls`,
   `cat`, `cat > FILE <<'EOF'` (a file written whole), `rm`, `mv`, `cp`, `mkdir`, and `plaindaw`
-  with `check`, `render`, `measure`, `compare`, `tool`, `reference`, `help`. The window does it
+  with `check`, `render`, `export`, `measure`, `compare`, `tool`, `reference`, `help`. The window does it
   (the program's commands by running the program a second time, without a window), one at a time
   in the background, and puts what it printed right under it, fenced as `~~~answer`. The file is
   the whole state: a command with an answer under it is done, so nothing runs twice, even after

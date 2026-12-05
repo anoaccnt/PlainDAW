@@ -28,6 +28,8 @@ const USAGE: &str = "plaindaw: a minimal, AI-friendly DAW
   plaindaw new FOLDER        a starter project
   plaindaw check FOLDER      what is wrong in it, if anything
   plaindaw render FOLDER     the song as a WAV file (FOLDER/render.wav)
+  plaindaw export FOLDER     the song as a sound of the song's own: sounds/exports/NAME.wav (NAME:
+                             the song's folder; again, it is replaced)
   plaindaw measure FOLDER    numbers about the sound: length, level, pitch, brightness
   plaindaw compare A B       where two versions differ (each a project folder or a WAV file)
   plaindaw play FOLDER       the song through the sound card (Ctrl+C stops)
@@ -39,7 +41,7 @@ const USAGE: &str = "plaindaw: a minimal, AI-friendly DAW
                              hear (measure), copy one into a song (a sound, or a .node, .pat, .lib)
   plaindaw reference [FOLDER] how the files are written, and where this program and the song are
 
-render and measure also take:
+render and measure also take (export: --bits, --rate):
   --pattern NAME   a pattern instead of the song
   --tempo BPM      the tempo until the first tempo command (120 if not said): a pattern played
                    alone at the song's tempo
@@ -223,6 +225,25 @@ fn options(args: &[String]) -> Result<Options, String> {
     Ok(o)
 }
 
+/// A sound written into the song: whole, or not at all (its samples go next to it first, under a
+/// name the window passes over, then take its place), so nothing reads half of it.
+fn export(out: &Path, r: &Rendered, bits: u16) -> Result<u64, plaindaw::error::Diag> {
+    let fail = |e: std::io::Error| plaindaw::error::Diag::new(format!("{} could not be written: {e}", out.display()));
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir).map_err(fail)?;
+    }
+    let name = out.file_name().unwrap_or_default().to_string_lossy();
+    let temp = out.with_file_name(format!(".{name}.{}.new", std::process::id()));
+    let clipped = wav::write(&temp, r, bits).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temp);
+    })?;
+    std::fs::rename(&temp, out).map_err(|e| {
+        let _ = std::fs::remove_file(&temp);
+        fail(e)
+    })?;
+    Ok(clipped)
+}
+
 fn load(folder: &Path) -> Result<project::Project, ExitCode> {
     project::load(folder).map_err(|errors| {
         for e in &errors {
@@ -321,13 +342,18 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        "render" | "measure" => {
+        "render" | "measure" | "export" => {
             let o = match options(rest) {
                 Ok(o) => o,
                 Err(e) => return usage(e),
             };
             if let Some(extra) = &o.other {
                 return usage(format!("`{}`: one folder at a time", extra.display()));
+            }
+            if command == "export" && (o.output.is_some() || o.pattern.is_some() || o.node.is_some()) {
+                return usage(
+                    "export saves the whole song in sounds/exports/: a part, or another place, is `plaindaw render … -o FILE.wav`".into(),
+                );
             }
             // (a sound file is measured as it is: there is nothing to render)
             let from_file = command == "measure" && o.folder.is_file();
@@ -423,13 +449,25 @@ fn main() -> ExitCode {
                 }
                 return ExitCode::SUCCESS;
             }
-            let out = o.output.clone().unwrap_or_else(|| o.folder.join("render.wav"));
-            match wav::write(&out, &rendered, o.bits) {
+            let (out, shown) = if command == "export" {
+                let name = std::fs::canonicalize(&o.folder)
+                    .ok()
+                    .and_then(|f| f.file_name().map(|n| n.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| "song".into());
+                let shown = format!("sounds/exports/{name}.wav");
+                (o.folder.join(&shown), shown)
+            } else {
+                let out = o.output.clone().unwrap_or_else(|| o.folder.join("render.wav"));
+                let shown = out.display().to_string();
+                (out, shown)
+            };
+            let written = if command == "export" { export(&out, &rendered, o.bits) } else { wav::write(&out, &rendered, o.bits) };
+            match written {
                 Ok(clipped) => {
                     let m = measure(&rendered);
                     println!(
                         "wrote {}: {:.2} s ({:.2} s of music, then its tail), peak {:.1} dB",
-                        out.display(),
+                        shown,
                         rendered.seconds(),
                         rendered.end_frame as f64 / rendered.rate as f64,
                         m.peak_db

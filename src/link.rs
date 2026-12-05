@@ -22,7 +22,7 @@ const END: &str = "~~~";
 /// The commands the file takes.
 const COMMANDS: [&str; 8] = ["plaindaw", "ls", "cat", "rm", "mv", "cp", "mkdir", "pwd"];
 /// The program's commands that run through the file (not those that play, or open a window).
-const PROGRAM: [&str; 8] = ["check", "render", "measure", "compare", "tool", "sounds", "reference", "help"];
+const PROGRAM: [&str; 9] = ["check", "render", "export", "measure", "compare", "tool", "sounds", "reference", "help"];
 const LONGEST: Duration = Duration::from_secs(300);
 const MOST: usize = 200_000;
 
@@ -42,6 +42,7 @@ The commands:
     rm FILE  /  mv A B  /  cp A B  /  mkdir FOLDER
     plaindaw check .                    what is wrong in the song, if anything (`.` is the song)
     plaindaw render .                   the song, as render.wav
+    plaindaw export .                   the song, kept as a sound of its own: sounds/exports/NAME.wav
     plaindaw measure . --notes          the notes heard; `--node bass --note A1`: one instrument alone
     plaindaw compare render.wav old.wav where two versions differ
     plaindaw sounds                     the person's favourite folders and files
