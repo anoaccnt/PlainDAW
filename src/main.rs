@@ -28,8 +28,8 @@ const USAGE: &str = "plaindaw: a minimal, AI-friendly DAW
   plaindaw new FOLDER        a starter project
   plaindaw check FOLDER      what is wrong in it, if anything
   plaindaw render FOLDER     the song as a WAV file (FOLDER/render.wav)
-  plaindaw export FOLDER     the song as a sound of the song's own: sounds/exports/NAME.wav (NAME:
-                             the song's folder; again, it is replaced)
+  plaindaw export FOLDER NAME  the song as a sound of the song's own: sounds/exports/NAME.wav
+                             (a name used before: replaced)
   plaindaw measure FOLDER    numbers about the sound: length, level, pitch, brightness
   plaindaw compare A B       where two versions differ (each a project folder or a WAV file)
   plaindaw play FOLDER       the song through the sound card (Ctrl+C stops)
@@ -225,6 +225,23 @@ fn options(args: &[String]) -> Result<Options, String> {
     Ok(o)
 }
 
+/// The name an export is given (its file, in sounds/exports/): a plain one.
+fn export_name(name: Option<&Path>) -> Result<String, String> {
+    let Some(name) = name else {
+        return Err("plaindaw export FOLDER NAME: the song's folder, then a name for the export (sounds/exports/NAME.wav)".into());
+    };
+    let n = name.to_string_lossy();
+    let n = n.trim_end_matches(".wav");
+    if n.is_empty() || n.contains(['/', '\\']) || n.starts_with('.') {
+        return Err(format!("`{n}` cannot name an export: a plain name, as `chorus-take-2`"));
+    }
+    let n = plaindaw::sounds::sound_name(n);
+    if n == "render" {
+        return Err("render.wav is the scratch render, which the window passes over: another name".into());
+    }
+    Ok(n)
+}
+
 /// A sound written into the song: whole, or not at all (its samples go next to it first, under a
 /// name the window passes over, then take its place), so nothing reads half of it.
 fn export(out: &Path, r: &Rendered, bits: u16) -> Result<u64, plaindaw::error::Diag> {
@@ -347,14 +364,23 @@ fn main() -> ExitCode {
                 Ok(o) => o,
                 Err(e) => return usage(e),
             };
-            if let Some(extra) = &o.other {
-                return usage(format!("`{}`: one folder at a time", extra.display()));
-            }
-            if command == "export" && (o.output.is_some() || o.pattern.is_some() || o.node.is_some()) {
-                return usage(
-                    "export saves the whole song in sounds/exports/: a part, or another place, is `plaindaw render … -o FILE.wav`".into(),
-                );
-            }
+            let exported = if command == "export" {
+                if o.output.is_some() || o.pattern.is_some() || o.node.is_some() {
+                    return usage(
+                        "export saves the whole song in sounds/exports/: a part, or another place, is `plaindaw render … -o FILE.wav`"
+                            .into(),
+                    );
+                }
+                match export_name(o.other.as_deref()) {
+                    Ok(name) => Some(format!("sounds/exports/{name}.wav")),
+                    Err(e) => return usage(e),
+                }
+            } else {
+                if let Some(extra) = &o.other {
+                    return usage(format!("`{}`: one folder at a time", extra.display()));
+                }
+                None
+            };
             // (a sound file is measured as it is: there is nothing to render)
             let from_file = command == "measure" && o.folder.is_file();
             if from_file && (o.node.is_some() || o.pattern.is_some() || o.note.is_some()) {
@@ -449,19 +475,19 @@ fn main() -> ExitCode {
                 }
                 return ExitCode::SUCCESS;
             }
-            let (out, shown) = if command == "export" {
-                let name = std::fs::canonicalize(&o.folder)
-                    .ok()
-                    .and_then(|f| f.file_name().map(|n| n.to_string_lossy().to_string()))
-                    .unwrap_or_else(|| "song".into());
-                let shown = format!("sounds/exports/{name}.wav");
-                (o.folder.join(&shown), shown)
-            } else {
-                let out = o.output.clone().unwrap_or_else(|| o.folder.join("render.wav"));
-                let shown = out.display().to_string();
-                (out, shown)
+            let (out, shown) = match &exported {
+                Some(shown) => {
+                    let out = o.folder.join(shown);
+                    let again = if out.exists() { " (in place of the one before)" } else { "" };
+                    (out, format!("{shown}{again}"))
+                }
+                None => {
+                    let out = o.output.clone().unwrap_or_else(|| o.folder.join("render.wav"));
+                    let shown = out.display().to_string();
+                    (out, shown)
+                }
             };
-            let written = if command == "export" { export(&out, &rendered, o.bits) } else { wav::write(&out, &rendered, o.bits) };
+            let written = if exported.is_some() { export(&out, &rendered, o.bits) } else { wav::write(&out, &rendered, o.bits) };
             match written {
                 Ok(clipped) => {
                     let m = measure(&rendered);

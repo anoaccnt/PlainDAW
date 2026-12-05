@@ -42,7 +42,7 @@ The commands:
     rm FILE  /  mv A B  /  cp A B  /  mkdir FOLDER
     plaindaw check .                    what is wrong in the song, if anything (`.` is the song)
     plaindaw render .                   the song, as render.wav
-    plaindaw export .                   the song, kept as a sound of its own: sounds/exports/NAME.wav
+    plaindaw export . NAME              the song, kept as a sound of its own: sounds/exports/NAME.wav
     plaindaw measure . --notes          the notes heard; `--node bass --note A1`: one instrument alone
     plaindaw compare render.wav old.wav where two versions differ
     plaindaw sounds                     the person's favourite folders and files

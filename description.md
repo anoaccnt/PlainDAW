@@ -15,7 +15,7 @@ until nothing did.
 plaindaw new song            a starter project: a short song using every kind of file
 plaindaw check song          every file read; what is wrong, as file:line:col
 plaindaw render song         the song as a WAV file
-plaindaw export song         the song kept as a sound of its own: sounds/exports/song.wav
+plaindaw export song take-1  the song kept as a sound of its own: sounds/exports/take-1.wav
 plaindaw measure song        length, peak, level, pitch, brightness, and what it costs to render
 plaindaw measure song --notes        the notes heard; --over 4: a row for every 4 beats
 plaindaw compare before.wav song     where an edit changed the sound, by beat
@@ -499,9 +499,9 @@ a file with a mistake is reported while the last good version goes on playing.
 - **Tools are not instruments or commands**: edits done once, over the files. A sound is written
   next to the old one (never over it, unless asked); `quantize` edits a pattern's times in place
   and leaves the rest of each line as it was.
-- **An export is a sound of the song; a render is not.** `plaindaw export .` writes the whole
-  song into `sounds/exports/`, named after the song's folder. Exporting again replaces it, and the
-  file is written whole, then put in place. The window lists it with the other sounds, and a node
+- **An export is a sound of the song; a render is not.** `plaindaw export . NAME` writes the
+  whole song as `sounds/exports/NAME.wav`, the name chosen by whoever exports. A name used before
+  is replaced (the answer says so), and the file is written whole, then put in place. The window lists it with the other sounds, and a node
   can play it. `render.wav` stays the AI's scratch file: the window passes over it.
 - **The reference is generated from the code.** Its tables of built-in values and functions come
   from the compiler, its examples are the starter project's files, and tests check that every

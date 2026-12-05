@@ -453,9 +453,9 @@ Examples:
   one pattern instead of the song, with its own commands only (the song's tempo and settings are
   in the song's commands: `--tempo` gives the tempo until a tempo command, 120 if not said);
   `--node` gives only that node's sound (in the song, or with `--note`, alone, playing one note).
-- `plaindaw export FOLDER [--bits 16|24|32] [--rate HZ]`: the whole song, as `render` makes it,
-  kept as a sound of the song: `sounds/exports/NAME.wav`, NAME the song's folder (again, it is
-  replaced). The window lists it with the other sounds; a node can play it.
+- `plaindaw export FOLDER NAME [--bits 16|24|32] [--rate HZ]`: the whole song, as `render` makes
+  it, kept as a sound of the song: `sounds/exports/NAME.wav`, under the name you give it (a name
+  used before: replaced). The window lists it with the other sounds; a node can play it.
 - Instruments run compiled to native code. `--interpret` (for render, measure, compare, play)
   runs them interpreted instead: the same sound to the bit, slower (a check, and the reference).
 - `plaindaw measure FOLDER [the same choices] [--json]`: renders and gives numbers: length, peak,
