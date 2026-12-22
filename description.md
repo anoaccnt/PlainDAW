@@ -610,7 +610,8 @@ a new version takes over where the old one was; the guard keeps loud sound below
 read-me (how to start, and how to work with an AI) and the licences of the libraries built in
 (`THIRD-PARTY-LICENSES.txt`, from the dependencies' own licence files). PlainDAW itself is under
 the GNU GPL, version 3 or later (`LICENSE`, packed too): anyone may use, change and share it, and
-what they share of it stays open under the same licence.
+what they share of it stays open under the same licence. The archives are not in the repository
+(git would keep every build for good): each version's are on its Releases page.
 
 
 - `binaries/plaindaw-linux-x86_64.tar.gz`: one file, linked against glibc 2.31 through Zig

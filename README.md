@@ -9,7 +9,7 @@
 
 Everything in a song is one of two things: an **instrument**, which makes or shapes sound, or a **command**, which says what happens and when. Both are text you can read, change and compare. The window draws them and plays every change as soon as it is saved.
 
-**[Download for Linux](https://github.com/anoaccnt/PlainDAW/raw/main/binaries/plaindaw-linux-x86_64.tar.gz)** · **[Download for Windows](https://github.com/anoaccnt/PlainDAW/raw/main/binaries/plaindaw-windows-x86_64.zip)**
+**[Download for Linux](https://github.com/anoaccnt/PlainDAW/releases/latest/download/plaindaw-linux-x86_64.tar.gz)** · **[Download for Windows](https://github.com/anoaccnt/PlainDAW/releases/latest/download/plaindaw-windows-x86_64.zip)**
 
 Unpack it, double-click `plaindaw`, and pick **New song**. (On Linux, if a double-click does nothing, run `./plaindaw` in a terminal.) There is nothing to install, and your songs stay in a folder next to the program.
 

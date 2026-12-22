@@ -1,7 +1,5 @@
 /target
 /screenshots
 /build-dist
-# The binaries handed out: only their archives are kept
-/binaries/*
-!/binaries/*.tar.gz
-!/binaries/*.zip
+# The binaries handed out: on the repository's Releases page, never in it (each would stay for good)
+/binaries
