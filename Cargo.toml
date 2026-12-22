@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 description = "A minimal, AI-friendly DAW"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/anoaccnt/PlainDAW"
 
 [dependencies]
 hound = "3.5"

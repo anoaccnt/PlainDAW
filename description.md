@@ -484,7 +484,7 @@ a file with a mistake is reported while the last good version goes on playing.
   files. A stretch differs where what changed is above -80 dB, 10 ms at a time.
 - **egui for the window** (with eframe, OpenGL through glow): every view is plain drawing code
   over the parsed files, nothing in between, so the next view of the song is as easy to add as
-  these were. It is MIT/Apache licensed, which leaves any way of selling the product open. Each
+  these were. It is MIT/Apache licensed. Each
   view is a type behind one small interface (`View::show` with a shared `Cx`: the project, what is
   picked, the playhead, and asks to the app such as play or preview). What the views draw is
   worked out by pure functions (`window/layout.rs`), tested on their own.
@@ -608,7 +608,10 @@ a new version takes over where the old one was; the guard keeps loud sound below
 
 `packaging/make-binaries.sh` builds the program for Linux and Windows and packs each, with a
 read-me (how to start, and how to work with an AI) and the licences of the libraries built in
-(`THIRD-PARTY-LICENSES.txt`, from the dependencies' own licence files):
+(`THIRD-PARTY-LICENSES.txt`, from the dependencies' own licence files). PlainDAW itself is under
+the GNU GPL, version 3 or later (`LICENSE`, packed too): anyone may use, change and share it, and
+what they share of it stays open under the same licence.
+
 
 - `binaries/plaindaw-linux-x86_64.tar.gz`: one file, linked against glibc 2.31 through Zig
   (cargo-zigbuild), so it runs on distributions from 2020 on; it needs ALSA and OpenGL.

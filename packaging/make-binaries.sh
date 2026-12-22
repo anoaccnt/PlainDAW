@@ -138,14 +138,18 @@ With an AI:
   window plays every change and says what is wrong, if anything is.
   ("$1 reference FOLDER" prints the same, for a song.)
 
-THIRD-PARTY-LICENSES.txt: the libraries built into it, with their licences. PlainDAW's own licence
-is not decided yet.
+PlainDAW: Copyright (C) 2026 anoaccnt. Free software under the GNU General Public License, version
+3 or later, without any warranty (LICENSE.txt). You may use, change and share it; what you share
+of it stays open under the same licence. Its source: https://github.com/anoaccnt/PlainDAW
+
+THIRD-PARTY-LICENSES.txt: the libraries built into it, with their licences.
 EOF
 }
 
 rm -rf "$out/plaindaw-linux-x86_64" "$out/plaindaw-windows-x86_64"
 mkdir -p "$out/plaindaw-linux-x86_64" "$out/plaindaw-windows-x86_64"
 cp "$linux" "$out/plaindaw-linux-x86_64/plaindaw"
+cp LICENSE "$out/plaindaw-linux-x86_64/LICENSE.txt"
 readme ./plaindaw > "$out/plaindaw-linux-x86_64/README.txt"
 cat >> "$out/plaindaw-linux-x86_64/README.txt" <<'EOF'
 
@@ -154,6 +158,7 @@ for sound (PulseAudio and PipeWire work through it), and OpenGL for the window.
 EOF
 licences x86_64-unknown-linux-gnu > "$out/plaindaw-linux-x86_64/THIRD-PARTY-LICENSES.txt"
 cp "$windows" "$out/plaindaw-windows-x86_64/plaindaw.exe"
+sed 's/$/\r/' LICENSE > "$out/plaindaw-windows-x86_64/LICENSE.txt"
 readme plaindaw.exe | sed 's/$/\r/' > "$out/plaindaw-windows-x86_64/README.txt"
 printf '\r\nNeeds: 64-bit Windows 10 or 11. Run it from a terminal (cmd or PowerShell) in its folder.\r\n' >> "$out/plaindaw-windows-x86_64/README.txt"
 licences x86_64-pc-windows-gnullvm | sed 's/$/\r/' > "$out/plaindaw-windows-x86_64/THIRD-PARTY-LICENSES.txt"
