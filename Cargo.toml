@@ -47,6 +47,8 @@ egui = "0.37.0"
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "0.13", features = ["xinput"] }
 raw-window-handle = "0.6"
+# The inputs in use, which cpal leaves out of its list (the version cpal uses).
+alsa = "0.9"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Console"] }

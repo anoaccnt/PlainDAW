@@ -328,7 +328,7 @@ at 1500 850
 shot menu-ai "Menu > AI"
 LINK=$OUT/ai/a-folder-an-ai-shares-with-a-long-name/terminal.md
 mkdir -p "$(dirname "$LINK")"
-click 563 613
+click 563 311
 at 1500 850
 shot link-dialog "Link a file…: its dialog in the middle, the window dimmed behind it"
 click 800 487
@@ -341,6 +341,9 @@ shot menu-look "Menu > Look: the theme in a list that opens, as on the start pag
 click 404 308
 at 1500 850
 shot menu-sound "Menu > Sound: the output and the input each a list that opens (the system's default chosen), where it plays now under the output's, the delay, the input's key as a key cap"
+click 860 388
+at 1500 850
+shot menu-input-test "Menu > Sound, Test clicked by the input: its level, or why it cannot be listened to (no sound card here)"
 click 660 252
 shot menu-outputs "Menu > Sound, the output's list open: a desktop's many devices, in a list that scrolls, the one chosen marked"
 key Escape
@@ -361,7 +364,7 @@ shot ai-answered "the AI's command run: the bar says so, \"linked\" by the song'
 expect "$LINK" '^~~~answer' "the AI's command is answered in the linked file"
 click 650 12
 click 392 256
-click 563 613
+click 563 311
 click 1213 197
 
 # Back on the Song page: a sound dropped into the pattern, a knob turned and taken back.

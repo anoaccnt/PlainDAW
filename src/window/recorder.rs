@@ -7,9 +7,8 @@ use crate::record::{input_names, Recorder};
 
 #[derive(Default)]
 pub struct RecordPanel {
+    /// The inputs there are, read again each time the options open.
     inputs: Option<Vec<String>>,
-    /// The input picked (the system's when none).
-    input: Option<String>,
     recording: Option<Recorder>,
     /// Whether the song plays while recording (to sing or play along to it).
     with_song: bool,
@@ -47,6 +46,8 @@ impl RecordPanel {
 
     pub fn show(&mut self, ui: &mut egui::Ui, from: f64, asks: &mut Vec<Ask>) {
         let inputs = self.inputs.get_or_insert_with(input_names).clone();
+        // (the one chosen in Menu, Sound: tried there, recorded here)
+        let chosen = super::app::chosen_input();
         ui.horizontal_wrapped(|ui| {
             ui.heading("Recording");
             let busy = self.recording.is_some();
@@ -55,7 +56,7 @@ impl RecordPanel {
                     self.stop(asks);
                 }
             } else if ui.button("Record").on_hover_text("what is recorded goes to Editing; Save keeps it").clicked() {
-                match Recorder::start(self.input.as_deref()) {
+                match Recorder::start(chosen.as_deref()) {
                     Ok(r) => {
                         self.failed = None;
                         self.said = Some(format!("recording from {}", r.name));
@@ -76,32 +77,24 @@ impl RecordPanel {
             };
             self.level = peak.max(self.level * 0.85);
             ui.monospace(format!("{:>2}:{:05.2}", (seconds / 60.0) as u32, seconds % 60.0));
-            // The level, from -60 dB to 0 dB; past 0 dB, in the colour for what is wrong.
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(140.0, 14.0), egui::Sense::hover());
-            let t = theme::palette(ui);
-            let db = 20.0 * self.level.max(1e-6).log10();
-            let part = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
-            ui.painter().rect_filled(rect, t.round.min(7.0), t.boxes);
-            let fill = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * part, rect.height()));
-            ui.painter().rect_filled(fill, t.round.min(7.0), if self.level > 1.0 { t.bad } else { t.content });
-            ui.painter().rect_stroke(rect, t.round.min(7.0), egui::Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
+            theme::meter(ui, self.level);
             // (the input is not changed while it records: the options are not shown then)
             ui.scope(|ui| {
                 if busy {
                     ui.set_invisible();
                 }
-                let input = self.input.clone().unwrap_or_else(|| "the system's input".into());
-                ui.menu_button("Options", |ui| {
+                let input = chosen.clone().unwrap_or_else(|| "the system's input".into());
+                let options = ui.menu_button("Options", |ui| {
                     super::theme::menu(ui);
                     ui.menu_button(format!("Input: {input}"), |ui| {
                         super::theme::menu(ui);
-                        if ui.selectable_label(self.input.is_none(), "the system's input").clicked() {
-                            self.input = None;
+                        if ui.selectable_label(chosen.is_none(), "the system's input").clicked() {
+                            asks.push(Ask::Input(None));
                             ui.close();
                         }
                         for name in &inputs {
-                            if ui.selectable_label(self.input.as_ref() == Some(name), name).clicked() {
-                                self.input = Some(name.clone());
+                            if ui.selectable_label(chosen.as_ref() == Some(name), name).clicked() {
+                                asks.push(Ask::Input(Some(name.clone())));
                                 ui.close();
                             }
                         }
@@ -112,6 +105,9 @@ impl RecordPanel {
                     theme::menu_checkbox(ui, &mut self.with_song, "With the song")
                         .on_hover_text("the song plays while it records, from the beat in the bar");
                 });
+                if options.response.clicked() {
+                    self.inputs = None;
+                }
             });
         });
         if let Some(why) = &self.failed {

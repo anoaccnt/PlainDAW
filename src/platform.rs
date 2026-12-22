@@ -43,6 +43,22 @@ pub fn has_midi() -> bool {
     !cfg!(target_os = "linux") || Path::new("/dev/snd/seq").exists()
 }
 
+/// The sound card inputs that are there but in use, by name: on Linux a sound card's own names open
+/// for one program at a time, and those taken are left out of the list the audio library gives.
+pub fn inputs_in_use() -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let taken = |name: &str| {
+            let opened = alsa::pcm::PCM::new(name, alsa::Direction::Capture, true);
+            opened.is_err_and(|e| std::io::Error::from_raw_os_error(e.errno()).kind() == std::io::ErrorKind::ResourceBusy)
+        };
+        let Ok(hints) = alsa::device_name::HintIter::new_str(None, "pcm") else { return Vec::new() };
+        hints.filter(|h| h.direction != Some(alsa::Direction::Playback)).filter_map(|h| h.name).filter(|n| taken(n)).collect()
+    }
+    #[cfg(not(target_os = "linux"))]
+    Vec::new()
+}
+
 /// A command that runs without a window of its own: on Windows, a program started from the window
 /// would otherwise flash a console window up.
 pub fn quiet(command: std::process::Command) -> std::process::Command {

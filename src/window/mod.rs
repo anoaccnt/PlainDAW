@@ -59,6 +59,8 @@ pub enum Ask {
     Write(editing::Change),
     /// Something to say in the bar.
     Say(String),
+    /// Another input to record from and hear live: a device by name, or the system's.
+    Input(Option<String>),
     /// A knob being turned: heard at once while the song plays (written when the turn ends).
     Turn {
         node: String,
@@ -86,6 +88,8 @@ pub struct Dragged(pub PathBuf);
 pub struct Cx<'a> {
     pub project: Option<&'a Project>,
     pub blocks: &'a [layout::Block],
+    /// Each time a pattern plays in the song, at any depth (where its playhead is).
+    pub spans: &'a [layout::Span],
     pub node: &'a mut Option<String>,
     pub pattern: &'a mut String,
     /// The beat the song is at, while it plays.

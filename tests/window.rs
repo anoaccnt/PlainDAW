@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use plaindaw::project::load;
 use plaindaw::starter;
-use plaindaw::window::layout::song_blocks;
+use plaindaw::window::layout::{song_blocks, song_spans};
 use plaindaw::window::{draw_all, Ask, Cx};
 
 fn folder(name: &str, files: &[(&str, &str)]) -> PathBuf {
@@ -23,6 +23,7 @@ fn folder(name: &str, files: &[(&str, &str)]) -> PathBuf {
 fn draw(dir: &Path) {
     let project = load(dir).ok();
     let blocks = project.as_ref().map(song_blocks).unwrap_or_default();
+    let spans = project.as_ref().map(song_spans).unwrap_or_default();
     let ctx = egui::Context::default();
     let mut patterns: Vec<String> = project.as_ref().map(|p| p.patterns.keys().cloned().collect()).unwrap_or_default();
     patterns.push("song".into());
@@ -42,6 +43,7 @@ fn draw(dir: &Path) {
                     let mut cx = Cx {
                         project: project.as_ref(),
                         blocks: &blocks,
+                        spans: &spans,
                         node: &mut node,
                         pattern: &mut pattern,
                         playhead,

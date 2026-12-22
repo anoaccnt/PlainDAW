@@ -44,10 +44,17 @@ impl Tape {
     }
 }
 
-/// The sound card inputs there are.
+/// The sound card inputs there are, those in use too.
 pub fn input_names() -> Vec<String> {
     use cpal::traits::{DeviceTrait, HostTrait};
-    cpal::default_host().input_devices().map(|d| d.filter_map(|d| d.name().ok()).collect()).unwrap_or_default()
+    let mut names: Vec<String> =
+        cpal::default_host().input_devices().map(|d| d.filter_map(|d| d.name().ok()).collect()).unwrap_or_default();
+    for n in crate::platform::inputs_in_use() {
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    names
 }
 
 /// An input, by name, or the system's.
@@ -56,12 +63,32 @@ fn input_device(name: Option<&str>) -> Result<cpal::Device, String> {
     let host = cpal::default_host();
     match name {
         None => host.default_input_device().ok_or_else(|| "there is no sound card input".to_string()),
-        Some(n) => host
-            .input_devices()
-            .map_err(|e| e.to_string())?
-            .find(|d| d.name().map(|x| x == n).unwrap_or(false))
-            .ok_or_else(|| format!("there is no input `{n}`")),
+        Some(n) => host.input_devices().map_err(|e| e.to_string())?.find(|d| d.name().map(|x| x == n).unwrap_or(false)).ok_or_else(|| {
+            if crate::platform::inputs_in_use().iter().any(|x| x == n) {
+                format!("`{n}` is in use already: the system's default can be shared")
+            } else {
+                format!("there is no input `{n}`")
+            }
+        }),
     }
+}
+
+/// Of what an input can give at `rate`, the best to listen to: 8-bit samples last (a quiet voice is
+/// silence in them), one or two channels first, then the finest samples.
+fn best(configs: impl Iterator<Item = cpal::SupportedStreamConfigRange>, rate: u32) -> Option<cpal::SupportedStreamConfig> {
+    use cpal::SampleFormat as F;
+    let coarse = |f: F| match f {
+        F::F32 | F::F64 => Some(0),
+        F::I32 => Some(1),
+        F::I16 | F::U16 => Some(2),
+        F::I8 | F::U8 => Some(3),
+        _ => None, // (not read here)
+    };
+    configs
+        .filter(|c| c.min_sample_rate().0 <= rate && rate <= c.max_sample_rate().0)
+        .filter_map(|c| coarse(c.sample_format()).map(|k| (k, c)))
+        .min_by_key(|(k, c)| (*k == 3, c.channels().abs_diff(2).min(c.channels().abs_diff(1)), *k))
+        .map(|(_, c)| c.with_sample_rate(cpal::SampleRate(rate)))
 }
 
 /// What an input gives, at another rate: each of its frames (two sides) in, the output's frames
@@ -109,12 +136,7 @@ impl Listening {
         let device = input_device(name)?;
         let device_name = device.name().unwrap_or_else(|_| "the input".into());
         // (at the output's rate if it can; one or two channels if it can)
-        let at_rate = device.supported_input_configs().ok().and_then(|configs| {
-            configs
-                .filter(|c| c.min_sample_rate().0 <= rate && rate <= c.max_sample_rate().0)
-                .min_by_key(|c| c.channels().abs_diff(2).min(c.channels().abs_diff(1)))
-                .map(|c| c.with_sample_rate(cpal::SampleRate(rate)))
-        });
+        let at_rate = device.supported_input_configs().ok().and_then(|configs| best(configs, rate));
         let supported = match at_rate {
             Some(c) => c,
             None => device.default_input_config().map_err(|e| format!("{device_name} cannot be heard: {e}"))?,
@@ -185,6 +207,38 @@ impl Listening {
         };
         stream.play().map_err(|e| format!("{device_name} cannot be heard: {e}"))?;
         Ok(Listening { ring, cushion, name: device_name, _stream: stream })
+    }
+}
+
+/// An input tried out: listened to for its level only, nothing heard or kept.
+pub struct Trial {
+    listening: Listening,
+    since: std::time::Instant,
+    level: f32,
+    loudest: f32,
+}
+
+impl Trial {
+    /// Starts trying an input, by name, or the system's.
+    pub fn start(name: Option<&str>) -> Result<Trial, String> {
+        let listening = Listening::start(name, crate::engine::DEFAULT_RATE, crate::player::DEFAULT_DELAY)?;
+        Ok(Trial { listening, since: std::time::Instant::now(), level: 0.0, loudest: 0.0 })
+    }
+
+    /// The level now: the loudest since it was last asked, falling back slowly.
+    pub fn level(&mut self) -> f32 {
+        let mut peak = 0.0f32;
+        while let Some([l, r]) = self.listening.ring.pop() {
+            peak = peak.max(l.abs()).max(r.abs());
+        }
+        self.loudest = self.loudest.max(peak);
+        self.level = peak.max(self.level * 0.85);
+        self.level
+    }
+
+    /// Whether nothing has come for a while but silence (below -66 dB), or nothing at all.
+    pub fn silent(&self) -> bool {
+        self.loudest < 0.0005 && self.since.elapsed().as_secs_f32() > 1.5
     }
 }
 
@@ -288,6 +342,22 @@ mod tests {
             odd.take([0.5; 2], |_| n += 1);
         }
         assert!((47999..=48001).contains(&n), "{n}");
+    }
+
+    #[test]
+    fn an_input_is_not_listened_to_in_8_bits_when_it_can_give_more() {
+        use cpal::{SampleFormat as F, SampleRate, SupportedBufferSize, SupportedStreamConfigRange};
+        let can = |channels, format| {
+            SupportedStreamConfigRange::new(channels, SampleRate(8000), SampleRate(96000), SupportedBufferSize::Unknown, format)
+        };
+        let of = |all: Vec<SupportedStreamConfigRange>| best(all.into_iter(), 48000).map(|c| (c.channels(), c.sample_format()));
+        // (in the order Linux lists them)
+        let all = [F::I8, F::U8, F::I16, F::I32, F::F32].into_iter().flat_map(|f| [1, 2, 4].map(|c| can(c, f))).collect();
+        assert_eq!(of(all), Some((1, F::F32)));
+        assert_eq!(of(vec![can(2, F::U8), can(4, F::I16)]), Some((4, F::I16)));
+        assert_eq!(of(vec![can(2, F::U8)]), Some((2, F::U8)));
+        assert_eq!(of(vec![can(2, F::U64)]), None);
+        assert!(best([can(2, F::F32)].into_iter(), 192000).is_none());
     }
 
     #[test]

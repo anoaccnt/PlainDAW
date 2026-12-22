@@ -129,12 +129,45 @@ pub fn fed_beats(p: &Project, pattern: &str, beat: f64, path: &str) -> f64 {
     map.beat(map.seconds(beat) + seconds) - beat
 }
 
-/// Where in a pattern the song's playhead is, if it is in one of the pattern's blocks.
-pub fn local_beat(blocks: &[Block], pattern: &str, song_beat: f64) -> Option<f64> {
+/// A time a pattern plays in the song, from a beat of the song to another.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Span {
+    pub pattern: String,
+    pub from: f64,
+    pub to: f64,
+}
+
+/// Each time a pattern plays in the song: its blocks, the patterns those play, and so on.
+pub fn song_spans(p: &Project) -> Vec<Span> {
+    // (cut as the player cuts them: `len`, and a pattern's own length, end what plays inside)
+    fn plays(p: &Project, name: &str, at: f64, cut: Option<f64>, depth: usize, out: &mut Vec<Span>) {
+        let Some(pattern) = p.patterns.get(name).filter(|_| depth <= 64) else { return };
+        for ev in &pattern.events {
+            let Verb::Play { len, .. } = &ev.verb else { continue };
+            let Some(played) = p.patterns.get(&ev.target) else { continue };
+            let ends = [*len, played.length, cut.map(|c| c - ev.time)];
+            let cut = ends.into_iter().flatten().reduce(f64::min);
+            let beats = cut.unwrap_or_else(|| p.pattern_length(&ev.target, &mut Vec::new()).unwrap_or(0.0));
+            if beats > 0.0 {
+                let from = at + ev.time;
+                out.push(Span { pattern: ev.target.clone(), from, to: from + beats });
+                plays(p, &ev.target, from, cut, depth + 1, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    plays(p, SONG, 0.0, p.patterns.get(SONG).and_then(|s| s.length), 0, &mut out);
+    out
+}
+
+/// Where in a pattern the song's playhead is, if the pattern plays then (more than once at a time:
+/// in the one that started last).
+pub fn local_beat(spans: &[Span], pattern: &str, song_beat: f64) -> Option<f64> {
     if pattern == SONG {
         return Some(song_beat);
     }
-    blocks.iter().find(|b| b.pattern == pattern && song_beat >= b.beat && song_beat < b.beat + b.beats).map(|b| song_beat - b.beat)
+    let playing = spans.iter().filter(|s| s.pattern == pattern && s.from <= song_beat && song_beat < s.to);
+    playing.map(|s| song_beat - s.from).min_by(f64::total_cmp)
 }
 
 /// A pattern, as its commands are drawn.
@@ -342,9 +375,29 @@ mod tests {
         assert_eq!((of("beat"), of("bassline"), of("chords")), (8, 4, 2));
         let chords: Vec<f64> = blocks.iter().filter(|b| b.pattern == "chords").map(|b| b.beat).collect();
         assert_eq!(chords, vec![16.0, 24.0]);
-        assert_eq!(local_beat(&blocks, "chords", 26.5), Some(2.5));
-        assert_eq!(local_beat(&blocks, "chords", 10.0), None);
-        assert_eq!(local_beat(&blocks, "song", 10.0), Some(10.0));
+    }
+
+    #[test]
+    fn the_playhead_is_found_in_a_pattern_at_any_depth() {
+        let spans = song_spans(&starter_project());
+        assert_eq!(local_beat(&spans, "chords", 26.5), Some(2.5));
+        assert_eq!(local_beat(&spans, "chords", 10.0), None);
+        assert_eq!(local_beat(&spans, "song", 10.0), Some(10.0));
+        // A verse plays a fill, which plays a roll: at 4 whole, at 20 the first 6 beats of it only.
+        let spans = song_spans(&starter_with(&[
+            ("score/song.pat", "4 verse play\n20 verse play len 6\n"),
+            ("score/verse.pat", "length 8\n0 kick note C2\n4 fill play\n6 fill play\n"),
+            ("score/fill.pat", "0 kick note C2\n1 roll play\n"),
+            ("score/roll.pat", "length 2\n0 hat note C5\n1 hat note C5\n"),
+        ]));
+        assert_eq!(local_beat(&spans, "verse", 5.0), Some(1.0));
+        assert_eq!(local_beat(&spans, "fill", 8.5), Some(0.5));
+        assert_eq!(local_beat(&spans, "roll", 9.5), Some(0.5));
+        assert_eq!(local_beat(&spans, "roll", 11.5), Some(0.5)); // (the second fill's)
+        assert_eq!(local_beat(&spans, "roll", 12.5), None); // (cut by the verse's length)
+        assert_eq!(local_beat(&spans, "roll", 25.5), Some(0.5));
+        assert_eq!(local_beat(&spans, "fill", 26.5), None); // (cut by the `len` it is played with)
+        assert_eq!(local_beat(&spans, "fill", 6.0), None);
     }
 
     #[test]

@@ -37,10 +37,8 @@ another song opens on its Song page), the
 pages, playing, the song's name, and a Menu button that opens a window of what is set now and
 then, its parts at the left: Song (Render to WAV: the song as its files are saved, written as
 `render.wav` in its folder in the background, as `plaindaw render .`, sample for sample; Show the
-folder), AI (how an AI works with the song, said on the page, the one part that explains itself:
-what an AI does here, the reference first, then each way with what it needs: an AI that runs
-commands, started in the song's folder, shown; one in a chat; one that sees only a folder of its
-own, through a linked file; Copy the reference, Link a file… or End the link), Look (the theme, in a list that opens), Sound (where it goes: the system's default or a device, in a list that
+folder), AI (Copy the reference, for any AI; Link a file… or End the link, for one in a folder of
+its own; how each is used is under the pointer), Look (the theme, in a list that opens), Sound (where it goes: the system's default or a device, in a list that
 opens, as the input's: a computer may have many, with long names; kept as `output` in
 `settings.txt`; what plays stops), Keys (every key the window takes, by group, each key a key
 cap of its own, no comma between: the comma is a key; the note keys' layout in a list that
@@ -75,7 +73,8 @@ The window, as the vision draws it:
   it plays (patterns, sounds) at the top, its notes as a piano roll, a lane for each knob it moves
   (ramps drawn in their shape; a knob of choices with each choice's name where it is set), and its tempo as a lane too (`tempo` and `ramp tempo`, each change's
   BPM written at it). A line above says what it has: its beats, then its notes, sounds, plays and
-  knob lanes (none of a kind, not said). The playhead follows the song into the pattern. A click
+  knob lanes (none of a kind, not said). The playhead follows the song into the pattern, also one
+  played by another pattern, at any depth. A click
   on an empty spot of the roll adds a note for the instrument picked (when it plays notes: the roll
   is there for it even in an empty pattern), a grid step long; a drag there draws one, as long as
   the drag goes (to the grid line nearest the pointer, a step at least: drawn as it grows,
@@ -301,7 +300,7 @@ a file with a mistake is reported while the last good version goes on playing.
   key left of 1, by its place, as the note keys: in none of their layouts) lets the sound card's
   input (a voice, a guitar) into the instrument picked, if it takes sound, while it is held, or
   on and off at each press (Menu → Sound: "while held" or "on and off at each press", kept as
-  `input-key`; which input, the system's or one by name, kept as `input`). Held, it stops when
+  `input-key`; which input, the system's or one by name, kept as `input`, Recording's too). Held, it stops when
   let go, or when the window loses the keys. The input is opened at the first press with such an
   instrument picked, and let go after a minute unused (the next press heard at once, the
   system's microphone not held for ever). It is added to what the graph brings the instrument
@@ -312,7 +311,13 @@ a file with a mistake is reported while the last good version goes on playing.
   converted (the line between two, read where each falls); its buffer is as short as the delay
   chosen, and the player keeps half of it in hand against the jitter between two sound cards'
   clocks, dropping what piles up past four times that (one clock a little faster). Headphones:
-  else the speakers come back in.
+  else the speakers come back in. Never listened to in 8-bit samples when it can give finer ones:
+  a quiet voice is silence in them.
+- **The input is tried out in Menu → Sound:** Test shows its level (nothing heard or kept), says
+  "silent" when nothing comes, or why it cannot be listened to. Another input picked meanwhile is
+  the one tried. It ends with that part of the Menu. The inputs are looked for again each time
+  their list opens. One in use stays in the list, and is said to be in use (on Linux a sound
+  card's own names open for one program at a time; the system's default is shared).
 - **Each node is a file of its own.** Several alike are copies of the file, what they share in a
   library. (Copies in the graph, `send2 is send`, were tried and taken out: one node, one file,
   keeps every node a file to open, and its knobs its own to turn.)
@@ -365,7 +370,7 @@ a file with a mistake is reported while the last good version goes on playing.
   sure, the menu staying open for it; shown only for one), and then it is one row. The editor is a workshop: what it saves is
   one sound, and mixing is the song's. Each row's drawing is worked out again only when it, the width or the length
   changes. At the side of the Files page, whatever is open (code or a sound):
-  - recording: an input, Record and Stop, a level meter, the song playing along when asked (no
+  - recording: the input chosen (the same as in Menu → Sound), Record and Stop, a level meter, the song playing along when asked (no
     input that can record: said so, the system's words under the pointer);
     what is recorded (kept in memory until it stops, so that the files do not change while it
     records) is a row in the sound editor, shown then, not saved until Save
@@ -558,7 +563,7 @@ transposed), `feed` (a recording into a node that takes sound), `set` and `ramp`
 | `src/listen.rs` | over time: stretches of beats, the notes heard, where two versions differ |
 | `src/tools.rs` | normalize, reverse, cut; quantize a pattern's text |
 | `src/midi.rs` | MIDI keyboards: the inputs there are, listened to; their notes |
-| `src/record.rs` | recording an input onto a tape; listening to one live (into a ring, at the output's rate) |
+| `src/record.rs` | recording an input onto a tape; listening to one live (into a ring, at the output's rate); trying one out (its level) |
 | `src/window/` | the window: `app.rs` (reading the files again, playing, previews, the screenshot), `start.rs` (the start page), `layout.rs` (what the views draw), `editing.rs` (the views' edits, as changes to the files' text), and a file per view: `sounds.rs`, `graph.rs`, `commands.rs`, `song.rs`; the Files page: `files.rs` (the tree, the code editor), `editor.rs` (the sound editor), `recorder.rs`, `browser.rs`, `log.rs`, `drafts.rs` (what is not saved yet); `keys.rs` (the keys, as bound), `settings.rs` (the Menu); `theme.rs` (the look) |
 | `src/platform.rs` | what differs between systems: the program's folder, showing a folder, a display, the console a double-click brings on Windows, a touchpad's pinch on X11 |
 | `src/reference.rs`, `src/starter.rs` | the reference text; the starter project |

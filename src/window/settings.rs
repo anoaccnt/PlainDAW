@@ -32,8 +32,10 @@ pub enum Said {
     Delay(u32),
     /// The input's key turns it on and off at each press (else: heard while held).
     InputToggles(bool),
-    /// Another input to hear live: a device by name, or the system's.
+    /// Another input to record from and hear live: a device by name, or the system's.
     InputDevice(Option<String>),
+    /// The input's test, started or ended.
+    InputTest(bool),
     /// What happened, for the bar.
     Status(String),
 }
@@ -64,6 +66,19 @@ pub struct Facts<'a> {
     pub input_toggles: bool,
     pub input: Option<String>,
     pub input_heard: Option<String>,
+    pub input_test: InputTest<'a>,
+}
+
+/// How the input's test goes.
+pub enum InputTest<'a> {
+    Off,
+    /// Its level now, and whether only silence came so far.
+    On {
+        level: f32,
+        silent: bool,
+    },
+    /// Why it could not be listened to.
+    Failed(&'a str),
 }
 
 #[derive(Default)]
@@ -81,6 +96,11 @@ impl Menu {
     /// Whether it waits for a key (the keys then do nothing else).
     pub fn takes_keys(&self) -> bool {
         self.open && self.waiting.is_some()
+    }
+
+    /// Whether the Sound part is shown (the input's test ends with it).
+    pub fn shows_sound(&self) -> bool {
+        self.open && self.part == Part::Sound
     }
 
     pub fn show(&mut self, ctx: &egui::Context, facts: &Facts) -> Vec<Said> {
@@ -196,70 +216,39 @@ impl Menu {
         }
     }
 
-    /// How an AI works with the song, said on the page (the one part that explains itself), with
-    /// what each way needs at hand.
+    /// What an AI is given to work with the song: how each is used is said under the pointer.
     fn ai(&mut self, ui: &mut egui::Ui, facts: &Facts, said: &mut Vec<Said>) {
-        let way = |ui: &mut egui::Ui, title: &str| {
-            ui.add_space(10.0);
-            ui.label(egui::RichText::new(title).strong().size(theme::BODY + 2.0));
-        };
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.label(
-                "An AI makes music here the way you would by hand: it writes the song's files, the instruments as code \
-                 and the patterns as lists of commands. The window plays every change as it is made, and says what is \
-                 wrong, if anything.",
-            );
-            ui.add_space(6.0);
-            ui.label(
-                "The reference tells it how the files are written, and where the program and this song are. Whichever \
-                 AI you use, give it the reference first.",
-            );
-            if ui.button("Copy the reference").clicked() {
-                said.push(Said::CopyReference);
-            }
-
-            way(ui, "An AI that runs commands");
-            ui.label(
-                "Start it in the song's folder and paste it the reference. It writes the files itself, and checks and \
-                 listens to its work with the program's commands. The song's folder:",
-            );
-            ui.label(theme::quiet(facts.folder.as_str()));
-
-            way(ui, "An AI in a chat");
-            ui.label(
-                "Paste it the reference and ask for a song or a sound. It answers with whole files: save them in the \
-                 song's folder (Song: Show the folder), and the window plays them.",
-            );
-
-            way(ui, "An AI that sees only a folder of its own (in a container, say)");
-            ui.label(
-                "Link a file in that folder, and tell the AI to read it. The file works as a terminal in the song's \
-                 folder: the AI writes a command at its end, and the window runs it and writes the answer under it. \
-                 Through it the AI reaches only this song's folder, and reads your favourite sound folders.",
-            );
-            match &facts.linked {
-                Some(file) => {
-                    ui.horizontal(|ui| {
-                        if ui.button("End the link").on_hover_text("the file stays as it is").clicked() {
-                            said.push(Said::EndLink);
-                        }
-                        // (cut short with … where the Menu ends; whole under the pointer)
-                        ui.add(egui::Label::new(theme::quiet(file.as_str())).truncate()).on_hover_text(file.as_str());
-                    });
-                }
-                None => {
-                    if ui.button("Link a file…").clicked() {
-                        said.push(Said::Link);
+        ui.label(egui::RichText::new("Any AI").strong().size(theme::BODY + 2.0));
+        let copy = ui.button("Copy the reference").on_hover_text(format!(
+            "how the files are written, and where this song is: paste it to the AI first. One that runs commands works in \
+             the song's folder ({}); one in a chat answers with files to save there",
+            facts.folder
+        ));
+        if copy.clicked() {
+            said.push(Said::CopyReference);
+        }
+        ui.add_space(10.0);
+        ui.label(egui::RichText::new("An AI in a folder of its own").strong().size(theme::BODY + 2.0));
+        match &facts.linked {
+            Some(file) => {
+                ui.horizontal(|ui| {
+                    if ui.button("End the link").on_hover_text("the file stays as it is").clicked() {
+                        said.push(Said::EndLink);
                     }
+                    // (cut short with … where the Menu ends; whole under the pointer)
+                    ui.add(egui::Label::new(theme::quiet(file.as_str())).truncate()).on_hover_text(file.as_str());
+                });
+            }
+            None => {
+                let link = ui.button("Link a file…").on_hover_text(
+                    "a file in that folder (a container's, say) that works as a terminal in the song's: tell the AI to read it. \
+                     Through it the AI reaches only this song, and reads your favourite sound folders",
+                );
+                if link.clicked() {
+                    said.push(Said::Link);
                 }
             }
-
-            ui.add_space(10.0);
-            ui.label(theme::quiet(
-                "What you change in the views (notes, knobs, blocks) is written to the files at once, so the AI reads \
-                 it there; through a linked file it is also told what you changed.",
-            ));
-        });
+        }
     }
 
     fn sound(&mut self, ui: &mut egui::Ui, facts: &Facts, said: &mut Vec<Said>) {
@@ -268,7 +257,7 @@ impl Menu {
         ui.horizontal(|ui| {
             // (a click on the one chosen opens it again)
             let chosen = facts.output_chosen.as_deref();
-            let picked = device_list(ui, "output", chosen, &devices);
+            let (picked, _) = device_list(ui, "output", chosen, &devices);
             if let Some(d) = picked {
                 said.push(Said::Output(d));
             }
@@ -293,22 +282,48 @@ impl Menu {
             }
         });
         ui.add_space(10.0);
-        ui.label(egui::RichText::new("Input played live").strong().size(theme::BODY + 2.0)).on_hover_text(
-            "the sound card's input (a voice, a guitar) heard through the instrument picked, if it takes sound, as the keys \
-             play one that plays notes: only heard, nothing kept (Recording keeps it plain). Headphones: else the speakers \
-             come back in",
-        );
+        ui.label(egui::RichText::new("Input").strong().size(theme::BODY + 2.0))
+            .on_hover_text("the microphone or line that Recording records, and that is played live");
         let inputs = self.inputs.get_or_insert_with(crate::record::input_names).clone();
-        if let Some(d) = device_list(ui, "input", facts.input.as_deref(), &inputs).filter(|d| d.as_deref() != facts.input.as_deref()) {
-            said.push(Said::InputDevice(d));
+        ui.horizontal(|ui| {
+            let (picked, opened) = device_list(ui, "input", facts.input.as_deref(), &inputs);
+            if let Some(d) = picked.filter(|d| d.as_deref() != facts.input.as_deref()) {
+                said.push(Said::InputDevice(d));
+            }
+            if opened {
+                self.inputs = None; // (those there are now)
+            }
+            let testing = matches!(facts.input_test, InputTest::On { .. });
+            let test = ui.button(if testing { "Stop" } else { "Test" }).on_hover_text("shows how loud it is; nothing is heard or kept");
+            if test.clicked() {
+                said.push(Said::InputTest(!testing));
+            }
+            if let InputTest::On { level, silent } = facts.input_test {
+                theme::meter(ui, level);
+                if silent {
+                    ui.label(theme::quiet("silent")).on_hover_text(
+                        "it is open but nothing comes: muted, turned down, or not the one plugged in (the system's sound settings \
+                         say which one is its default)",
+                    );
+                }
+            }
+        });
+        if let InputTest::Failed(why) = facts.input_test {
+            // (the system's own words, long, under the pointer)
+            const CANNOT: &str = " cannot be heard";
+            let short = why.find(CANNOT).map_or(why, |at| &why[..at + CANNOT.len()]);
+            ui.colored_label(theme::palette(ui).bad, short).on_hover_text(why);
         }
         let key = keys::map().of(Act::Input).to_vec();
         ui.horizontal(|ui| {
             // (the key as a key cap: one sign alone, a backtick, is easily missed)
             if key.is_empty() {
-                ui.label(theme::quiet("no key (Keys)")).on_hover_text("its key, bound again in Keys");
+                ui.label(theme::quiet("no live key (Keys)")).on_hover_text("its key, bound again in Keys");
             } else {
-                ui.label("key:");
+                ui.label("live key:").on_hover_text(
+                    "the input heard through the instrument picked, if it takes sound, as the keys play one that plays notes: \
+                     only heard, nothing kept (Recording keeps it plain). Headphones: else the speakers come back in",
+                );
                 ui.label(key_caps(ui, &key)).on_hover_text("its key, bound again in Keys");
             }
             for (toggles, name) in [(false, "while held"), (true, "on and off at each press")] {
@@ -428,10 +443,10 @@ fn key_caps(ui: &egui::Ui, binds: &[Bind]) -> egui::text::LayoutJob {
 }
 
 /// A list of sound devices to pick from, the one chosen shown (none: the system's default): the one
-/// clicked, if one was (none: the system's default).
-fn device_list(ui: &mut egui::Ui, salt: &str, chosen: Option<&str>, devices: &[String]) -> Option<Option<String>> {
+/// clicked, if one was (none: the system's default), and whether the list was just opened.
+fn device_list(ui: &mut egui::Ui, salt: &str, chosen: Option<&str>, devices: &[String]) -> (Option<Option<String>>, bool) {
     let mut picked = None;
-    egui::ComboBox::from_id_salt(salt).width(320.0).selected_text(chosen.unwrap_or("The system's default")).show_ui(ui, |ui| {
+    let list = egui::ComboBox::from_id_salt(salt).width(320.0).selected_text(chosen.unwrap_or("The system's default")).show_ui(ui, |ui| {
         if ui.selectable_label(chosen.is_none(), "The system's default").clicked() {
             picked = Some(None);
         }
@@ -441,5 +456,5 @@ fn device_list(ui: &mut egui::Ui, salt: &str, chosen: Option<&str>, devices: &[S
             }
         }
     });
-    picked
+    (picked, list.response.clicked())
 }

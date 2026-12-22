@@ -127,9 +127,9 @@ From a terminal:
   $1 help                         every command
 
 With an AI:
-  Inside a song, Menu, AI says how it works. "Copy the reference" puts on the clipboard how the
+  Inside a song, open Menu, AI. "Copy the reference" puts on the clipboard how the
   files are written, and where the program and the song are: paste it to your AI and ask it for a
-  song or a sound. An AI that can run commands (Claude Code and the like) works in the song's
+  song or a sound. An AI that can run commands works in the song's
   folder itself: it writes the files, "check" says what is wrong, "measure --notes" and "compare"
   let it hear what it made. An AI in a chat writes the files for you to save in the song's folder
   (Menu, Song, "Show the folder" opens it). An AI that has only a folder of its own (in a

@@ -499,7 +499,7 @@ impl View for Commands {
         let lanes_top = roll_top + roll_h + 6.0;
         let height = lanes_top + d.lanes.len() as f32 * lane_h + 20.0;
         let width = KEYS + (d.length.max(1.0) as f32) * beat_width + 40.0;
-        let playhead = cx.playhead.and_then(|b| local_beat(cx.blocks, cx.pattern, b));
+        let playhead = cx.playhead.and_then(|b| local_beat(cx.spans, cx.pattern, b));
         let mut pick = None;
         // (those chosen, while their lines in this pattern still hold a note or a play)
         let chosen: BTreeSet<usize> = if self.chosen.0 == cx.pattern.as_str() { self.chosen.1.clone() } else { BTreeSet::new() };

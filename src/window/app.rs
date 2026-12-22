@@ -14,10 +14,10 @@ use super::editor::Editor;
 use super::files::FilesPage;
 use super::graph::Graph;
 use super::keys::{self, Act};
-use super::layout::{song_blocks, Block};
+use super::layout::{song_blocks, song_spans, Block, Span};
 use super::log::{Log, Who};
 use super::recorder::RecordPanel;
-use super::settings::{Facts, Menu, Said};
+use super::settings::{Facts, InputTest, Menu, Said};
 use super::song::Song as SongView;
 use super::sounds::Sounds;
 use super::start::StartPage;
@@ -38,6 +38,8 @@ pub struct App {
     signature: u64,
     last_look: Instant,
     blocks: Vec<Block>,
+    /// Each time a pattern plays in the song, those played by other patterns too.
+    spans: Vec<Span>,
     node: Option<String>,
     pattern: String,
     output: Option<Output>,
@@ -116,6 +118,8 @@ pub struct App {
     input_last: Instant,
     listening: Option<crate::record::Listening>,
     input_given: Option<(u64, String)>,
+    /// The input tried out in Menu, Sound (or why it could not be), while that part is shown.
+    input_test: Option<Result<crate::record::Trial, String>>,
 }
 
 /// What holds a note: a note key (by its place in the layout), or a MIDI keyboard's key (by its
@@ -158,6 +162,7 @@ impl App {
             signature: 0,
             last_look: Instant::now(),
             blocks: Vec::new(),
+            spans: Vec::new(),
             node: options.node.clone(),
             pattern: options.pattern.clone().unwrap_or_else(|| SONG.to_string()),
             output,
@@ -207,6 +212,7 @@ impl App {
             input_on: false,
             input_last: Instant::now(),
             listening: None,
+            input_test: None,
             input_given: None,
             options,
         };
@@ -245,6 +251,7 @@ impl App {
         self.project = None;
         self.mistakes.clear();
         self.blocks.clear();
+        self.spans.clear();
         self.node = None;
         self.pattern = SONG.to_string();
         // (another song opens on its Song page; the one left, picked again, comes back as it was)
@@ -264,7 +271,7 @@ impl App {
         self.hearing = None;
         self.release(|h| matches!(h, Held::Midi(_)));
         self.midi = None;
-        (self.input_on, self.listening, self.input_given) = (false, None, None);
+        (self.input_on, self.listening, self.input_given, self.input_test) = (false, None, None, None);
     }
 
     fn close_song(&mut self, ctx: &egui::Context) {
@@ -357,6 +364,7 @@ impl App {
         } else if self.player.is_some()
             || self.hearing.is_some()
             || self.recorder.is_recording()
+            || matches!(self.input_test, Some(Ok(_)))
             || self.log.is_running()
             || self.preview.as_ref().is_some_and(|(p, _)| p.is_playing())
         {
@@ -381,6 +389,7 @@ impl App {
                 self.diags.clear();
                 self.log.mistakes(&[]);
                 self.blocks = song_blocks(&p);
+                self.spans = song_spans(&p);
                 // The song is the panel along the bottom; the commands show a pattern it plays
                 // (the first, unless one is picked), or any other.
                 if self.pattern == SONG || !p.patterns.contains_key(&self.pattern) {
@@ -556,8 +565,13 @@ impl App {
             midi: self.midi.as_ref().map(|(k, _)| k.names()).unwrap_or_default(),
             delay: delay(),
             input_toggles: input_toggles(),
-            input: theme::setting("input").filter(|n| !n.is_empty()),
+            input: chosen_input(),
             input_heard: self.listening.as_ref().map(|l| l.name.clone()),
+            input_test: match &mut self.input_test {
+                None => InputTest::Off,
+                Some(Ok(t)) => InputTest::On { level: t.level(), silent: t.silent() },
+                Some(Err(e)) => InputTest::Failed(e),
+            },
         };
         for said in self.settings.show(ctx, &facts) {
             match said {
@@ -590,15 +604,8 @@ impl App {
                     }
                     self.input_on = false;
                 }
-                Said::InputDevice(name) => {
-                    if let Err(e) = theme::set_setting("input", name.as_deref().unwrap_or("")) {
-                        self.status = e;
-                    }
-                    (self.listening, self.input_given) = (None, None);
-                    for p in self.player.iter().chain(&self.live) {
-                        p.input(None);
-                    }
-                }
+                Said::InputDevice(name) => self.set_input(name),
+                Said::InputTest(on) => self.test_input(on),
                 Said::Delay(ms) => {
                     if let Err(e) = theme::set_setting("delay", &ms.to_string()) {
                         self.status = e;
@@ -607,6 +614,39 @@ impl App {
                 }
                 Said::Status(s) => self.status = s,
             }
+        }
+        if !self.settings.shows_sound() {
+            self.input_test = None;
+        }
+    }
+
+    /// Another input (a device by name, or the system's), kept: recorded from, and heard live. One
+    /// being tried out: the new one is, from now on.
+    fn set_input(&mut self, name: Option<String>) {
+        if let Err(e) = theme::set_setting("input", name.as_deref().unwrap_or("")) {
+            self.status = e;
+        }
+        self.let_input_go();
+        if self.input_test.is_some() {
+            self.test_input(true);
+        }
+    }
+
+    /// The input tried out (Menu, Sound), or no more.
+    fn test_input(&mut self, on: bool) {
+        self.input_test = None; // (the one before lets it go first, and so does what is heard live)
+        if on {
+            self.input_on = false;
+            self.let_input_go();
+            self.input_test = Some(crate::record::Trial::start(chosen_input().as_deref()));
+        }
+    }
+
+    /// The input listened to no more (some open for one listener at a time).
+    fn let_input_go(&mut self) {
+        (self.listening, self.input_given) = (None, None);
+        for p in self.player.iter().chain(&self.live) {
+            p.input(None);
         }
     }
 
@@ -785,19 +825,20 @@ impl App {
                     p.input(None);
                 }
             }
-            // (kept open a while, so that the next press is heard at once)
-            if self.listening.is_some() && self.input_last.elapsed() > Duration::from_secs(60) {
+            // (kept open a while, so that the next press is heard at once; not where Recording may
+            // want it: some inputs open once at a time)
+            if self.listening.is_some() && (self.page == Page::Files || self.input_last.elapsed() > Duration::from_secs(60)) {
                 self.listening = None;
             }
             return;
         }
         self.input_last = Instant::now();
+        self.input_test = None;
         let target = self.picked_takes_sound();
         // (opened only for an instrument that takes sound)
         if target.is_some() && self.listening.is_none() {
             let Some(rate) = self.output.as_ref().map(|o| o.rate) else { return };
-            let name = theme::setting("input").filter(|n| !n.is_empty());
-            match crate::record::Listening::start(name.as_deref(), rate, delay()) {
+            match crate::record::Listening::start(chosen_input().as_deref(), rate, delay()) {
                 Ok(l) => self.listening = Some(l),
                 Err(e) => {
                     self.status = e;
@@ -1129,6 +1170,7 @@ impl eframe::App for App {
         let mut cx = Cx {
             project: project.as_deref(),
             blocks: &self.blocks,
+            spans: &self.spans,
             node: &mut self.node,
             pattern: &mut self.pattern,
             playhead,
@@ -1248,6 +1290,7 @@ impl eframe::App for App {
                     }
                 }
                 Ask::Say(s) => self.status = s,
+                Ask::Input(name) => self.set_input(name),
                 Ask::Turn { node, knob, value } => {
                     for p in self.player.iter().chain(&self.live) {
                         p.turn(&node, &knob, value);
@@ -1266,6 +1309,11 @@ impl eframe::App for App {
         }
         self.after_frame(ui);
     }
+}
+
+/// The input chosen (none: the system's), kept next to the program.
+pub(super) fn chosen_input() -> Option<String> {
+    theme::setting("input").filter(|n| !n.is_empty())
 }
 
 /// Whether the input's key turns it on and off at each press (else: heard while held).

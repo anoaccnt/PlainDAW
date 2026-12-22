@@ -284,6 +284,19 @@ pub fn keep(choice: Choice) -> Result<(), String> {
     set_setting("theme", choice.name())
 }
 
+/// An input's level (1: as loud as it goes), from -60 dB to 0 dB; past 0 dB, in the colour for what
+/// is wrong.
+pub fn meter(ui: &mut egui::Ui, level: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(140.0, 14.0), egui::Sense::hover());
+    let t = palette(ui);
+    let round = t.round.min(7.0);
+    let part = ((20.0 * level.max(1e-6).log10() + 60.0) / 60.0).clamp(0.0, 1.0);
+    ui.painter().rect_filled(rect, round, t.boxes);
+    let fill = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * part, rect.height()));
+    ui.painter().rect_filled(fill, round, if level > 1.0 { t.bad } else { t.content });
+    ui.painter().rect_stroke(rect, round, egui::Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
+}
+
 /// Text that says less than the rest (what is not there yet, a hint): slanted, so that it never
 /// reads as content, in Sharp too where it keeps the ink.
 pub fn quiet(text: impl Into<String>) -> egui::RichText {
